@@ -218,12 +218,6 @@ export class SessionsResource {
     const auth = this.ctx.httpFor(endpoint.toString());
     const expect: sep45.Sep45Expect = { clientAccount: account, homeDomain, webAuthDomain: endpoint.host, serverSigningKey: signingKey, webAuthContractId: contractId, networkPassphrase: config.networkPassphrase };
 
-    const raw = parseWire(sep45ChallengeSchema, await auth.get<unknown>('', { query: { account, home_domain: homeDomain }, signal }), { method: 'GET', path: 'WEB_AUTH_FOR_CONTRACTS_ENDPOINT' });
-    if (raw.network_passphrase !== undefined && raw.network_passphrase !== config.networkPassphrase) {
-      throw new NetworkMismatchError(config.network, networkFromPassphrase(raw.network_passphrase) ?? 'an unknown network', { what: 'The anchor\'s challenge' });
-    }
-    const challenge = sep45.validateChallenge(raw.authorization_entries, expect);
-    const mine = challenge.entries[challenge.clientIndex]!;
     // Spec-required chain checks need a Soroban RPC. Never skipped silently: without one, SEP-45 login is refused.
     if (!config.sorobanRpcUrl) throw new InvalidParameterError('SEP-45 login needs `sorobanRpcUrl` in the client options (to check the challenge expiry and simulate its footprint)');
     const rpcHttp = this.ctx.httpFor(config.sorobanRpcUrl);
@@ -233,29 +227,36 @@ export class SessionsResource {
       if (!r || r.error || r.result === undefined) throw new AuthError('invalid_challenge', `The Soroban RPC could not answer ${method}`);
       return r.result;
     };
-    await sep45.checkExpiry(challenge.entries, call);
-
-    let signedB64: string;
-    try {
-      signedB64 = await raceAbort(wallet.signAuthEntry(sep45.entryToBase64(mine), { networkPassphrase: config.networkPassphrase, address: account, signal }), signal);
-    } catch (e) {
-      if (e instanceof NordsternError) throw e;
-      throw new WalletRejectedError(undefined, { cause: e });
-    }
-    if (typeof signedB64 !== 'string') throw new AuthError('tampered_signature', 'The wallet returned an unexpected value');
-    const signed = sep45.validateSigned(mine, signedB64, expect);
-    const entries = challenge.entries.map((e, i) => (i === challenge.clientIndex ? signed : e));
-    await sep45.checkFootprint(entries, expect, call);        // simulated WITH the signature, before anything is posted
-
-    let tokenRes: z.output<typeof tokenSchema>;
-    try {
-      tokenRes = parseWire(tokenSchema, await auth.post<unknown>('', { body: { authorization_entries: sep45.encodeEntries(entries) }, signal /* never retried: it is a write */ }), { method: 'POST', path: 'WEB_AUTH_FOR_CONTRACTS_ENDPOINT' });
-    } catch (e) {
-      if (e instanceof ApiError && (e.context.status === 400 || e.context.status === 401 || e.context.status === 403)) {
-        throw new AuthError('rejected_by_anchor', 'The anchor rejected the signed challenge', { cause: e, context: { status: e.context.status } });
-      }
-      throw e;
-    }
+    let tokenRes: z.output<typeof tokenSchema> | undefined;
+    await sep45.sep45Login({
+      ...expect, rpc: call,
+      getChallenge: async () => {
+        const raw = parseWire(sep45ChallengeSchema, await auth.get<unknown>('', { query: { account, home_domain: homeDomain }, signal }), { method: 'GET', path: 'WEB_AUTH_FOR_CONTRACTS_ENDPOINT' });
+        if (raw.network_passphrase !== undefined && raw.network_passphrase !== config.networkPassphrase) {
+          throw new NetworkMismatchError(config.network, networkFromPassphrase(raw.network_passphrase) ?? 'an unknown network', { what: 'The anchor\'s challenge' });
+        }
+        return raw.authorization_entries;
+      },
+      signAuthEntry: async (entryXdr) => {
+        let signedB64: string;
+        try { signedB64 = await raceAbort(wallet.signAuthEntry(entryXdr, { networkPassphrase: config.networkPassphrase, address: account, signal }), signal); }
+        catch (e) { if (e instanceof NordsternError) throw e; throw new WalletRejectedError(undefined, { cause: e }); }
+        if (typeof signedB64 !== 'string') throw new AuthError('tampered_signature', 'The wallet returned an unexpected value');
+        return signedB64;
+      },
+      postEntries: async (entriesB64) => {
+        try {
+          tokenRes = parseWire(tokenSchema, await auth.post<unknown>('', { body: { authorization_entries: entriesB64 }, signal /* never retried: it is a write */ }), { method: 'POST', path: 'WEB_AUTH_FOR_CONTRACTS_ENDPOINT' });
+        } catch (e) {
+          if (e instanceof ApiError && (e.context.status === 400 || e.context.status === 401 || e.context.status === 403)) {
+            throw new AuthError('rejected_by_anchor', 'The anchor rejected the signed challenge', { cause: e, context: { status: e.context.status } });
+          }
+          throw e;
+        }
+        return '';
+      },
+    });
+    if (!tokenRes) throw new AuthError('invalid_token', 'The anchor issued no token');
     const expiresAt = readTokenClaims(tokenRes.token, account, now());
     return new Session({ anchorId, homeDomain, network: config.network, account, expiresAt, token: tokenRes.token, now, authMethod: 'sep45' });
   }

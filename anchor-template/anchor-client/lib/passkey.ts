@@ -5,9 +5,6 @@
 // classic (G…) wallets. The passkey never leaves the device. Gas for creating the wallet is sponsored through a relayer GATEWAY
 // that only accepts a short-lived ticket the business-server issues to a signed-in customer (/biz/customer/relayer-ticket).
 //
-// Validation note: this is the anchor's OWN first-party client talking to its own anchor on its own origin. It still checks the
-// challenge's contract, function, account and home domain before the passkey signs, but the exhaustive SEP-45 client validation
-// (server-signature verification, expiry ledger, simulated footprint) lives in @nordstern/sdk, which is what third-party apps use.
 
 const NET_PASS = process.env.NEXT_PUBLIC_NET_PASS ?? 'Test SDF Network ; September 2015';
 const cfg = {
@@ -53,52 +50,51 @@ export async function passkeyAvailableOnDevice(): Promise<string | null> {
   try { const k = await kit(); return (await k.connectWallet()) ? (k.contractId ?? null) : null; } catch { return null; }
 }
 
-// ── SEP-45 against THIS anchor (same origin: the AP's /sep45/auth is routed on the anchor's host) ──────────────────
-function splitEntries(b64: string, xdr: typeof import('@stellar/stellar-sdk').xdr): { entry: ReturnType<typeof xdr.SorobanAuthorizationEntry.fromXDR>; raw: Uint8Array }[] {
-  const buf = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)); const n = new DataView(buf.buffer).getUint32(0);
-  if (n < 1 || n > 3 || buf.length > 20_000) throw new Error('Unexpected login challenge');
-  const out: { entry: ReturnType<typeof xdr.SorobanAuthorizationEntry.fromXDR>; raw: Uint8Array }[] = []; let off = 4;
-  while (out.length < n) {
-    let found = false;
-    for (let end = off + 60; end <= buf.length && !found; end += 4) {
-      try { const e = xdr.SorobanAuthorizationEntry.fromXDR(buf.subarray(off, end) as never); if (e.toXDR().length === end - off) { out.push({ entry: e, raw: buf.subarray(off, end) }); off = end; found = true; } } catch { /* keep growing */ }
-    }
-    if (!found) throw new Error('Unexpected login challenge');
-  }
-  if (off !== buf.length) throw new Error('Unexpected login challenge');
-  return out;
-}
-const b64 = (u: Uint8Array) => btoa(String.fromCharCode(...u));
+// ── SEP-45 against THIS anchor ──────────────────────────────────────────────────────────────────────────────
+// The ENTIRE login (contract/function/argument checks, server-signature verification, expiry ledger, simulated footprint, and
+// re-validation of what the passkey returns) is the SDK's own implementation: `lib/sep45-vendored` is GENERATED from
+// packages/sdk/src/sep45.ts and CI fails if it drifts. There is no second, weaker implementation here.
+import { sep45Login } from '@/lib/sep45-vendored/sep45';
+
+function tomlValue(toml: string, key: string): string | undefined { return new RegExp(`^${key}\\s*=\\s*"([^"]+)"`, 'm').exec(toml)?.[1]; }
 
 export async function sep45Authorize(contractId: string): Promise<string> {
   const k = await kit();
-  const { xdr, Address, scValToNative } = await import('@stellar/stellar-sdk');
+  const host = location.host;                                     // the anchor's own host: SEP endpoints are routed on it
   const toml = await (await fetch('/.well-known/stellar.toml')).text();
-  const webAuthContract = /WEB_AUTH_CONTRACT_ID\s*=\s*"(C[A-Z2-7]{55})"/.exec(toml)?.[1];
-  if (!webAuthContract) throw new Error('This anchor does not support smart-wallet login.');
-  const r = await fetch(`/sep45/auth?account=${contractId}&home_domain=${encodeURIComponent(location.host)}`);
-  if (!r.ok) throw new Error(`Login challenge failed: ${await r.text()}`);
-  const challenge = (await r.json()).authorization_entries as string;                     // spec key; Anchor Platform >= 5.0.1
-  if (typeof challenge !== 'string') throw new Error('Unexpected login challenge');
-  const parts = splitEntries(challenge, xdr);
-  let mine = -1;
-  parts.forEach(({ entry }, i) => {
-    const cred = (entry as never as { credentials: { address?: { address: never }; addressV2?: { address: never } } }).credentials;
-    const addr = Address.fromScAddress((cred.address ?? cred.addressV2)!.address).toString();
-    const root = (entry as never as { rootInvocation: { function: { contractFn: { contractAddress: never; functionName: string | Uint8Array; args: unknown[] } }; subInvocations: unknown[] } }).rootInvocation;
-    const fn = root.function.contractFn; const name = typeof fn.functionName === 'string' ? fn.functionName : new TextDecoder().decode(fn.functionName);
-    if (root.subInvocations.length !== 0 || name !== 'web_auth_verify' || Address.fromScAddress(fn.contractAddress).toString() !== webAuthContract) throw new Error('Unexpected login challenge');
-    const args = scValToNative(fn.args[0] as never) as Record<string, string>;
-    if (args.account !== contractId || args.home_domain !== location.host) throw new Error('Unexpected login challenge');
-    if (addr === contractId) { if (mine !== -1) throw new Error('Unexpected login challenge'); mine = i; }
+  const serverSigningKey = tomlValue(toml, 'SIGNING_KEY'), webAuthContractId = tomlValue(toml, 'WEB_AUTH_CONTRACT_ID'), endpoint = tomlValue(toml, 'WEB_AUTH_FOR_CONTRACTS_ENDPOINT');
+  if (!serverSigningKey || !webAuthContractId || !endpoint) throw new Error('This anchor does not support smart-wallet login.');
+  if (new URL(endpoint).host !== host) throw new Error('This anchor\'s login endpoint is not on its own host.');
+  if (tomlValue(toml, 'NETWORK_PASSPHRASE') !== NET_PASS) throw new Error('This anchor is on a different network.');
+
+  let token = '';
+  await sep45Login({
+    clientAccount: contractId, homeDomain: host, webAuthDomain: host, serverSigningKey, webAuthContractId, networkPassphrase: NET_PASS,
+    getChallenge: async () => {
+      const r = await fetch(`/sep45/auth?account=${encodeURIComponent(contractId)}&home_domain=${encodeURIComponent(host)}`);
+      if (!r.ok) throw new Error('The anchor could not start the login.');
+      const j = (await r.json()) as { authorization_entries?: unknown };            // the spec's key; Anchor Platform >= 5.0.1
+      if (typeof j.authorization_entries !== 'string') throw new Error('Unexpected login challenge');
+      return j.authorization_entries;
+    },
+    rpc: async (method, params) => {
+      const r = await fetch(cfg.rpcUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
+      const j = (await r.json()) as { result?: unknown; error?: unknown };
+      if (j.error || j.result === undefined) throw new Error(`The Soroban RPC could not answer ${method}`);
+      return j.result;
+    },
+    signAuthEntry: async (entryXdr) => {                                              // only an entry that passed validation reaches the passkey
+      const signed = await k.signAuthEntry(entryXdr, { contextRuleIds: [0] });
+      if (typeof signed !== 'string') throw new Error('The passkey did not sign');
+      return signed;
+    },
+    postEntries: async (entriesB64) => {
+      const r = await fetch('/sep45/auth', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ authorization_entries: entriesB64 }) });
+      if (!r.ok) throw new Error('The anchor rejected the login.');
+      token = ((await r.json()) as { token?: string }).token ?? '';
+      return '';
+    },
   });
-  if (mine === -1) throw new Error('Unexpected login challenge');
-  const signed = await k.signAuthEntry(b64(parts[mine]!.raw), { contextRuleIds: [0] });          // the passkey prompt ("secure confirmation")
-  if (typeof signed !== 'string') throw new Error('The passkey did not sign');
-  const signedRaw = Uint8Array.from(atob(signed), (c) => c.charCodeAt(0));
-  const head = new Uint8Array(4); new DataView(head.buffer).setUint32(0, parts.length);
-  const joined = new Uint8Array([...head, ...parts.flatMap((p, i) => [...(i === mine ? signedRaw : p.raw)])]);
-  const res = await fetch('/sep45/auth', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ authorization_entries: b64(joined) }) });
-  if (!res.ok) throw new Error(`Login failed: ${await res.text()}`);
-  return (await res.json()).token as string;
+  if (!token) throw new Error('The anchor issued no token');
+  return token;
 }

@@ -1,3 +1,4 @@
+import { Buffer } from 'buffer';   // explicit: browsers have no Buffer global (bundlers resolve the npm `buffer` package)
 import { Account, Address, Keypair, Operation, StrKey, TransactionBuilder, hash, xdr } from '@stellar/stellar-sdk';
 import { AuthError } from './errors.js';
 
@@ -207,4 +208,30 @@ export async function checkFootprint(entries: xdr.SorobanAuthorizationEntry[], x
     }
     throw bad('the verification would write state other than replay-protection nonces');
   }
+}
+
+
+// ─── The whole login, in ONE place (used by the SDK's sessions AND, via a generated copy, by first-party frontends) ──────────────
+export interface Sep45LoginParams extends Sep45Expect {
+  /** Signs ONE authorization entry (base64 in/out). Receives only an entry that passed validation. */
+  signAuthEntry: (entryXdr: string) => Promise<string>;
+  /** Fetch the challenge: base64 `SorobanAuthorizationEntries` (the spec's `authorization_entries`). */
+  getChallenge: () => Promise<string>;
+  /** Soroban RPC for the expiry and footprint checks. Required: there is no unchecked mode. */
+  rpc: SorobanRpc;
+  /** POST the signed entries (base64 vector); resolve with whatever the anchor answered (the token response). */
+  postEntries: (entriesB64: string) => Promise<string>;
+}
+/**
+ * validate challenge → check expiry → wallet signs ONE entry → re-validate it → simulate (footprint) → post. Nothing is signed that
+ * failed validation and nothing is posted that failed a check. Returns what `postEntries` resolved to.
+ */
+export async function sep45Login(p: Sep45LoginParams): Promise<string> {
+  const challenge = validateChallenge(await p.getChallenge(), p);
+  const mine = challenge.entries[challenge.clientIndex]!;
+  await checkExpiry(challenge.entries, p.rpc);
+  const signed = validateSigned(mine, await p.signAuthEntry(entryToBase64(mine)), p);
+  const entries = challenge.entries.map((e, i) => (i === challenge.clientIndex ? signed : e));
+  await checkFootprint(entries, p, p.rpc);
+  return p.postEntries(encodeEntries(entries));
 }

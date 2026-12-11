@@ -160,6 +160,9 @@ jobs:
       - name: Pre-pull the Postgres image used by Testcontainers
         if: matrix.workspace != 'packages/sdk'
         run: docker pull postgres:15
+      - name: The anchor-client SEP-45 copy must match the SDK source (single source of validation)
+        if: matrix.workspace == 'packages/sdk'
+        run: node packages/sdk/scripts/sync-sep45.mjs --check
       - name: Run tests
         working-directory: ${{ matrix.workspace }}
         env:

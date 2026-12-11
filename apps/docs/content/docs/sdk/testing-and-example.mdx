@@ -56,3 +56,8 @@ B6 is the real-anchor verification. It lives, in full and ordered, at `packages/
 6. Kill the process right after `(recorded <hash>…)` prints and re-run `withdraw-pay`: it must recover the record and refuse to pay twice.
 
 Assumptions only a real anchor can confirm (each with what to do if it fails) are tabulated in that README. The rule for every failure is the same: **investigate and fix the cause. Do not loosen a SEP-10 check or an identity binding to make a live test pass.**
+
+
+## Price-check badge
+
+The example's quote table has a **Price check** column rendered from `quote.rate.guard` / `quote.rate.reference`. It shows the guard status, the difference in basis points and the reference rate with its age, labelled *context only*, with *(mainnet data)* when a testnet anchor reports a mainnet reference. Anchors that could not be quoted (rate feed down, or paused for a price check) appear in a notice via `compareDetailed()`.

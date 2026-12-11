@@ -53,6 +53,10 @@ compareAmounts('99.9999999', '100'); // -1
 
 `quotes.compare()` returns prices from the aggregator, re-checked by the SDK, but every `Quote` has `indicative: true`. The anchor sets the actual price in its own interactive flow, and a quote does **not** bind it. Never present one to a user as a guarantee.
 
+### Price-check context (advisory)
+
+A quote's `rate` may also carry `reference` and `guard`: an independent market reference the anchor reports (for example from the Reflector oracle) and how the anchor's own rate compared with it. This is **context, not a price**. `rate.inrPerUnit` is what the anchor will use, the SDK never prices or ranks from the reference, and malformed metadata is dropped rather than trusted. A testnet anchor may carry a **mainnet** reference; label it as such in any UI. A quote whose `guard.blocked` is true is never returned, and `quotes.compareDetailed()` lists such anchors, and any whose rate could not be fetched, under `unavailable`.
+
 What the SDK does verify for you:
 
 - the quote answers the request you made (side, asset **issuer**, amount);

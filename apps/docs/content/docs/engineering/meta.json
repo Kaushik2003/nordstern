@@ -16,6 +16,7 @@
     "backups-and-dr",
     "observability",
     "ports-and-services",
-    "money-flow"
+    "money-flow",
+    "price-oracle-and-rate-lock"
   ]
 }

@@ -65,3 +65,16 @@ You can configure transaction ceilings in your console to comply with local risk
 * **[Operator Console Dashboard](/operator/dashboard)**
 * **[Compliance & Licensing](/getting-started/compliance)**
 * **[Developer API Reference](/reference/api-reference)**
+
+
+## Price oracle (Reflector)
+
+The **Price oracle** card on this page shows the anchor's own rate beside an independent market reference, the difference in basis points, and the last 24 hours of locked rates. The reference is **context only**: it never sets your price.
+
+- **advisory** (default) records and warns. **enforce** additionally refuses to *start* a new deposit or withdrawal when a fresh reference disagrees strongly or USDC is off its peg; it never affects an order already in progress. **off** stops consulting the oracle.
+- Changing the mode or thresholds needs an **owner or admin**, a reason and a written note, takes effect immediately, and is recorded in the audit log.
+- If the reference is unavailable or older than 10 minutes, the guard steps aside and orders proceed.
+
+## Withdrawal reviews
+
+Payments the system will not pay automatically (partial, over-paid, late, sent before the rate was locked, or received with no locked rate) wait under **Compliance → Withdrawal reviews**. Approve or reject each with a reason and a note. Excess and duplicate funds are tracked separately: mark them *refunded* (with the refund's Stellar transaction hash) or *retained*. A duplicate payment is never paid out.

@@ -1,6 +1,6 @@
 'use client';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { type Anchor, type IssuedAsset, type Nordstern, type PaymentRecord, type Quote, type Session, fiatAsset, money, stellarAsset } from '@nordstern/sdk';
+import { type Anchor, type IssuedAsset, type Nordstern, type PaymentRecord, type Quote, type Session, type UnavailableAnchor, fiatAsset, money, stellarAsset } from '@nordstern/sdk';
 import { getClient } from '@/lib/client';
 import { config } from '@/lib/config';
 import { describeError } from '@/lib/describe-error';
@@ -20,6 +20,7 @@ export function Demo() {
   const [side, setSide] = useState<'buy' | 'sell'>('buy');
   const [amount, setAmount] = useState('1000');
   const [quotes, setQuotes] = useState<Quote[]>();
+  const [unavailable, setUnavailable] = useState<UnavailableAnchor[]>([]);
   const [session, setSession] = useState<Session>();
   const [error, setError] = useState<ReturnType<typeof describeError>>();
   const [busy, setBusy] = useState<string>();
@@ -44,9 +45,10 @@ export function Demo() {
   const connect = (kind: 'freighter' | 'dev') => run('wallet', async () => { setSession(undefined); setWallet(await (kind === 'freighter' ? connectFreighter() : createDevWallet())); });
   const compare = () => run('quote', async () => {
     if (!client || !asset) return;
-    setQuotes(await client.quotes.compare(side === 'buy'
+    const r = await client.quotes.compareDetailed(side === 'buy'
       ? { side, pay: money(fiatAsset('INR'), amount), asset, rail: anchor?.rails[0] ?? 'UPI' }
-      : { side, send: money(asset, amount), fiat: fiatAsset('INR'), rail: anchor?.rails[0] ?? 'UPI' }));
+      : { side, send: money(asset, amount), fiat: fiatAsset('INR'), rail: anchor?.rails[0] ?? 'UPI' });
+    setQuotes(r.quotes); setUnavailable(r.unavailable);
   });
   const authenticate = () => run('auth', async () => { if (client && wallet && anchorId) setSession(await client.sessions.open({ anchorId, wallet: wallet.adapter })); });
 
@@ -93,9 +95,10 @@ export function Demo() {
           <span className="muted small">{side === 'buy' ? 'INR to pay' : `${asset?.code ?? ''} to sell`}</span>
           <button className="primary" disabled={busy === 'quote'} onClick={compare}>{busy === 'quote' ? 'Comparing…' : 'Compare'}</button>
         </div>
+        {unavailable.length > 0 && <div className="notice warn"><b>Not quoted right now</b>{unavailable.map((u) => `${u.anchorName || u.anchorId}: ${u.reason === 'price_check_pause' ? 'paused for a price check' : 'rate unavailable'}`).join(' · ')}</div>}
         {quotes && (quotes.length === 0 ? <div className="notice warn">All quotes had already expired — compare again.</div> : (
           <table style={{ marginTop: 14 }}>
-            <thead><tr><th>#</th><th>Anchor</th><th>{side === 'buy' ? 'You pay' : 'You send'}</th><th>You receive</th><th>Fee</th><th>Limits</th><th /></tr></thead>
+            <thead><tr><th>#</th><th>Anchor</th><th>{side === 'buy' ? 'You pay' : 'You send'}</th><th>You receive</th><th>Fee</th><th>Limits</th><th>Price check</th><th /></tr></thead>
             <tbody>
               {quotes.map((q) => (
                 <tr key={q.id}>
@@ -104,6 +107,7 @@ export function Demo() {
                   <td><b>{q.receive.amount} {q.receive.asset.kind === 'native' ? 'XLM' : q.receive.asset.code}</b></td>
                   <td>{q.fee.amount} {asset?.code}</td>
                   <td className="small">{q.limits.source === 'unknown' ? <span className="badge warn">unknown</span> : `${q.limits.min ?? '–'} – ${q.limits.max ?? '–'}`}</td>
+                  <td className="small"><PriceCheck quote={q} /></td>
                   <td><button className={q.anchorId === anchorId ? '' : 'primary'} disabled={q.anchorId === anchorId} onClick={() => setAnchorId(q.anchorId)}>{q.anchorId === anchorId ? 'Selected' : 'Use'}</button></td>
                 </tr>
               ))}
@@ -129,5 +133,26 @@ export function Demo() {
 
       <RecoveryPanel client={client} session={session} records={records} onChange={refreshRecords} />
     </>
+  );
+}
+
+
+/**
+ * Advisory badge for the anchor-reported price-oracle context. It is NOT the price you will get (that is "You receive");
+ * it says how this anchor's own rate compared with an independent reference, and is clearly labelled when that reference
+ * is mainnet data shown for a testnet anchor.
+ */
+function PriceCheck({ quote }: { quote: Quote }) {
+  const { reference, guard } = quote.rate;
+  if (!guard && !reference) return <span className="muted">–</span>;
+  const tone = guard?.status === 'ok' ? 'ok' : guard?.status === 'warn' || guard?.status === 'block' ? 'warn' : '';
+  const label = guard ? guard.status.replace('_', ' ') : 'reference only';
+  const cross = reference && reference.referenceNetwork !== reference.anchorNetwork;
+  return (
+    <span title="Independent market reference reported by the anchor. Context only: it is not the price you will get.">
+      <span className={`badge ${tone}`}>{label}</span>
+      {guard?.deviationBps != null && <span className="muted"> {guard.deviationBps} bps</span>}
+      {reference && <div className="muted small">ref ₹{reference.inrPerUsdc}{cross ? ` (${reference.referenceNetwork} data)` : ''} · {reference.ageSeconds}s old · context only</div>}
+    </span>
   );
 }

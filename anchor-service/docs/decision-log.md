@@ -71,3 +71,19 @@
 - **Registry upgrade:** `scripts/registry-doctor.ts` (dry-run default) renames a stale `sep.` domain only with proof and verifies each row's `network` against its `stellar.toml`; mismatches are reported, never auto-edited.
 - **Open:** B6 (browser/SEP compatibility of a *real* provisioned anchor) is unverified until `scripts/probe-anchor.ts` passes against one.
 - **Tradeoffs / residual risk:** Rate limiting is in-memory per process. The `/v1` quote POST writes short-lived rows (cleaned by the existing worker), bounded by the rate limit.
+
+## DL-012 — Reflector as a read-only price reference, never a price (R1–R3, R5–R8)
+- **Decision:** Add an independent reference (Reflector FX + CEX/DEX oracles, read via free Soroban simulation) and a `PriceGuard` that compares it with the anchor's **own** rate. The reference is context: it never sets, replaces or falls back to a price, and the hardcoded ₹88.50 fallback is removed everywhere (feed outage → bounded last real value → explicit `unavailable`).
+- **Guard semantics:** consulted only when a NEW order is minted or a withdrawal rate locked; existing orders are immune to oracle/feed outages. Unavailable/stale (> 10 min)/skewed → `degraded` → proceed. Advisory by default; `enforce` is opt-in and can only refuse to *start* an order on positive evidence from a fresh reference.
+- **Mainnet data for testnet anchors** is permitted as a clearly labelled, read-only reference.
+- **Audit:** reference price, timestamp, deviation, guard status and mode are stored on deposit orders and withdrawal quotes (additive columns). Mode/thresholds are operator-configurable (owner/admin, reasoned, audit-logged, bounded: `staleSec` ≤ 600).
+- **Propagation:** the aggregator relays a strictly re-validated subset (and excludes anchors that are blocking new orders); the SDK validates again and never prices or ranks from it.
+- **Rejected:** a `requireReference` option (it would turn an oracle outage into a deposit outage).
+
+## DL-013 — Withdrawal rate lock, durable treasury ledger, payout idempotency (R4)
+- **Decision:** A withdrawal's INR is fixed by an immutable quote created only on **explicit customer confirmation** (never by opening a page), valid for a configurable window (default 15 min). Timeliness is judged by **on-chain inclusion time**. Only an exact, on-time payment is paid automatically; everything else goes to operator review and is never repriced.
+- **Treasury ledger:** inbound USDC is ingested from a DB-persisted Horizon cursor into a per-**operation** ledger and matched to quotes by memo with no age limit, so downtime, volume and late payments cannot be missed.
+- **Payouts:** `PayoutProvider` is idempotent on the SEP-24 transaction id; ambiguous outcomes (timeout, lost response, 5xx, unclassified errors) park as `unknown` and are resolved by asking the PSP, never by re-sending.
+- **Operator authority:** deciding a held payment or excess funds needs an owner/admin, a coded reason and a note, audit-logged atomically with the decision. Excess/duplicate funds are a separate ledger.
+- **Open (live-integration blockers, with B6):** Anchor Platform `amount_out` / expiry synchronisation; live Horizon and Cashfree verification.
+

@@ -29,5 +29,5 @@ test('the client signs and sends the SAME canonical body, and never leaks the ke
 test('network errors and bodies are redacted', async () => {
   const c = makeClient({ baseUrl: 'https://x.test', apiKey: 'PUBKEY123', secret: 'SECRETXYZ', fetchImpl: async () => { throw new Error('boom SECRETXYZ PUBKEY123'); } });
   const r = await c.call('GET', '/p'); assert.equal(r.status, 0); assert.ok(!r.error.includes('SECRETXYZ') && !r.error.includes('PUBKEY123'));
-  assert.equal(redactor('a', 'b')('xaxb'), 'x[REDACTED]x[REDACTED]');
+  assert.equal(redactor('secret1', 'tokenAB')('xsecret1xtokenAB'), 'x[REDACTED]x[REDACTED]');
 });

@@ -1,7 +1,7 @@
 import { pool } from './db.js';
 import { assetId } from './config.js';
 import { fetchTransaction, patchTransaction } from './platform.js';
-import { assertTreasuryReserve, sendUsdc, findTreasuryPayment } from './stellar.js';
+import { assertTreasuryReserve, sendUsdc, findTreasuryPayment, findContractTransfer, isContractAccount, UnconfirmedTransferError } from './stellar.js';
 
 // ─── Deposit release: Transfer-After-Commit (outbox) ────────────────────────────
 // The deposit money-move used to be: send USDC on Stellar, THEN record the outcome
@@ -42,6 +42,9 @@ export type ExecuteOutcome =
 
 const RECONCILE_MS = 30_000;
 const STALE_SECONDS = 25;   // grace before the reconciler acts on a row (≫ ledger close)
+// A Soroban (contract-account) transfer is submitted asynchronously: it has a 30 s deadline and we wait up to 45 s for
+// confirmation. The reconciler must not touch such a row while the send may still be in flight or able to land.
+const STALE_SECONDS_CONTRACT = 90;
 const MAX_ATTEMPTS = 5;     // stop auto-re-driving a persistently failing release
 
 // ── Atomic claim ────────────────────────────────────────────────────────────────
@@ -79,6 +82,18 @@ async function markSubmitted(txId: string, hash: string): Promise<void> {
   );
 }
 
+// Contract-account (Soroban) sends cannot carry a memo, so the signed transaction's hash is recorded BEFORE it is sent.
+// A hash on a 'submitting'/'failed' row therefore means "may or may not have landed" — never "landed".
+async function markSendingHash(txId: string, hash: string): Promise<void> {
+  await pool.query(`UPDATE nordstern.deposit_releases SET stellar_tx_hash=$2, updated_at=now() WHERE transaction_id=$1`, [txId, hash]);
+}
+
+/** Has this release's money already left? Classic: by memo. Contract: by the recorded transaction hash. */
+async function alreadyOnChain(p: ReleaseParams, recordedHash: string | null): Promise<{ hash: string } | null> {
+  if (!isContractAccount(p.destination)) return findTreasuryPayment(p.destination, p.usdcAmount, p.memo);
+  return recordedHash ? findContractTransfer(recordedHash, p.destination, p.usdcAmount) : null;
+}
+
 async function markCompleted(txId: string, hash?: string): Promise<void> {
   await pool.query(
     `UPDATE nordstern.deposit_releases
@@ -110,7 +125,10 @@ async function completeApTransaction(p: ReleaseParams, hash: string): Promise<vo
 }
 
 // ── The one safe way to release a deposit ───────────────────────────────────────
-export async function executeRelease(p: ReleaseParams): Promise<ExecuteOutcome> {
+export async function executeRelease(p: ReleaseParams, opts: { afterStale?: boolean } = {}): Promise<ExecuteOutcome> {
+  const priorRow = isContractAccount(p.destination)
+    ? (await pool.query('SELECT stellar_tx_hash, updated_at FROM nordstern.deposit_releases WHERE transaction_id=$1', [p.transactionId])).rows[0]
+    : undefined;
   const claim = await claimReleaseSlot(p);
 
   if (claim.kind === 'busy') {
@@ -131,14 +149,22 @@ export async function executeRelease(p: ReleaseParams): Promise<ExecuteOutcome> 
   try {
     await assertTreasuryReserve(p.usdcAmount);
     // Idempotent send: adopt an already-landed transfer (crash/retry), else submit.
-    const existing = await findTreasuryPayment(p.destination, p.usdcAmount, p.memo);
-    const hash = existing ? existing.hash : await sendUsdc(p.destination, p.usdcAmount, p.memo);
+    const existing = await alreadyOnChain(p, priorRow?.stellar_tx_hash ?? null);
+    if (!existing && priorRow?.stellar_tx_hash && !opts.afterStale && Date.now() - new Date(priorRow.updated_at).getTime() < STALE_SECONDS_CONTRACT * 1000) {
+      // A previous contract transfer may still be able to land (30 s deadline): never send a second one yet.
+      await pool.query(`UPDATE nordstern.deposit_releases SET status='failed', last_error='previous contract transfer may still land; waiting', updated_at=updated_at WHERE transaction_id=$1`, [p.transactionId]);
+      return { kind: 'in_flight' };
+    }
+    const hash = existing ? existing.hash : await sendUsdc(p.destination, p.usdcAmount, p.memo, isContractAccount(p.destination) ? (h) => markSendingHash(p.transactionId, h) : undefined);
     await markSubmitted(p.transactionId, hash);   // durable: hash recorded BEFORE AP completion
     await completeApTransaction(p, hash);
     await markCompleted(p.transactionId);
     return { kind: 'released', hash };
   } catch (err) {
     await markFailed(p.transactionId, err instanceof Error ? err.message : String(err));
+    // The transfer was SENT and may well have landed: do not surface it as a failure (releaseDeposit would mark the AP
+    // transaction 'error' for a customer who may already be paid). The reconciler resolves it from the recorded hash.
+    if (err instanceof UnconfirmedTransferError) return { kind: 'in_flight' };
     throw err;   // releaseDeposit patches AP → 'error' and surfaces to the caller
   }
 }
@@ -154,8 +180,8 @@ export async function reconcileDepositReleases(): Promise<void> {
     `SELECT transaction_id, destination, amount_usdc, amount_inr, inr_per_usdc, rate_source, memo, status, stellar_tx_hash, attempts
        FROM nordstern.deposit_releases
       WHERE status IN ('submitting','submitted','failed')
-        AND updated_at < now() - make_interval(secs => $1)`,
-    [STALE_SECONDS],
+        AND updated_at < now() - make_interval(secs => CASE WHEN destination LIKE 'C%' THEN $2::int ELSE $1::int END)`,
+    [STALE_SECONDS, STALE_SECONDS_CONTRACT],
   );
   for (const r of rows) {
     await reconcileOne(r).catch((err) =>
@@ -176,9 +202,10 @@ async function reconcileOne(r: Record<string, any>): Promise<void> {
   };
 
   // Did the transfer land? A recorded hash is authoritative; otherwise ask the chain.
-  const onchain: { hash: string } | null = r.stellar_tx_hash
-    ? { hash: r.stellar_tx_hash }
-    : await findTreasuryPayment(p.destination, p.usdcAmount, p.memo);
+  const contract = isContractAccount(p.destination);
+  const onchain: { hash: string } | null = r.stellar_tx_hash && (!contract || r.status === 'submitted')
+    ? { hash: r.stellar_tx_hash }                                   // classic: a recorded hash is authoritative. Contract: only after 'submitted'
+    : await alreadyOnChain(p, r.stellar_tx_hash ?? null);
 
   if (onchain) {
     await completeApTransaction(p, onchain.hash);
@@ -197,7 +224,7 @@ async function reconcileOne(r: Record<string, any>): Promise<void> {
   // executeRelease's claim (which only reclaims 'failed' rows) can take it.
   console.warn(`[reconcile] ${p.transactionId} not on-chain (attempt ${r.attempts}) — re-driving`);
   if (r.status !== 'failed') await markFailed(p.transactionId, 'reconciler re-drive');
-  await executeRelease(p).catch((e) =>
+  await executeRelease(p, { afterStale: true }).catch((e) =>
     console.error(`[reconcile] re-drive ${p.transactionId} failed:`, e instanceof Error ? e.message : e),
   );
 }

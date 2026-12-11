@@ -34,3 +34,9 @@ Testnet resets roughly quarterly and wipes every contract. The passkey smart-wal
 5. Existing smart wallets are gone with the reset (testnet only): users create a new passkey wallet.
 
 The relayer's channel accounts need no action (the proxy re-funds them through Friendbot after a reset). Anchor Platform database rows are unaffected.
+
+## Assets and contract accounts
+
+A contract (C…) account holds a classic asset as a **Stellar Asset Contract (SAC)** balance. Circle's USDC already has a SAC on testnet/mainnet. A founder-issued token (like our test asset `ANCH`) does **not** until someone deploys it once (`stellar contract asset deploy --asset ANCH:<issuer> --source <any funded key> --network testnet`, or the `createStellarAssetContract` operation); without it a deposit to a smart wallet fails at simulation with nothing sent. Provisioning does not do this yet (follow-up for custom-asset anchors); `anchor-service/scripts/compat/contract-deposit-live.mjs` deploys it for the harness.
+
+Deposits to a C account cannot carry a memo (Soroban transactions have none): the business-server records the signed transaction's hash before sending and recovers by asking the chain about that hash.

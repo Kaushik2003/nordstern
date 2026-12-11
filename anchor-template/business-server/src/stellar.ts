@@ -1,9 +1,9 @@
 import BigNumber from 'bignumber.js';
 import {
-  Keypair, Horizon, TransactionBuilder, BASE_FEE, Operation, Asset, Memo,
+  Keypair, Horizon, TransactionBuilder, BASE_FEE, Operation, Asset, Memo, StrKey, Address, Contract, nativeToScVal, rpc,
 } from '@stellar/stellar-sdk';
 import {
-  HORIZON_URL, TREASURY_PUBLIC, TREASURY_SECRET, ASSET_CODE, ASSET_ISSUER_PUBLIC, NET_PASS,
+  HORIZON_URL, SOROBAN_RPC_URL, TREASURY_PUBLIC, TREASURY_SECRET, ASSET_CODE, ASSET_ISSUER_PUBLIC, NET_PASS,
 } from './config.js';
 
 // ─── Stellar helpers ───────────────────────────────────────────────────────────
@@ -53,7 +53,12 @@ export async function assertTreasuryReserve(amount: string): Promise<void> {
 
 // Does the recipient have a USDC trustline? A payment to an account without one
 // fails; a real wallet establishes it before deposit. We surface a clear error.
+export const isContractAccount = (account: string): boolean => StrKey.isValidContract(account);
+
 export async function hasUsdcTrustline(account: string): Promise<boolean> {
+  // A contract (C…) account holds the asset as a Stellar Asset Contract balance: there is no trustline to have or
+  // to wait for, so it can always receive (the deposit is a SAC transfer, see sendUsdcToContract).
+  if (isContractAccount(account)) return true;
   try {
     const acct = await horizon.loadAccount(account);
     return acct.balances.some(
@@ -70,8 +75,9 @@ export async function hasUsdcTrustline(account: string): Promise<boolean> {
 // `findTreasuryPayment` — this is what makes the release idempotent and
 // crash-recoverable (see releases.ts). The memo is optional so older callers /
 // tests still work, but the release path always passes it.
-export async function sendUsdc(destination: string, amount: string, memo?: string): Promise<string> {
+export async function sendUsdc(destination: string, amount: string, memo?: string, onBeforeSend?: (hash: string) => Promise<void>): Promise<string> {
   if (!TREASURY_SECRET) throw new Error('TREASURY_SECRET not set');
+  if (isContractAccount(destination)) return sendUsdcToContract(destination, amount, memo, { ...(onBeforeSend ? { onBeforeSend } : {}) });
   const keypair = Keypair.fromSecret(TREASURY_SECRET);
   const account = await horizon.loadAccount(TREASURY_PUBLIC);
   const builder = new TransactionBuilder(account, { fee: BASE_FEE, networkPassphrase: NET_PASS })
@@ -84,6 +90,85 @@ export async function sendUsdc(destination: string, amount: string, memo?: strin
   return (result as any).hash;
 }
 
+// ── Deposit to a CONTRACT (C…) account (passkey smart wallet) ───────────────────────────────────────────
+// A classic `payment` cannot target a C address: the treasury invokes the asset's Stellar Asset Contract
+// `transfer(from, to, amount)` instead. SOROBAN TRANSACTIONS CANNOT CARRY A MEMO (verified live), so the memo-based
+// crash recovery used for classic payments is impossible. Instead the signed transaction's HASH is deterministic and is
+// persisted BEFORE it is sent (`onBeforeSend`); recovery asks the chain about that exact hash (findContractTransfer).
+// The transaction has a hard 30 s deadline: once it passes it can never land, which is what makes "hash not on chain after
+// the stale window → re-drive with a fresh transaction" safe. This function never resends: an unconfirmed submit throws
+// and the release machinery decides, after asking the chain.
+export interface SorobanLike {
+  getAccount(a: string): Promise<any>;
+  prepareTransaction(tx: any): Promise<any>;
+  sendTransaction(tx: any): Promise<any>;
+  getTransaction(hash: string): Promise<any>;
+}
+const CONFIRM_WAIT_MS = 45_000;
+/** The transfer was submitted but its outcome could not be established here. It may well have landed: NEVER treat as failure. */
+export class UnconfirmedTransferError extends Error {
+  constructor(public readonly hash: string, detail: string) { super(`soroban transfer ${hash} unconfirmed: ${detail}`); this.name = 'UnconfirmedTransferError'; }
+}
+
+// Default Soroban server. Submission/simulation use the SDK; CONFIRMATION polls the raw JSON-RPC `status` only: this
+// package's @stellar/stellar-sdk (13.x) cannot decode current ledger-meta XDR ("Bad union switch: 4"), which made a
+// transfer that had SUCCEEDED look like a failure. Reading just the status avoids the decoder (and an SDK upgrade).
+function defaultSorobanServer(): SorobanLike {
+  const sdk = new rpc.Server(SOROBAN_RPC_URL);
+  return {
+    getAccount: (a) => sdk.getAccount(a),
+    prepareTransaction: (t) => sdk.prepareTransaction(t),
+    sendTransaction: (t) => sdk.sendTransaction(t),
+    getTransaction: async (hash) => {
+      const res = await fetch(SOROBAN_RPC_URL, { method: 'POST', headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(10_000),
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getTransaction', params: { hash } }) });
+      const j = (await res.json()) as { result?: { status?: string }; error?: unknown };
+      if (!j.result?.status) throw new Error(`getTransaction: ${JSON.stringify(j.error ?? j).slice(0, 120)}`);
+      return { status: j.result.status };
+    },
+  };
+}
+export async function sendUsdcToContract(destination: string, amount: string, _memo?: string, deps: { server?: SorobanLike; now?: () => number; sleep?: (ms: number) => Promise<void>; onBeforeSend?: (hash: string) => Promise<void> } = {}): Promise<string> {
+  if (!TREASURY_SECRET) throw new Error('TREASURY_SECRET not set');
+  if (!isContractAccount(destination)) throw new Error('sendUsdcToContract: destination is not a contract address');
+  const server: SorobanLike = deps.server ?? defaultSorobanServer();
+  const now = deps.now ?? Date.now, sleep = deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
+  const stroops = new BigNumber(amount).shiftedBy(7);
+  if (!stroops.isInteger() || stroops.lte(0)) throw new Error(`invalid amount ${amount}`);
+  const keypair = Keypair.fromSecret(TREASURY_SECRET);
+  const sac = new Contract(usdcAsset().contractId(NET_PASS));
+  const source = await server.getAccount(TREASURY_PUBLIC);
+  const builder = new TransactionBuilder(source, { fee: BASE_FEE, networkPassphrase: NET_PASS })
+    .addOperation(sac.call('transfer', new Address(TREASURY_PUBLIC).toScVal(), new Address(destination).toScVal(), nativeToScVal(BigInt(stroops.toFixed(0)), { type: 'i128' })))
+    .setTimeout(30);
+  const prepared = await server.prepareTransaction(builder.build());   // simulate: fails here (nothing sent) if the transfer would not succeed
+  prepared.sign(keypair);
+  await deps.onBeforeSend?.(prepared.hash().toString('hex'));          // durable BEFORE the network can see it
+  const sent = await server.sendTransaction(prepared);
+  if (sent.status === 'ERROR' || sent.status === 'TRY_AGAIN_LATER') throw new Error(`soroban submit rejected (${sent.status}); nothing landed`);
+  const hash: string = sent.hash;
+  const deadline = now() + CONFIRM_WAIT_MS;
+  for (;;) {
+    let status: string | undefined;
+    try { status = (await server.getTransaction(hash)).status; }
+    catch (e) { throw new UnconfirmedTransferError(hash, `status lookup failed: ${(e as Error).message}`); }      // it WAS sent: never "failed"
+    if (status === 'SUCCESS') return hash;
+    if (status === 'FAILED') throw new Error(`soroban transfer failed on-chain (${hash})`);
+    if (now() >= deadline) throw new UnconfirmedTransferError(hash, `not confirmed within ${CONFIRM_WAIT_MS / 1000}s; it may still land until its 30 s deadline passes (reconciliation checks the chain)`);
+    await sleep(1500);
+  }
+}
+
+/** Did the Soroban transfer with this exact hash land successfully, paying `amount` to `destination`? (null = not on chain) */
+export async function findContractTransfer(hash: string, destination: string, amount: string, server: Pick<Horizon.Server, 'transactions'> = horizon): Promise<{ hash: string } | null> {
+  let rec: any;
+  try { rec = await server.transactions().transaction(hash).call(); }
+  catch (e: any) { if (e?.response?.status === 404 || /not found/i.test(String(e?.message))) return null; throw e; }
+  if (!rec?.successful) return null;
+  const ops = await rec.operations();
+  return ops.records.some((o: any) => opPaysDestination(o, destination, amount)) ? { hash } : null;
+}
+
 // Reconciliation lookup: has THIS deposit already been paid out on-chain?
 // Answers "did the money leave?" without guessing — we scan the treasury's recent
 // transactions for one whose text memo matches, then confirm it contains a payment
@@ -93,6 +178,18 @@ export async function sendUsdc(destination: string, amount: string, memo?: strin
 // runs seconds-to-minutes after a submit (crash recovery), so the transaction is
 // always in the recent window. A high-volume production treasury would page with a
 // stored cursor instead — noted as a scaling follow-up.
+/** Does this Horizon operation record show `amount` of OUR asset landing at `destination`? (classic payment OR Soroban SAC transfer) */
+export function opPaysDestination(o: any, destination: string, amount: string): boolean {
+  const ours = (r: any) => r.asset_code === ASSET_CODE && r.asset_issuer === ASSET_ISSUER_PUBLIC;
+  const same = (x: unknown) => new BigNumber(String(x)).isEqualTo(amount);
+  if (o?.type === 'payment') return o.to === destination && ours(o) && same(o.amount);
+  // A SAC transfer to a contract account appears as asset_balance_changes on the invoke_host_function operation.
+  if (o?.type === 'invoke_host_function' && Array.isArray(o.asset_balance_changes)) {
+    return o.asset_balance_changes.some((c: any) => c?.type === 'transfer' && c.to === destination && ours(c) && same(c.amount));
+  }
+  return false;
+}
+
 const SCAN_LIMIT = 50;
 export async function findTreasuryPayment(
   destination: string,
@@ -112,14 +209,7 @@ export async function findTreasuryPayment(
     // Memo matched — confirm the operation actually paid the expected amount/asset
     // to the expected destination (memo alone is not proof of the exact transfer).
     const ops = await rec.operations();
-    const paid = ops.records.some(
-      (o: any) =>
-        o.type === 'payment' &&
-        o.to === destination &&
-        o.asset_code === ASSET_CODE &&
-        o.asset_issuer === ASSET_ISSUER_PUBLIC &&
-        Number(o.amount) === Number(amount),
-    );
+    const paid = ops.records.some((o: any) => opPaysDestination(o, destination, amount));
     if (paid) return { hash: rec.hash };
   }
   return null;

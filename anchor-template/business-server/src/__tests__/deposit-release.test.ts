@@ -23,6 +23,8 @@ vi.mock('../stellar.js', () => ({
   sendUsdc: h.sendUsdc,
   findTreasuryPayment: h.findTreasuryPayment,
   assertTreasuryReserve: h.assertTreasuryReserve,
+  isContractAccount: (a: string) => a.startsWith('C'),   // these tests are all classic (G…) destinations
+  findContractTransfer: vi.fn(async () => null),
 }));
 vi.mock('../platform.js', () => ({
   patchTransaction: h.patchTransaction,

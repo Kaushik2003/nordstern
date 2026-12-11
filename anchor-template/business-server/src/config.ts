@@ -148,3 +148,6 @@ export const WITHDRAWAL_QUOTE_WINDOW_SEC = Math.max(60, envNum('WITHDRAWAL_QUOTE
 // First-run lookback for the treasury payment ledger (days). 0 = ingest the treasury's full history from the start.
 // After the first run the DB-persisted cursor is authoritative and nothing is ever skipped, whatever the downtime.
 export const TREASURY_SCAN_LOOKBACK_DAYS = envNum('TREASURY_SCAN_LOOKBACK_DAYS', 30);
+
+// Soroban RPC: only used to send USDC to contract (C…) accounts (passkey smart wallets). Classic flows never touch it.
+export const SOROBAN_RPC_URL = process.env.SOROBAN_RPC_URL ?? 'https://soroban-testnet.stellar.org';

@@ -69,6 +69,13 @@ jobs:
             echo "::warning title=No correctness script::${{ matrix.workspace }} has neither build nor typecheck — skipped"
           fi
 
+      - name: The test-only wallet hook must be compiled OUT of the production customer app
+        if: matrix.workspace == 'anchor-template/anchor-client'
+        working-directory: ${{ matrix.workspace }}
+        run: |
+          if grep -rq "__NS_E2E_WALLET__" .next/static .next/server 2>/dev/null; then echo "::error::the test-only wallet hook is present in a default build"; exit 1; fi
+          echo "hook absent from the default build"
+
       - name: Lint (non-blocking)
         working-directory: ${{ matrix.workspace }}
         continue-on-error: true

@@ -62,6 +62,8 @@ exports.up = (pgm) => {
   `);
 };
 
+// NOTE: `down` deliberately KEEPS withdrawal_payouts.idempotency_key / provider_checked_at. They are additive, nullable, ignored by older code, and
+// dropping them on a rollback would destroy the idempotency keys of in-flight payouts (a re-sent payout could then move money twice).
 exports.down = (pgm) => {
   pgm.sql(`
     DROP TABLE IF EXISTS nordstern.withdrawal_excess;

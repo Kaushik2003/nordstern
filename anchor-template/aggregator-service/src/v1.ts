@@ -104,7 +104,7 @@ v1Router.post('/v1/quotes', wrap(async (req, res) => {
   if (typeof parsed === 'string') { fail(res, 400, 'invalid_request', parsed); return; }
   try {
     const quotes = await createQuotesV1(parsed);
-    res.json({ quotes });
+    res.json({ network: NETWORK, quotes });
   } catch (err) {
     if (err instanceof QuoteError) {
       if (err.code === 'amount_out_of_limits') { res.status(422).json({ error: { code: err.code, message: err.message, details: err.details } }); return; }
@@ -122,5 +122,5 @@ v1Router.get('/v1/quotes/:id', wrap(async (req, res) => {
     `SELECT q.*, a.name AS anchor_name FROM aggregator.quotes q JOIN aggregator.anchors a ON a.id = q.anchor_id WHERE q.id = $1`, [req.params.id]);
   const quote = rows[0] && quoteRowToV1(rows[0]);
   if (!quote) { fail(res, 404, 'quote_not_found', 'Quote not found'); return; }
-  res.json(quote);
+  res.json({ network: NETWORK, ...quote });
 }));

@@ -148,7 +148,9 @@ describe('/v1 — public API', () => {
   it('POST /v1/quotes (buy): ranked, decimal strings, per-anchor live rate, binding:false', async () => {
     const r = await fetch(`${srv.url}/v1/quotes`, { method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ side: 'buy', amount: '1000', fiat: 'INR', asset: { code: 'USDC', issuer: ISSUER }, rail: 'UPI' }) });
-    const { quotes } = await j(r);
+    const body = await j(r);
+    const { quotes } = body;
+    expect(body.network).toBe('testnet'); // every /v1 response states its network so SDKs can verify consistency
     expect(quotes).toHaveLength(2);
     // cheap: 1000/90 = 11.1111111 (0 fee). pricey: 1000/91 = 10.9890109 gross, fee 0.2197803 → 10.7692306. Cheap wins.
     expect(quotes[0]).toMatchObject({ anchorId: 'cheap', rank: 1, binding: false, side: 'buy',
@@ -159,7 +161,7 @@ describe('/v1 — public API', () => {
     expect(typeof quotes[0].receive.amount).toBe('string');
     // round-trip by id (also proves persistence of the asset leg)
     const got = await j(await fetch(`${srv.url}/v1/quotes/${quotes[0].id}`));
-    expect(got).toMatchObject({ id: quotes[0].id, receive: { amount: '11.1111111' }, expired: false, binding: false, anchorName: 'Anchor cheap v2' });
+    expect(got).toMatchObject({ network: 'testnet', id: quotes[0].id, receive: { amount: '11.1111111' }, expired: false, binding: false, anchorName: 'Anchor cheap v2' });
   });
   it('POST /v1/quotes (sell): asset in, INR out, floored to paise', async () => {
     const { quotes } = await j(await fetch(`${srv.url}/v1/quotes`, { method: 'POST', headers: { 'content-type': 'application/json' },

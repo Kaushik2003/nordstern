@@ -172,6 +172,69 @@ describe('the reconciler is patient with an asynchronous contract transfer', () 
     await R.reconcileDepositReleases();
     expect(await st('hook')).toMatchObject({ status: 'completed', stellar_tx_hash: 'd'.repeat(64) });
   });
+  // ── crash at every point of a contract-account settlement ──────────────────────────────────────────────
+  it('CRASH before the hash was persisted (nothing could have been sent): re-driven once with a fresh, persisted-before-send transaction', async () => {
+    await crow('c0', 'submitting', 120, null);
+    await R.reconcileDepositReleases();
+    expect(h.findC).not.toHaveBeenCalled();                                                // no hash to ask about
+    expect(h.send).toHaveBeenCalledTimes(1); expect(h.send.mock.calls[0]![3]).toBeTypeOf('function');
+  });
+  it('CRASH after the hash was persisted but BEFORE the submit (the tx never reached the network): fresh send, never a duplicate', async () => {
+    await crow('c1', 'submitting', 120, '1'.repeat(64)); h.findC.mockResolvedValue(null);
+    await R.reconcileDepositReleases();
+    expect(h.findC).toHaveBeenCalledWith('1'.repeat(64), WALLET, '10'); expect(h.send).toHaveBeenCalledTimes(1);
+  });
+  it('CRASH after the submit, transfer landed (we never saw the confirmation): adopted from the chain, AP completed, NEVER resent', async () => {
+    await crow('c2', 'submitting', 120, '2'.repeat(64)); h.findC.mockResolvedValue({ hash: '2'.repeat(64) });
+    const P = await import('../platform.js');
+    await R.reconcileDepositReleases();
+    expect(h.send).not.toHaveBeenCalled(); expect((await st('c2')).status).toBe('completed');
+    expect(P.patchTransaction).toHaveBeenCalledWith('c2', expect.objectContaining({ status: 'completed', stellar_transactions: [{ id: '2'.repeat(64) }] }));
+  });
+  it('CRASH after on-chain confirmation, before the AP was completed (row already "submitted"): the AP is completed, nothing resent', async () => {
+    await crow('c3', 'submitted', 120, '3'.repeat(64));
+    const P = await import('../platform.js'); (P.patchTransaction as any).mockClear();
+    await R.reconcileDepositReleases();
+    expect(h.send).not.toHaveBeenCalled(); expect(h.findC).not.toHaveBeenCalled();         // 'submitted' = the hash is authoritative
+    expect((await st('c3')).status).toBe('completed'); expect(P.patchTransaction).toHaveBeenCalledWith('c3', expect.objectContaining({ status: 'completed' }));
+  });
+  it('a transaction that landed but FAILED on chain is not a delivery: the release is re-driven with a fresh transaction', async () => {
+    await crow('c4', 'submitting', 120, '4'.repeat(64)); h.findC.mockResolvedValue(null);   // findContractTransfer returns null for a failed tx
+    await R.reconcileDepositReleases(); expect(h.send).toHaveBeenCalledTimes(1);
+  });
+
+  // ── definitive failure: bounded, visible, operator-resolvable ──────────────────────────────────────────
+  const failedRow = (id: string, attempts: number) => pool.query(
+    `INSERT INTO nordstern.deposit_releases (transaction_id,destination,amount_usdc,amount_inr,inr_per_usdc,rate_source,memo,status,attempts,stellar_tx_hash,updated_at)
+     VALUES ($1,$2,'10','900','90','t',$3,'failed',$4,$5, now() - interval '200 seconds')`, [id, WALLET, 'M' + id, attempts, 'a1'.repeat(32)]);
+  const auditActions = async () => (await pool.query('SELECT action, actor FROM nordstern.audit_logs ORDER BY seq')).rows.map((r) => r.action);
+  it('after the attempt budget is exhausted: NO more sends, status needs_review, the customer\'s AP transaction says so, an audit record exists', async () => {
+    await pool.query('TRUNCATE nordstern.audit_logs'); await failedRow('x1', 5);
+    const P = await import('../platform.js'); (P.patchTransaction as any).mockClear();
+    await R.reconcileDepositReleases(); await R.reconcileDepositReleases();                 // idempotent across ticks
+    expect(h.send).not.toHaveBeenCalled();
+    expect((await st('x1')).status).toBe('needs_review');
+    expect(P.patchTransaction).toHaveBeenCalledWith('x1', expect.objectContaining({ status: 'error', message: expect.stringMatching(/alerted|refund/i) }));
+    expect((await auditActions()).filter((a) => a === 'deposit.release.needs_review')).toHaveLength(1);
+    expect((await R.listDepositReviews()).map((r) => r.transactionId)).toContain('x1');
+  });
+  it('operator re-drive: needs owner/admin, a reason and a note; audited; the budget is restored and delivery completes', async () => {
+    await pool.query('TRUNCATE nordstern.audit_logs'); await failedRow('x2', 5); await R.reconcileDepositReleases();
+    await expect(R.redriveRelease('x2', { actor: { id: 'm', role: 'member' }, reason: 'fixed', note: 'deployed the asset contract' })).rejects.toMatchObject({ code: 'forbidden' });
+    await expect(R.redriveRelease('x2', { actor: { id: 'o', role: 'owner' }, reason: 'fixed', note: 'short' })).rejects.toMatchObject({ code: 'invalid' });
+    expect(h.send).not.toHaveBeenCalled();
+    h.send.mockResolvedValue('b'.repeat(64)); h.findC.mockResolvedValue(null);
+    const out = await R.redriveRelease('x2', { actor: { id: 'o', role: 'owner' }, reason: 'cause_fixed', note: 'deployed the asset contract and funded the treasury' });
+    expect(out.kind).toBe('released'); expect((await st('x2')).status).toBe('completed'); expect(h.send).toHaveBeenCalledTimes(1);
+    expect(await auditActions()).toContain('deposit.release.redrive');
+    await expect(R.redriveRelease('x2', { actor: { id: 'o', role: 'owner' }, reason: 'again', note: 'trying to double send it' })).rejects.toMatchObject({ code: 'not_open' });
+  });
+  it('re-drive adopts a transfer that actually landed instead of sending again', async () => {
+    await failedRow('x3', 5); await R.reconcileDepositReleases();
+    h.findC.mockResolvedValue({ hash: 'a1'.repeat(32) });
+    const out = await R.redriveRelease('x3', { actor: { id: 'o', role: 'admin' }, reason: 'checked', note: 'it did land, verified on a block explorer' });
+    expect(out).toEqual({ kind: 'released', hash: 'a1'.repeat(32) }); expect(h.send).not.toHaveBeenCalled();
+  });
   it('an UNCONFIRMED send is not surfaced as a failure: the release stays recoverable and no AP error is raised', async () => {
     await crow('unconf', 'failed', 120, null);
     h.send.mockRejectedValue(new Real.UnconfirmedTransferError('9'.repeat(64), 'status lookup failed'));

@@ -1,6 +1,7 @@
 import { pool } from './db.js';
 import { assetId } from './config.js';
 import { fetchTransaction, patchTransaction } from './platform.js';
+import { writeAudit } from './audit.js';
 import { assertTreasuryReserve, sendUsdc, findTreasuryPayment, findContractTransfer, isContractAccount, UnconfirmedTransferError } from './stellar.js';
 
 // ─── Deposit release: Transfer-After-Commit (outbox) ────────────────────────────
@@ -215,8 +216,14 @@ async function reconcileOne(r: Record<string, any>): Promise<void> {
   }
 
   if (r.attempts >= MAX_ATTEMPTS) {
-    if (r.status !== 'failed') await markFailed(p.transactionId, `no on-chain transfer after ${r.attempts} attempts`);
-    console.error(`[reconcile] ${p.transactionId} exhausted auto-recovery (${r.attempts} attempts) — manual review required`);
+    // DEFINITIVE failure: after bounded attempts, with the chain checked each time, nothing landed. Stop (no more sends),
+    // make it visible, and hand it to an operator: a terminal 'needs_review' state, the customer's AP transaction set to
+    // 'error' with a clear message, and an audit record. Resolution: operator verifies on-chain, then EITHER re-drives
+    // (redriveRelease, reasoned + audited) once the cause is fixed, OR refunds the fiat (existing refund action).
+    await pool.query(`UPDATE nordstern.deposit_releases SET status='needs_review', last_error=COALESCE(last_error,'') || ' | exhausted auto-recovery', updated_at=now() WHERE transaction_id=$1`, [p.transactionId]);
+    await patchTransaction(p.transactionId, { status: 'error', message: 'We could not deliver your tokens automatically. Our team has been alerted and will complete or refund this deposit.' }).catch(() => {});
+    await writeAudit('deposit.release.needs_review', `tx=${p.transactionId} dest=${p.destination} usdc=${p.usdcAmount} attempts=${r.attempts} hash=${r.stellar_tx_hash ?? 'none'}`, 'system').catch(() => {});
+    console.error(`[reconcile] ${p.transactionId} exhausted auto-recovery (${r.attempts} attempts) — needs_review`);
     return;
   }
 
@@ -236,4 +243,25 @@ export function startReleaseReconciler(): void {
       console.error('[reconcile] tick error:', e instanceof Error ? e.message : e),
     );
   }, RECONCILE_MS);
+}
+
+// ── Operator resolution of a deposit that could not be delivered ─────────────────────────────────────────
+export async function listDepositReviews() {
+  const { rows } = await pool.query(`SELECT transaction_id, destination, amount_usdc, amount_inr, attempts, stellar_tx_hash, last_error, updated_at FROM nordstern.deposit_releases WHERE status='needs_review' ORDER BY updated_at`);
+  return rows.map((r) => ({ transactionId: r.transaction_id, destination: r.destination, amountUsdc: r.amount_usdc, amountInr: r.amount_inr, attempts: r.attempts, lastHash: r.stellar_tx_hash, lastError: r.last_error, at: r.updated_at }));
+}
+/**
+ * Re-drive a 'needs_review' release after the operator fixed the cause (e.g. deployed the asset contract, funded the treasury).
+ * Authorised (owner/admin), reasoned, audited. Safe against a double send: the release first asks the chain about the last
+ * recorded transfer and adopts it if it landed; otherwise a fresh attempt budget is granted.
+ */
+export async function redriveRelease(transactionId: string, d: { actor: { id: string; role: string }; reason: string; note: string }): Promise<ExecuteOutcome> {
+  if (!['owner', 'admin'].includes(d.actor.role)) throw Object.assign(new Error('only an owner or admin may re-drive a release'), { code: 'forbidden' });
+  if (!d.reason || (d.note ?? '').trim().length < 10) throw Object.assign(new Error('a reason and a note of at least 10 characters are required'), { code: 'invalid' });
+  const { rows } = await pool.query(`SELECT * FROM nordstern.deposit_releases WHERE transaction_id=$1`, [transactionId]);
+  const r = rows[0];
+  if (!r || r.status !== 'needs_review') throw Object.assign(new Error('this release is not awaiting review'), { code: 'not_open' });
+  await pool.query(`UPDATE nordstern.deposit_releases SET status='failed', attempts=0, updated_at=now() WHERE transaction_id=$1`, [transactionId]);
+  await writeAudit('deposit.release.redrive', `tx=${transactionId} reason=${d.reason} note=${JSON.stringify(d.note.trim().slice(0, 300))} role=${d.actor.role}`, d.actor.id);
+  return executeRelease({ transactionId, destination: r.destination, usdcAmount: r.amount_usdc, inrAmount: r.amount_inr, inrPerUsdc: r.inr_per_usdc, rateSource: r.rate_source, memo: r.memo }, { afterStale: true });
 }

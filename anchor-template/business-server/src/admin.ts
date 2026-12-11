@@ -5,6 +5,7 @@ import { ASSET_CODE, ASSET_ISSUER_PUBLIC, TREASURY_PUBLIC, IS_MAINNET, assetId, 
 import { rate } from './adapters/index.js';
 import { pool } from './db.js';
 import { releaseDeposit } from './sep24.js';
+import { listDepositReviews, redriveRelease } from './releases.js';
 import crypto from 'crypto';
 import { writeAudit } from './audit.js';
 import { listOpenReviews, listOpenExcess, resolveReview, resolveExcess, ReviewError, REVIEW_REASONS, type Actor } from './withdrawalQuotes.js';
@@ -707,6 +708,25 @@ adminRouter.post('/price-oracle/config', async (req, res) => {
     res.json({ ok: true, policy });
   } catch (err) {
     if (err instanceof ConfigError) { res.status(err.code === 'forbidden' ? 403 : 400).json({ error: err.message, code: err.code }); return; }
+    res.status(500).json({ error: (err as Error).message });
+  }
+});
+
+// ─── Deposits that could not be delivered (needs_review) ──────────────────────────────────────────────────
+// After bounded automatic attempts (the chain is checked every time) the release stops sending and lands here. An operator
+// either fixes the cause and re-drives (owner/admin, reasoned, audited; it adopts a landed transfer rather than double-sending)
+// or refunds the fiat through the existing refund action.
+adminRouter.get('/deposit-reviews', async (_req, res) => {
+  try { res.json({ reviews: await listDepositReviews() }); } catch (err) { res.status(500).json({ error: (err as Error).message }); }
+});
+adminRouter.post('/deposit-reviews/:id/redrive', async (req, res) => {
+  const b = (req.body ?? {}) as { reason?: string; note?: string };
+  try {
+    const out = await redriveRelease(String(req.params.id), { actor: actorOf(req), reason: String(b.reason ?? ''), note: String(b.note ?? '') });
+    res.json({ ok: true, outcome: out.kind });
+  } catch (err) {
+    const code = (err as { code?: string }).code;
+    if (code) { res.status({ forbidden: 403, invalid: 400, not_open: 409 }[code] ?? 500).json({ error: (err as Error).message, code }); return; }
     res.status(500).json({ error: (err as Error).message });
   }
 });

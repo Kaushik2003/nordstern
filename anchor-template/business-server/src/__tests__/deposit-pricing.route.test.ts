@@ -17,10 +17,12 @@ const h = vi.hoisted(() => ({
   reference: vi.fn(),
   createOrder: vi.fn(),
   wouldMint: vi.fn(),
+  sacReady: vi.fn(),
 }));
 
 vi.mock('../platform.js', () => ({ fetchTransaction: h.fetchTransaction, patchTransaction: vi.fn(), listTransactions: vi.fn(async () => []) }));
 vi.mock('../stellar.js', () => ({
+  isContractAccount: (a: string) => a.startsWith('C'), assetContractReady: h.sacReady,
   hasUsdcTrustline: h.hasTrustline, generateMemo: (id: string) => `m-${id}`.slice(0, 28),
   sendUsdc: vi.fn(), findTreasuryPayment: vi.fn(), assertTreasuryReserve: vi.fn(),
 }));
@@ -76,6 +78,7 @@ beforeEach(() => {
   h.reference.mockResolvedValue(freshRef());
   h.wouldMint.mockResolvedValue(true);
   h.createOrder.mockResolvedValue(ORDER);
+  h.sacReady.mockResolvedValue(true);
 });
 
 describe('new deposit order — the guard gates CREATION only', () => {
@@ -251,5 +254,30 @@ describe('R7 — the console can change the guard at runtime (no restart)', () =
     expect((await page()).status).toBe(503); expect(h.createOrder).not.toHaveBeenCalled();
     await C.savePolicy({ mode: 'advisory' }, who);
     expect((await page()).status).toBe(200);
+  });
+});
+
+
+describe('smart-wallet (contract account) deposits: never take fiat for an asset that cannot be delivered', () => {
+  const WALLET = 'C' + 'A'.repeat(55);
+  const asWallet = () => h.fetchTransaction.mockResolvedValue({ id: 'tx1', kind: 'deposit', amount_expected: { amount: '10.5' }, destination_account: WALLET, creator: { account: WALLET } });
+  it('the asset contract (SAC) is NOT deployed → 503 before any order exists; nothing is charged', async () => {
+    await boot(); asWallet(); h.sacReady.mockResolvedValue(false);
+    const res = await page();
+    expect(res.status).toBe(503); expect(await res.text()).toMatch(/Nothing has been charged/);
+    expect(h.createOrder).not.toHaveBeenCalled(); expect(h.rateQuote).not.toHaveBeenCalled(); expect(h.reference).not.toHaveBeenCalled();
+  });
+  it('a failed availability lookup is treated as not ready (fail closed)', async () => {
+    await boot(); asWallet(); h.sacReady.mockResolvedValue(false);                       // assetContractReady returns false on any lookup error
+    expect((await page()).status).toBe(503); expect(h.createOrder).not.toHaveBeenCalled();
+  });
+  it('SAC deployed → the deposit proceeds exactly as for a classic wallet', async () => {
+    await boot(); asWallet();
+    const res = await page();
+    expect(res.status).toBe(200); expect(h.createOrder).toHaveBeenCalledTimes(1);
+  });
+  it('classic destinations are not affected by the SAC check at all', async () => {
+    await boot(); h.sacReady.mockResolvedValue(false);
+    expect((await page()).status).toBe(200); expect(h.sacReady).not.toHaveBeenCalled();
   });
 });

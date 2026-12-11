@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { ASSET_CODE, ASSET_ISSUER_PUBLIC, IS_MAINNET, TREASURY_PUBLIC, ANCHOR_DISPLAY_NAME, ANCHOR_LOGO_URL, assetId } from './config.js';
 import { fetchTransaction, patchTransaction } from './platform.js';
-import { generateMemo, hasUsdcTrustline } from './stellar.js';
+import { assetContractReady, generateMemo, hasUsdcTrustline, isContractAccount } from './stellar.js';
 import { executeRelease } from './releases.js';
 import { rate, deposit } from './adapters/index.js';
 import { kyc } from './adapters/index.js';
@@ -363,6 +363,9 @@ export async function releaseDeposit(transactionId: string): Promise<ReleaseOutc
 
   // Trustline is amount-independent, so check it BEFORE we claim — a user-fixable
   // failure (no trustline) then doesn't consume the one-shot payment claim.
+  if (isContractAccount(destination) && !(await assetContractReady())) {
+    throw new Error(`destination ${destination} is a smart wallet but the ${ASSET_CODE} asset contract is not deployed — cannot deliver`);
+  }
   if (!(await hasUsdcTrustline(destination))) {
     throw new Error(`destination ${destination} has no ${ASSET_CODE} trustline — add it in your wallet, then retry`);
   }
@@ -568,6 +571,14 @@ sep24Router.get('/interactive', async (req, res) => {
   if (deposit.createOrder) {
     const destination = tx.destination_account;
     if (!destination) { res.status(400).send('<h3>no destination_account on transaction</h3>'); return; }
+    if (isContractAccount(destination) && !(await assetContractReady())) {
+      // Refuse BEFORE any fiat is collected: a smart wallet can only receive this asset through its Stellar Asset Contract.
+      log.warn('deposit to a contract account refused: asset contract not deployed', { transactionId: transaction_id, asset: ASSET_CODE });
+      res.status(503).type('html').send(page('Deposits to smart wallets unavailable', `
+        <div class="center"><h2>Smart-wallet deposits are not available for ${ASSET_CODE} yet</h2>
+        <p class="note" style="text-align:center">This anchor cannot deliver ${ASSET_CODE} to a smart wallet right now. Nothing has been charged. Use a classic Stellar wallet, or try again later.</p></div>`));
+      return;
+    }
     if (!(await hasUsdcTrustline(destination))) {
       res.type('html').send(page(`Deposit ${ASSET_CODE}`, `
         <h2>Add a ${ASSET_CODE} trustline</h2>

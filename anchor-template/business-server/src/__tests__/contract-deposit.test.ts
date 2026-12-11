@@ -78,6 +78,23 @@ describe('sendUsdcToContract builds exactly one SAC transfer from the treasury',
   });
 });
 
+describe('assetContractReady: the asset contract must exist before a smart-wallet deposit is accepted', () => {
+  const srv = (entries: unknown[] | Error) => ({ calls: 0, getLedgerEntries: async function () { (this as any).calls++; if (entries instanceof Error) throw entries; return { entries }; } }) as any;
+  it('deployed → true, and the positive answer is cached', async () => {
+    Real._resetSacCache(); const s = srv([{}]); let t = 1000;
+    expect(await Real.assetContractReady({ server: s, now: () => t })).toBe(true); t += 60_000;
+    expect(await Real.assetContractReady({ server: s, now: () => t })).toBe(true); expect(s.calls).toBe(1);
+  });
+  it('missing → false and NEVER cached (a later deployment is picked up at once)', async () => {
+    Real._resetSacCache(); const missing = srv([]);
+    expect(await Real.assetContractReady({ server: missing })).toBe(false);
+    expect(await Real.assetContractReady({ server: srv([{}]) })).toBe(true);
+  });
+  it('a lookup error is "not ready" (fail closed), not an exception', async () => {
+    Real._resetSacCache(); expect(await Real.assetContractReady({ server: srv(new Error('rpc down')) })).toBe(false);
+  });
+});
+
 describe('contract accounts have no trustline: they can always receive', () => {
   it('hasUsdcTrustline is true for C… without any network call; isContractAccount discriminates', async () => {
     expect(S.isContractAccount(WALLET)).toBe(true); expect(S.isContractAccount(Keypair.random().publicKey())).toBe(false);

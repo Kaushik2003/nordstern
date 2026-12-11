@@ -53,6 +53,25 @@ export async function assertTreasuryReserve(amount: string): Promise<void> {
 
 // Does the recipient have a USDC trustline? A payment to an account without one
 // fails; a real wallet establishes it before deposit. We surface a clear error.
+/**
+ * Is the asset's Stellar Asset Contract deployed? Contract accounts can only hold/receive a classic asset through its SAC,
+ * so a deposit to a smart wallet is undeliverable until it exists. Checked BEFORE the customer pays fiat. A positive answer
+ * is cached (a deployed contract never disappears except on a testnet reset); a negative or failed lookup is never cached
+ * and a failed lookup counts as "not ready" (fail closed: never take fiat we cannot deliver against).
+ */
+let sacReadyUntil = 0;
+export async function assetContractReady(deps: { server?: Pick<rpc.Server, 'getLedgerEntries'>; now?: () => number } = {}): Promise<boolean> {
+  const now = (deps.now ?? Date.now)();
+  if (now < sacReadyUntil) return true;
+  try {
+    const server = deps.server ?? new rpc.Server(SOROBAN_RPC_URL);
+    const r = await server.getLedgerEntries(new Contract(usdcAsset().contractId(NET_PASS)).getFootprint());
+    if (r.entries.length > 0) { sacReadyUntil = now + 10 * 60_000; return true; }
+    return false;
+  } catch { return false; }
+}
+export const _resetSacCache = () => { sacReadyUntil = 0; };
+
 export const isContractAccount = (account: string): boolean => StrKey.isValidContract(account);
 
 export async function hasUsdcTrustline(account: string): Promise<boolean> {

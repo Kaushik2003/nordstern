@@ -3,6 +3,7 @@ import { type ClientOptions, type ResolvedConfig, resolveConfig } from './config
 import type { ClientContext } from './context.js';
 import { HttpClient } from './http.js';
 import { QuotesResource } from './quotes.js';
+import { SessionsResource } from './sessions.js';
 
 /**
  * Entry point. `network` defaults to `testnet`; the aggregator URL is configurable and the
@@ -18,18 +19,22 @@ export class Nordstern {
   readonly config: Readonly<ResolvedConfig>;
   readonly anchors: AnchorsResource;
   readonly quotes: QuotesResource;
+  readonly sessions: SessionsResource;
 
   constructor(options: ClientOptions = {}) {
     this.config = Object.freeze(resolveConfig(options));
+    const httpFor = (baseUrl: string) => new HttpClient({
+      baseUrl, fetch: options.fetch, timeoutMs: options.timeoutMs, maxRetries: options.maxRetries, allowInsecureHttp: options.allowInsecureHttp,
+    });
     const ctx: ClientContext = {
       config: this.config,
       now: options.now ?? Date.now,
-      http: new HttpClient({
-        baseUrl: this.config.aggregatorUrl, fetch: options.fetch, timeoutMs: options.timeoutMs,
-        maxRetries: options.maxRetries, allowInsecureHttp: options.allowInsecureHttp,
-      }),
+      http: httpFor(this.config.aggregatorUrl),
+      httpFor,
+      allowInsecureHttp: options.allowInsecureHttp === true,
     };
     this.anchors = new AnchorsResource(ctx);
     this.quotes = new QuotesResource(ctx);
+    this.sessions = new SessionsResource(ctx, this.anchors);
   }
 }

@@ -7,3 +7,8 @@ export * from './config.js';
 export { Nordstern } from './client.js';
 export type { Anchor, AnchorAsset, Limits, ListAnchorsOptions } from './anchors.js';
 export type { Quote, QuoteRequest, CompareOptions } from './quotes.js';
+export type { WalletAdapter } from './wallet.js';
+export { Session } from './sessions.js';
+export type { OpenSessionOptions } from './sessions.js';
+export { classifyAccount } from './sep10.js';
+export type { AccountKind } from './sep10.js';

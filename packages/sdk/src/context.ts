@@ -4,7 +4,14 @@ import { InvalidResponseError, NetworkMismatchError } from './errors.js';
 import type { HttpClient } from './http.js';
 
 /** Shared, internal wiring handed to each resource. */
-export interface ClientContext { http: HttpClient; config: ResolvedConfig; now: () => number }
+export interface ClientContext {
+  http: HttpClient;
+  config: ResolvedConfig;
+  now: () => number;
+  /** A client for ANOTHER origin (an anchor's SEP endpoints) with the same safety policy as `http`. */
+  httpFor: (baseUrl: string) => HttpClient;
+  allowInsecureHttp: boolean;
+}
 
 /**
  * Runtime validation of EVERY server answer. TypeScript types vanish at runtime; a wrong or

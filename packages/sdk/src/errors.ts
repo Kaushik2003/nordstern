@@ -9,7 +9,8 @@
 export type ErrorCode =
   | 'network_error' | 'timeout' | 'aborted' | 'invalid_response' | 'invalid_parameter'
   | 'api_error' | 'not_found' | 'rate_limited' | 'service_unavailable'
-  | 'no_eligible_anchor' | 'amount_out_of_limits' | 'network_mismatch';
+  | 'no_eligible_anchor' | 'amount_out_of_limits' | 'network_mismatch'
+  | 'auth_error' | 'wallet_rejected' | 'session_expired';
 
 export interface ErrorContext { method?: string; path?: string; status?: number; apiCode?: string; details?: unknown }
 
@@ -69,6 +70,24 @@ export class NoEligibleAnchorError extends ApiError {
 /** The amount is outside every eligible anchor's limits; `context.details` lists them. */
 export class AmountOutOfLimitsError extends ApiError {
   constructor(message: string, opts: { context?: ErrorContext } = {}) { super(message, { code: 'amount_out_of_limits', ...opts }); }
+}
+
+export type AuthFailureReason =
+  | 'invalid_challenge' | 'challenge_expired' | 'tampered_signature' | 'rejected_by_anchor' | 'invalid_token' | 'anchor_misconfigured';
+
+/** Authentication failed; `reason` is stable and machine-readable. Never carries tokens or signed XDR. */
+export class AuthError extends NordsternError {
+  constructor(public readonly reason: AuthFailureReason, message: string, opts: { cause?: unknown; context?: ErrorContext } = {}) {
+    super('auth_error', message, opts);
+  }
+}
+/** The wallet declined, failed or could not sign. Nothing was sent to the anchor. */
+export class WalletRejectedError extends NordsternError {
+  constructor(message = 'The wallet did not sign the request', opts: { cause?: unknown; context?: ErrorContext } = {}) { super('wallet_rejected', message, opts); }
+}
+/** A session was used after it expired (or for another anchor/network/host). Re-authenticate. */
+export class SessionExpiredError extends NordsternError {
+  constructor(message = 'The session has expired: authenticate again', opts: { context?: ErrorContext } = {}) { super('session_expired', message, opts); }
 }
 
 /** The API, an anchor or a challenge is on a different Stellar network than this client is configured for. */

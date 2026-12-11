@@ -15,6 +15,9 @@ export const NETWORK_PASSPHRASES: Record<NetworkName, string> = {
  */
 export const DEFAULT_MAINNET_AGGREGATOR_URL = 'https://api.nordstern.live/aggregator';
 
+export const networkFromPassphrase = (p: string | undefined): NetworkName | undefined =>
+  p === NETWORK_PASSPHRASES.testnet ? 'testnet' : p === NETWORK_PASSPHRASES.mainnet ? 'mainnet' : undefined;
+
 export interface ClientOptions {
   /** Defaults to `testnet`. */
   network?: NetworkName;

@@ -1,9 +1,11 @@
 import { listTransactions, patchTransaction, fetchTransaction } from './platform.js';
 import { assetId } from './config.js';
 import { payout } from './adapters/index.js';
+import { PayoutNotSentError } from './adapters/payout/PayoutProvider.js';
+import { ingestTreasury } from './treasuryLedger.js';
 import { pool } from './db.js';
 import { generateMemo } from './stellar.js';
-import { payableFor, settleWithdrawals } from './withdrawalQuotes.js';
+import { payableFor, reconcileInbound } from './withdrawalQuotes.js';
 
 // ─── Withdrawal poller (off-ramp) ──────────────────────────────────────────────
 // The AP Observer moves a withdrawal to `pending_anchor` once the user's USDC
@@ -55,6 +57,13 @@ async function claimWithdrawalPayout(txId: string, usdcAmount: string, inrAmount
 
 const markWithdrawalPaid = (txId: string, ref: string | null) =>
   pool.query(`UPDATE nordstern.withdrawal_payouts SET status='completed', reference=$2, updated_at=now() WHERE transaction_id=$1`, [txId, ref]);
+// 'unknown' = we sent (or may have sent) the payout and cannot tell whether the PSP executed it. NEVER re-sent blindly:
+// only resolveInFlightPayouts() may move it on, by asking the PSP what it holds for our idempotency key.
+const markWithdrawalUnknown = (txId: string, msg: string) =>
+  pool.query(`UPDATE nordstern.withdrawal_payouts SET status='unknown', last_error=$2, updated_at=now() WHERE transaction_id=$1`, [txId, msg.slice(0, 500)]);
+// 'pending' = the PSP accepted it and it is settling; completed by polling status().
+const markWithdrawalPending = (txId: string, ref: string | null) =>
+  pool.query(`UPDATE nordstern.withdrawal_payouts SET status='pending', reference=COALESCE($2, reference), updated_at=now() WHERE transaction_id=$1`, [txId, ref]);
 const markWithdrawalFailed = (txId: string, msg: string) =>
   pool.query(`UPDATE nordstern.withdrawal_payouts SET status='failed', last_error=$2, updated_at=now() WHERE transaction_id=$1`, [txId, msg.slice(0, 500)]);
 
@@ -100,7 +109,8 @@ export async function processWithdrawal(tx: Record<string, any>): Promise<void> 
     let payable = await payableFor(tx.id);
     if (!payable) {
       // The AP can advance a withdrawal without us having seen the on-chain payment: verify it ourselves.
-      await settleWithdrawals([{ id: tx.id, memo: generateMemo(tx.id) }]);
+      await ingestTreasury();
+      await reconcileInbound(new Map([[generateMemo(tx.id), tx.id]]));
       payable = await payableFor(tx.id);
     }
     if (!payable) { holdNotice(tx.id); return; }
@@ -120,17 +130,30 @@ export async function processWithdrawal(tx: Record<string, any>): Promise<void> 
   console.log(`[withdrawal] ${tx.id}: received ${usdcAmount} USDC → paying ₹${inrAmount}`);
   let result;
   try {
-    result = await payout.disburse({ transactionId: tx.id, inrAmount, usdcAmount, destination: tx.destination_account });
+    // idempotencyKey = the SEP-24 transaction id: the PSP can never execute this withdrawal twice, however often we send.
+    result = await payout.disburse({ transactionId: tx.id, idempotencyKey: tx.id, inrAmount, usdcAmount, destination: tx.destination_account });
   } catch (err) {
-    await markWithdrawalFailed(tx.id, err instanceof Error ? err.message : String(err));
+    const msg = err instanceof Error ? err.message : String(err);
+    if (err instanceof PayoutNotSentError) {
+      await markWithdrawalFailed(tx.id, msg);                 // provably never sent: safe to re-drive
+    } else {
+      // Timeout / lost response / 5xx / anything we cannot classify: the PSP MAY have paid. Park it as 'unknown' —
+      // it is not re-sent; resolveInFlightPayouts() asks the PSP before anything else can happen.
+      await markWithdrawalUnknown(tx.id, msg);
+      console.error(`[withdrawal] ${tx.id} payout outcome UNKNOWN (${msg}) — will verify with the provider, not retry`);
+    }
     throw err;
   }
 
-  if (result.status !== 'completed') {
-    // Never complete a withdrawal whose fiat payout hasn't confirmed. Mark 'failed'
-    // so the next tick can re-drive it (the claim reclaims 'failed' rows).
-    await markWithdrawalFailed(tx.id, `payout ${result.status}: ${result.message ?? ''}`);
-    console.log(`[withdrawal] ${tx.id} payout=${result.status} (${result.message ?? ''}) — left pending`);
+  if (result.status === 'failed') {
+    // The PSP definitively refused it. Re-drivable: same amount, same idempotency key.
+    await markWithdrawalFailed(tx.id, `payout failed: ${result.message ?? ''}`);
+    console.log(`[withdrawal] ${tx.id} payout failed (${result.message ?? ''}) — will retry`);
+    return;
+  }
+  if (result.status === 'pending') {
+    await markWithdrawalPending(tx.id, result.reference ?? null);
+    console.log(`[withdrawal] ${tx.id} payout accepted, settling (ref ${result.reference ?? 'n/a'})`);
     return;
   }
 
@@ -141,30 +164,68 @@ export async function processWithdrawal(tx: Record<string, any>): Promise<void> 
   console.log(`[withdrawal] ${tx.id} → completed (ref ${result.reference ?? 'n/a'})`);
 }
 
-// ── Self-detection: pending_user_transfer_start → pending_anchor ────────────────
-// Normally the AP's HorizonPaymentObserver advances the withdrawal; this catches what it can't, AND classifies every
-// on-chain payment against the locked quote (exact / partial / over / late / no quote) using the ledger-close time of
-// its inclusion. Only an exact, on-time payment advances the withdrawal; the rest become operator reviews.
-// Quoted withdrawals whose AP session has since EXPIRED stay scanned for LATE_SCAN_MS so a late payment is flagged, not lost.
-const LATE_SCAN_MS = 24 * 3_600_000;
-export async function detectIncomingWithdrawals(): Promise<void> {
-  const records = await listTransactions({ sep: '24' });
-  const quoted = new Set((await pool.query(
-    `SELECT transaction_id FROM nordstern.withdrawal_quotes WHERE expires_at > now() - make_interval(secs => $1)`, [LATE_SCAN_MS / 1000])).rows.map((r) => r.transaction_id));
-  const candidates = records.filter((r: any) => r.kind === 'withdrawal' &&
-    (r.status === 'pending_user_transfer_start' || (r.status === 'expired' && quoted.has(r.id))));
-  if (candidates.length === 0) return;
-  const settled = await settleWithdrawals(candidates.map((t: any) => ({ id: t.id, memo: generateMemo(t.id) })));
-  for (const tx of candidates) {
+// Resolve payouts whose outcome we don't know: 'unknown' (timeout/lost response), 'pending' (PSP still settling) and
+// 'processing' rows stranded by a crash. The ONLY thing done is asking the PSP what it holds for our idempotency key;
+// money is never re-sent from here. 'not_found' (the PSP never saw it) releases the row for a normal, idempotent retry.
+const STALE_PROCESSING_SEC = 120;
+export async function resolveInFlightPayouts(): Promise<void> {
+  const { rows } = await pool.query(
+    `SELECT transaction_id, amount_usdc, amount_inr, status FROM nordstern.withdrawal_payouts
+      WHERE status IN ('unknown','pending') OR (status = 'processing' AND updated_at < now() - make_interval(secs => $1))`, [STALE_PROCESSING_SEC]);
+  for (const row of rows) {
+    const id: string = row.transaction_id;
+    if (!payout.status) {
+      if (row.status !== 'pending') console.warn(`[withdrawal] ${id} payout is '${row.status}' and this provider cannot report status — needs an operator`);
+      continue;
+    }
     try {
-      const accepted = (settled.get(tx.id) ?? []).find((r) => r.classification === 'accepted');
-      if (accepted && tx.status === 'pending_user_transfer_start') {
-        await patchTransaction(tx.id, { status: 'pending_anchor' });
-        console.log(`[withdrawal] ${tx.id} transfer ${accepted.hash} included in time → pending_anchor`);
+      const r = await payout.status(id);
+      if (r.status === 'completed') {
+        await markWithdrawalPaid(id, ('reference' in r ? r.reference : null) ?? null);
+        await completeInAp(id, row.amount_usdc, row.amount_inr).catch((e) => console.error(`[withdrawal] ${id} AP completion failed:`, (e as Error).message));
+        console.log(`[withdrawal] ${id} → completed after provider verification`);
+      } else if (r.status === 'failed') {
+        await markWithdrawalFailed(id, `provider reports failed: ${'message' in r ? r.message ?? '' : ''}`);
+      } else if (r.status === 'not_found') {
+        await markWithdrawalFailed(id, 'provider has no record of this payout (safe to retry with the same idempotency key)');
+      } else if (row.status !== 'pending') {
+        await markWithdrawalPending(id, 'reference' in r ? r.reference ?? null : null);
       }
-      for (const r of settled.get(tx.id) ?? []) {
-        if (r.reviewStatus === 'open') console.warn(`[withdrawal] ${tx.id}: payment ${r.hash} is '${r.classification}' → operator review`);
-      }
+    } catch (e) {
+      console.error(`[withdrawal] ${id} provider status check failed (leaving as ${row.status}):`, (e as Error).message);
+    }
+  }
+}
+
+// ── Self-detection: pending_user_transfer_start → pending_anchor ────────────────
+// The treasury's inbound payments are ingested into the durable ledger (cursor in the DB: downtime and volume can delay
+// but never skip a payment) and then matched to withdrawals BY MEMO against the quote table with NO age limit, so a
+// payment that turns up days after its session expired is still found, classified (late) and queued for review.
+// Only an exact, on-time payment advances the AP transaction. In-flight withdrawals that were never rate-locked are
+// matched by their derived memo and reviewed as no_quote.
+export async function detectIncomingWithdrawals(): Promise<void> {
+  await ingestTreasury();
+  const records = await listTransactions({ sep: '24' });
+  const withdrawals = records.filter((r: any) => r.kind === 'withdrawal');
+  const ids = withdrawals.map((t: any) => t.id);
+  const quoted = new Set((await pool.query('SELECT transaction_id FROM nordstern.withdrawal_quotes WHERE transaction_id = ANY($1)', [ids])).rows.map((r) => r.transaction_id));
+  const legacy = new Map<string, string>();
+  for (const t of withdrawals) {
+    if (!quoted.has(t.id) && (t.status === 'pending_user_transfer_start' || t.status === 'pending_anchor')) legacy.set(generateMemo(t.id), t.id);
+  }
+  const fresh = await reconcileInbound(legacy);
+  for (const [txId, receipts] of fresh) {
+    for (const r of receipts) if (r.reviewStatus === 'open') console.warn(`[withdrawal] ${txId}: payment ${r.operationId} is '${r.classification}' → operator review`);
+  }
+  const awaiting = withdrawals.filter((t: any) => t.status === 'pending_user_transfer_start');
+  if (awaiting.length === 0) return;
+  const accepted = new Set((await pool.query(
+    `SELECT transaction_id FROM nordstern.withdrawal_receipts WHERE classification = 'accepted' AND transaction_id = ANY($1)`, [awaiting.map((t: any) => t.id)])).rows.map((r) => r.transaction_id));
+  for (const tx of awaiting) {
+    if (!accepted.has(tx.id)) continue;
+    try {
+      await patchTransaction(tx.id, { status: 'pending_anchor' });
+      console.log(`[withdrawal] ${tx.id} transfer included in time → pending_anchor`);
     } catch (err) {
       console.error(`[withdrawal] detect error on ${tx.id}:`, (err as Error).message);
     }
@@ -242,6 +303,9 @@ async function poll(): Promise<void> {
         console.error(`[withdrawal] error on ${tx.id}:`, err.message),
       );
     }
+
+    // 2b. Resolve payouts whose outcome is unknown / still settling by asking the PSP (never by re-sending).
+    await resolveInFlightPayouts().catch((err) => console.error('[withdrawal] payout resolution error:', (err as Error).message));
 
     // 3. Payable receipts whose AP transaction is not pending_anchor (late-noticed on-time payments, approved reviews).
     await payHeldReceipts();

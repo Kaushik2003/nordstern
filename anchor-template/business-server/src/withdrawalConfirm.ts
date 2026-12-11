@@ -36,11 +36,18 @@ export async function confirmWithdrawal(transactionId: string, usdcAmount: strin
   const net = new BigNumber(priced.inrAmount).minus(fee);
   if (!net.isFinite() || net.lte(0)) return { kind: 'unavailable', message: 'amount too small after fees' };
   const v = priced.assessment.verdict;
-  const { quote } = await lockQuote({
+  let quote: WithdrawalQuote;
+  try {
+    ({ quote } = await lockQuote({
     transactionId, amountUsdc: usdcAmount, memo,
     inrPerUsdc: priced.inrPerUsdc, grossInr: priced.inrAmount, feeInr: fee, amountInr: net.toFixed(2), rateSource: priced.rateSource,
     audit: { referenceInrPerUsdc: priced.assessment.reference?.inrPerUsdc ?? null, deviationBps: v.deviationBps, guardStatus: v.status, guardMode: v.mode },
-  });
+    }));
+  } catch (e) {
+    // memo is unique: a (vanishingly rare) collision with another withdrawal is refused rather than risking two customers' payments mixing
+    if ((e as { code?: string }).code === '23505') return { kind: 'unavailable', message: 'reference collision — start a new withdrawal' };
+    throw e;
+  }
   // Concurrent confirmations race on lockQuote; whoever lost gets the winner's row (terms may differ from what THEY priced).
   if (isExpired(quote)) return { kind: 'expired', quote };
   await expect();

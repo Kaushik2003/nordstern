@@ -145,3 +145,6 @@ export const PRICE_GUARD_ASSET_ISSUERS = new Set(
 // within the window is honoured at the locked rate whatever happens afterwards (payout delays, oracle/feed outages);
 // anything later goes to operator review and is never silently repriced.
 export const WITHDRAWAL_QUOTE_WINDOW_SEC = Math.max(60, envNum('WITHDRAWAL_QUOTE_WINDOW_SEC', 900));
+// First-run lookback for the treasury payment ledger (days). 0 = ingest the treasury's full history from the start.
+// After the first run the DB-persisted cursor is authoritative and nothing is ever skipped, whatever the downtime.
+export const TREASURY_SCAN_LOOKBACK_DAYS = envNum('TREASURY_SCAN_LOOKBACK_DAYS', 30);

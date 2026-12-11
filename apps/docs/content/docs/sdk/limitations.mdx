@@ -9,6 +9,10 @@ import { Callout } from 'fumadocs-ui/components/callout';
   Everything below the line "tested" has been exercised against in-process fakes and a loopback simulator only. Real-anchor behaviour (CORS, Anchor Platform response shapes, SEP-10 specifics, Horizon) must be confirmed with the [checklist](/sdk/testing-and-example#the-b6-checklist) before relying on this SDK.
 </Callout>
 
+<Callout type="warn" title="Second live-integration blocker: Anchor Platform amount_out / expiry sync">
+  A withdrawal's locked INR amount and quote expiry are enforced by the anchor's own database, but are **not yet written to the Anchor Platform transaction** (`amount_out`, `user_action_required_by`). Wallets that read those fields from the AP will not display the locked terms. This must be verified against a live Anchor Platform alongside B6 before any release.
+</Callout>
+
 ## Not yet verified
 
 - The interactive URL is on the anchor's own host; `GET /transaction?id=` is served; amounts are strings (the customer app reads object-shaped amounts: one of the two is wrong); SEP-10 `home_domain` / `web_auth_domain` behaviour; CORS on `stellar.toml`, `/auth` and SEP-24.

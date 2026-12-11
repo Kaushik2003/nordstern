@@ -15,10 +15,8 @@ const h = vi.hoisted(() => ({
   listTransactions: vi.fn(),
   findPayments: vi.fn(),
 }));
-vi.mock('../stellar.js', () => ({
-  generateMemo: (id: string) => id.replace(/-/g, '').slice(0, 8).toUpperCase(),
-  findTreasuryPaymentsByMemo: h.findPayments,
-}));
+vi.mock('../stellar.js', () => ({ generateMemo: (id: string) => id.replace(/-/g, '').slice(0, 8).toUpperCase() }));
+vi.mock('../treasuryLedger.js', async (orig) => ({ ...(await orig<typeof import('../treasuryLedger.js')>()), ingestTreasury: h.findPayments }));
 
 vi.mock('../adapters/index.js', () => ({
   rate: { quote: h.quote },
@@ -49,8 +47,8 @@ const fund = async (id: string, inr = '850.00') => {
     `INSERT INTO nordstern.withdrawal_quotes (transaction_id, amount_usdc, inr_per_usdc, gross_inr, fee_inr, amount_inr, rate_source, memo, expires_at)
      VALUES ($1,'10.00','85','850.00','0.00',$2,'test',$3, now() + interval '15 minutes') RETURNING id`, [id, inr, id.toUpperCase()])).rows[0];
   await pool.query(
-    `INSERT INTO nordstern.withdrawal_receipts (stellar_tx_hash, transaction_id, quote_id, amount_usdc, paid_at, classification)
-     VALUES ($1,$2,$3,'10.00', now(), 'accepted')`, ['hash-' + id, id, q.id]);
+    `INSERT INTO nordstern.withdrawal_receipts (operation_id, stellar_tx_hash, transaction_id, quote_id, amount_usdc, paid_at, classification)
+     VALUES ($1,$1,$2,$3,'10.00', now(), 'accepted')`, ['hash-' + id, id, q.id]);
 };
 
 const rowOf = async (id: string) =>
@@ -68,7 +66,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await pool.query('TRUNCATE nordstern.withdrawal_payouts, nordstern.withdrawal_receipts, nordstern.withdrawal_quotes CASCADE');
-  h.findPayments.mockReset().mockResolvedValue([]);
+  h.findPayments.mockReset().mockResolvedValue({ stored: 0, caughtUp: true });
   h.quote.mockReset().mockRejectedValue(new Error('the rate feed must NOT be consulted at payout'));
   h.disburse.mockReset().mockResolvedValue({ status: 'completed', reference: 'PAYOUT_REF' });
   h.patchTransaction.mockReset().mockResolvedValue(undefined);

@@ -55,11 +55,20 @@ export async function myTransactions(): Promise<CustomerTx[]> {
   return body.transactions;
 }
 
-// Where to send the asset for a withdrawal (native "click to send").
-export async function withdrawInstructions(txId: string): Promise<{ treasury: string; memo: string; assetCode: string }> {
-  const r = await fetch(`/biz/customer/withdraw/${txId}`, { credentials: 'include' });
-  if (!r.ok) throw new Error('Could not load transfer details');
-  return r.json();
+export interface LockedWithdrawal {
+  locked: true; treasury: string; memo: string; assetCode: string;
+  quote: { amountUsdc: string; inrPerUsdc: string; feeInr: string; amountInr: string; lockedAt: string; expiresAt: string };
+}
+
+// Locking is an EXPLICIT customer act: opening a screen never locks a rate or reveals where to send.
+// Call this only from a "Confirm and lock rate" button. Idempotent (a repeat returns the same locked terms).
+export async function confirmWithdrawal(txId: string): Promise<LockedWithdrawal> {
+  const r = await fetch(`/biz/customer/withdraw/${txId}/confirm`, {
+    method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ confirm: true }),
+  });
+  const b = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(b.message ?? 'Could not lock the rate. Nothing was sent.');
+  return b as LockedWithdrawal;
 }
 
 // Native send: build the asset payment to the treasury with the required memo, sign it in the

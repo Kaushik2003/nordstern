@@ -6,7 +6,9 @@ import { rate } from './adapters/index.js';
 import { pool } from './db.js';
 import { releaseDeposit } from './sep24.js';
 import crypto from 'crypto';
-import { listOpenReviews, resolveReview, ReviewError } from './withdrawalQuotes.js';
+import { writeAudit } from './audit.js';
+import { listOpenReviews, listOpenExcess, resolveReview, resolveExcess, ReviewError, REVIEW_REASONS, type Actor } from './withdrawalQuotes.js';
+import { listUnmatchedInbound } from './treasuryLedger.js';
 
 // ─── Admin API (operator dashboard) ────────────────────────────────────────────
 // Read-only, live data for the Next.js dashboard: treasury float, transaction
@@ -317,30 +319,8 @@ adminRouter.get('/users', async (_req, res) => {
   }
 });
 
-// Helper for writing to tamper-evident audit log
-async function writeAuditLog(action: string, detail: string, actor: string): Promise<void> {
-  const client = await pool.connect();
-  try {
-    await client.query('BEGIN');
-    const { rows } = await client.query('SELECT hash FROM nordstern.audit_logs ORDER BY seq DESC LIMIT 1');
-    const prevHash = rows[0]?.hash ?? '0000000000000000';
-    const at = Date.now();
-    const hashInput = prevHash + action + detail + actor + String(at);
-    const hash = crypto.createHash('sha256').update(hashInput).digest('hex').slice(0, 16);
-    
-    await client.query(
-      `INSERT INTO nordstern.audit_logs (action, detail, actor, hash, prev_hash)
-       VALUES ($1, $2, $3, $4, $5)`,
-      [action, detail, actor, hash, prevHash]
-    );
-    await client.query('COMMIT');
-  } catch (err) {
-    await client.query('ROLLBACK');
-    throw err;
-  } finally {
-    client.release();
-  }
-}
+// Tamper-evident audit log writer lives in ./audit.ts (shared with the money paths).
+const writeAuditLog = (action: string, detail: string, actor: string) => writeAudit(action, detail, actor);
 
 // ─── Phase E: Compliance Cases Endpoints ──────────────────────────────────────────
 adminRouter.get('/compliance/cases', async (_req, res) => {
@@ -637,26 +617,54 @@ adminRouter.post('/treasury/pause', async (req, res) => {
 });
 
 // ─── Withdrawal payment reviews (R4) ───────────────────────────────────────────────
-// Payments the system will NOT pay automatically: partial, over-paid, late (after the quote expired), received before a
-// quote existed, duplicates, or funds received for a withdrawal that was never rate-locked. An operator decides; the
-// system never reprices received funds on its own.
+// Payments the system will NOT pay automatically (partial, over-paid, late, before the quote, funds with no locked rate)
+// wait here for an operator. Reading needs any operator session; DECIDING needs an owner/admin, a coded reason and a
+// written note, and is recorded in the tamper-evident audit log in the same transaction. Duplicate and excess funds are
+// a SEPARATE ledger (/withdrawal-excess): they are never part of an agreed payout.
+const actorOf = (req: any): Actor => {
+  const op = req.operator as { sub?: string; role?: string } | undefined;
+  // With org scoping configured the role comes from platform-api. Without it (standalone dev) there is no role to check:
+  // allowed on testnet only — mainnet money decisions always need a verified owner/admin.
+  return { id: op?.sub ?? 'unknown', role: op?.role ?? (IS_MAINNET ? 'none' : 'owner') };
+};
+const reviewError = (res: any, err: unknown) => {
+  if (err instanceof ReviewError) {
+    const status = { not_found: 404, invalid: 400, forbidden: 403, not_open: 409, conflict: 409 }[err.code];
+    res.status(status).json({ error: err.message, code: err.code }); return;
+  }
+  res.status(500).json({ error: (err as Error).message });
+};
+
 adminRouter.get('/withdrawal-reviews', async (_req, res) => {
-  try { res.json({ reviews: await listOpenReviews() }); }
+  try { res.json({ reviews: await listOpenReviews(), reasons: REVIEW_REASONS }); }
   catch (err) { res.status(500).json({ error: (err as Error).message }); }
 });
 
-adminRouter.post('/withdrawal-reviews/:hash/resolve', async (req, res) => {
-  const body = (req.body ?? {}) as { action?: string; inrAmount?: string; note?: string };
+adminRouter.post('/withdrawal-reviews/:operationId/resolve', async (req, res) => {
+  const body = (req.body ?? {}) as { action?: string; inrAmount?: string; reason?: string; note?: string };
   if (body.action !== 'approve' && body.action !== 'reject') { res.status(400).json({ error: 'action must be "approve" or "reject"' }); return; }
-  const by = (req as any).operator?.sub ?? 'operator';
   try {
-    await resolveReview(String(req.params.hash), {
-      action: body.action, by, ...(body.inrAmount !== undefined ? { inrAmount: String(body.inrAmount) } : {}),
-      ...(body.note ? { note: String(body.note).slice(0, 500) } : {}),
+    await resolveReview(String(req.params.operationId), {
+      action: body.action, reason: body.reason, note: body.note, actor: actorOf(req),
+      ...(body.inrAmount !== undefined ? { inrAmount: String(body.inrAmount) } : {}),
     });
     res.json({ ok: true });
-  } catch (err) {
-    if (err instanceof ReviewError) { res.status(err.code === 'not_found' ? 404 : err.code === 'invalid' ? 400 : 409).json({ error: err.message, code: err.code }); return; }
-    res.status(500).json({ error: (err as Error).message });
-  }
+  } catch (err) { reviewError(res, err); }
+});
+
+adminRouter.get('/withdrawal-excess', async (_req, res) => {
+  try { res.json({ excess: await listOpenExcess(), unmatched: await listUnmatchedInbound(), reasons: REVIEW_REASONS }); }
+  catch (err) { res.status(500).json({ error: (err as Error).message }); }
+});
+
+adminRouter.post('/withdrawal-excess/:id/resolve', async (req, res) => {
+  const body = (req.body ?? {}) as { disposition?: string; refundTxHash?: string; reason?: string; note?: string };
+  if (body.disposition !== 'refunded' && body.disposition !== 'retained') { res.status(400).json({ error: 'disposition must be "refunded" or "retained"' }); return; }
+  try {
+    await resolveExcess(String(req.params.id), {
+      disposition: body.disposition, reason: body.reason, note: body.note, actor: actorOf(req),
+      ...(body.refundTxHash ? { refundTxHash: String(body.refundTxHash) } : {}),
+    });
+    res.json({ ok: true });
+  } catch (err) { reviewError(res, err); }
 });

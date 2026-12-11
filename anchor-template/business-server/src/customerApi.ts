@@ -1,10 +1,12 @@
 import { Router } from 'express';
-import type { Request } from 'express';
+import type { Request, Response } from 'express';
 import { listTransactions, fetchTransaction, patchTransaction } from './platform.js';
 import { pool } from './db.js';
-import { kyc } from './adapters/index.js';
-import { ASSET_CODE, PROVIDERS, TREASURY_PUBLIC } from './config.js';
+import { kyc, rate } from './adapters/index.js';
+import { ASSET_CODE, PROVIDERS, TREASURY_PUBLIC, WITHDRAWAL_QUOTE_WINDOW_SEC } from './config.js';
 import { confirmWithdrawal } from './withdrawalConfirm.js';
+import { getQuote as getWithdrawalQuote, isExpired, type WithdrawalQuote } from './withdrawalQuotes.js';
+import { inrFor } from './pricing.js';
 import { requireCustomerSession, fetchCustomerWallets } from './customerSession.js';
 import { propagateKycToPlatform } from './kycPropagate.js';
 
@@ -108,28 +110,48 @@ customerApiRouter.get('/customer/transactions/:id', async (req, res) => {
   }
 });
 
-// GET /customer/withdraw/:id — where to send the asset for a withdrawal: the treasury
-// account + the required memo the Observer matches on. Lets the native app build a "click to
-// send" payment (wallet signs) instead of a copy-paste webview. Same values the SEP-24
-// webview shows; session-gated. The memo is derived identically to the SEP-24 path
-// (generateMemo), so the Observer matches the incoming payment automatically.
-customerApiRouter.get('/customer/withdraw/:id', async (req, res) => {
+// ── Native withdrawal: INDICATIVE first, EXPLICIT confirmation to lock ─────────────────────────────────
+// Opening/reading this never locks a rate and never reveals where to send. GET returns an indicative quote (or, if the
+// customer already confirmed and the quote is live, the locked terms + payment instructions). The rate is locked ONLY by
+// POST /customer/withdraw/:id/confirm — the app calls it from an explicit "Confirm and lock rate" button.
+async function ownedWithdrawal(req: Request, res: Response): Promise<{ id: string; tx: Record<string, any> } | null> {
   const id = req.params.id as string;
+  const addresses = new Set(await fetchCustomerWallets(customerId(req)));
+  const tx = await fetchTransaction(id).catch(() => null);
+  if (!tx || tx.kind !== 'withdrawal' || !txAccounts(tx).some((a) => addresses.has(a))) { res.status(404).json({ error: 'not found' }); return null; }
+  return { id, tx };
+}
+const quoteView = (q: WithdrawalQuote) => ({ amountUsdc: q.amountUsdc, inrPerUsdc: q.inrPerUsdc, feeInr: q.feeInr, amountInr: q.amountInr, lockedAt: q.lockedAt, expiresAt: q.expiresAt });
+
+customerApiRouter.get('/customer/withdraw/:id', async (req, res) => {
   try {
-    // Opening the payment instructions IS the customer's confirmation in the native app: lock the rate first (R4), then
-    // register the expected transfer with the AP so its Observer matches the payment by memo.
-    const tx = await fetchTransaction(id);
-    const apAmount = tx.amount_expected?.amount;
+    const own = await ownedWithdrawal(req, res); if (!own) return;
+    const q = await getWithdrawalQuote(own.id);
+    if (q) {
+      if (isExpired(q)) { res.status(410).json({ error: 'quote_expired', message: 'The quote expired. Do not send funds; start a new withdrawal.', quote: quoteView(q) }); return; }
+      res.json({ locked: true, treasury: TREASURY_PUBLIC, memo: q.memo, assetCode: ASSET_CODE, quote: quoteView(q) });   // already confirmed
+      return;
+    }
+    const amount = own.tx.amount_expected?.amount;
+    let indicative: { inrPerUsdc: string; amountInr: string } | null = null;
+    try { const r = await rate.quote(); const inr = amount ? inrFor(String(amount), r.inrPerUsdc) : null; if (inr) indicative = { inrPerUsdc: r.inrPerUsdc, amountInr: inr }; } catch { /* unavailable */ }
+    res.json({ locked: false, assetCode: ASSET_CODE, amountUsdc: amount ?? null, indicative, windowSeconds: WITHDRAWAL_QUOTE_WINDOW_SEC });   // NO treasury / memo until confirmed
+  } catch (err) {
+    res.status(502).json({ error: (err as Error).message });
+  }
+});
+
+customerApiRouter.post('/customer/withdraw/:id/confirm', async (req, res) => {
+  try {
+    const own = await ownedWithdrawal(req, res); if (!own) return;
+    if ((req.body ?? {}).confirm !== true) { res.status(400).json({ error: 'explicit confirmation required: send { "confirm": true }' }); return; }
+    const apAmount = own.tx.amount_expected?.amount;
     if (!apAmount || Number(apAmount) <= 0) { res.status(400).json({ error: 'no amount set for this withdrawal' }); return; }
-    const r = await confirmWithdrawal(id, String(apAmount));
+    const r = await confirmWithdrawal(own.id, String(apAmount));
     if (r.kind === 'unavailable') { res.status(503).json({ error: 'pricing_unavailable', message: 'Pricing is temporarily unavailable. Nothing was locked.' }); return; }
     if (r.kind === 'blocked') { res.status(503).json({ error: 'price_check_pause', message: 'Withdrawals are paused for a price check. Nothing was locked.' }); return; }
-    if (r.kind === 'expired') { res.status(410).json({ error: 'quote_expired', message: 'The quote expired. Do not send funds; start a new withdrawal.', expiresAt: r.quote.expiresAt }); return; }
-    const q = r.quote;
-    res.json({
-      treasury: TREASURY_PUBLIC, memo: q.memo, assetCode: ASSET_CODE,
-      quote: { amountUsdc: q.amountUsdc, inrPerUsdc: q.inrPerUsdc, feeInr: q.feeInr, amountInr: q.amountInr, lockedAt: q.lockedAt, expiresAt: q.expiresAt },
-    });
+    if (r.kind === 'expired') { res.status(410).json({ error: 'quote_expired', message: 'The quote expired. Do not send funds; start a new withdrawal.', quote: quoteView(r.quote) }); return; }
+    res.json({ locked: true, treasury: TREASURY_PUBLIC, memo: r.quote.memo, assetCode: ASSET_CODE, quote: quoteView(r.quote) });
   } catch (err) {
     res.status(502).json({ error: 'could_not_lock', message: (err as Error).message });
   }

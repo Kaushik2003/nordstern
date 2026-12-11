@@ -8,7 +8,7 @@ import { useBrand } from '@/components/brand-context';
 import { useCustomer } from '@/components/customer-context';
 import { Panel, PanelHead, Button, Spinner, Badge, reveal } from '@/components/ui';
 import { FadeUp } from '@/components/motion';
-import { getQuote, startSell, myTransaction, withdrawInstructions, sendWithdrawal, type CustomerTx } from '@/lib/anchor';
+import { getQuote, startSell, myTransaction, confirmWithdrawal, sendWithdrawal, type CustomerTx, type LockedWithdrawal } from '@/lib/anchor';
 import { ensureWalletLinked } from '@/lib/link-wallet';
 import { settler, type SettlementSession } from '@/lib/settlement';
 import { inr } from '@/lib/format';
@@ -38,6 +38,7 @@ export default function SellPage() {
   const [session, setSession] = useState<SettlementSession | null>(null);
   const [txId, setTxId] = useState<string | null>(null);
   const [tx, setTx] = useState<CustomerTx | null>(null);
+  const [locked, setLocked] = useState<LockedWithdrawal | null>(null);   // set ONLY by the explicit confirm click
   const poll = useRef<ReturnType<typeof setInterval> | null>(null);
   const verified = customer?.kycStatus === 'approved';
 
@@ -94,15 +95,21 @@ export default function SellPage() {
     finally { setBusy(false); }
   }
 
-  // Native "click to send": build the transfer to the treasury, pop the wallet to confirm,
-  // submit, then advance to the live tracking panel (the processing poll detects receipt →
-  // payout → done automatically).
+  // Step 1 (explicit): lock the rate. Nothing is locked, and no payment details are shown, until this is clicked.
+  async function doLock() {
+    if (!txId) return;
+    setBusy(true); setError('');
+    try { setLocked(await confirmWithdrawal(txId)); }
+    catch (e) { setError(e instanceof Error ? e.message : 'Could not lock the rate. Nothing was sent.'); }
+    finally { setBusy(false); }
+  }
+
+  // Step 2: native "click to send" of EXACTLY the locked amount, signed in the customer's wallet; then live tracking.
   async function doSend() {
-    if (!txId || !session) return;
+    if (!locked || !session) return;
     setBusy(true); setError('');
     try {
-      const { treasury, memo } = await withdrawInstructions(txId);
-      await sendWithdrawal(session.walletAddress, treasury, Number(amount).toFixed(2), memo);
+      await sendWithdrawal(session.walletAddress, locked.treasury, locked.quote.amountUsdc, locked.memo);
       setStep('processing');
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not send. Please try again.');
@@ -209,12 +216,27 @@ export default function SellPage() {
         <div className="mx-auto max-w-md">
           <Panel style={reveal(0.04)} className="flex flex-col items-center gap-3 p-6 text-center sm:p-8">
             <div className="grid h-12 w-12 place-items-center rounded-full bg-brand-50 text-brand-700"><Wallet className="h-6 w-6" /></div>
-            <p className="font-semibold text-ink">Send {amount} {brand.assetCode}</p>
-            <p className="max-w-xs text-sm text-muted">Confirm the transfer in your wallet. We’ll detect it automatically and pay {inr(quote?.inrAmount)} to your bank — no copying or memos needed.</p>
-            {error && <Msg text={error} />}
-            <Button variant="gradient" size="block" disabled={busy} onClick={doSend}>
-              {busy ? <><Spinner className="h-5 w-5" /> Confirm in your wallet…</> : <><Wallet className="h-4 w-4" /> Send from wallet</>}
-            </Button>
+            {!locked ? (<>
+              <p className="font-semibold text-ink">Confirm your sale</p>
+              <p className="max-w-xs text-sm text-muted">You’ll receive about {inr(quote?.inrAmount)} (estimate). Confirming locks the rate for 15 minutes and shows the transfer details. Nothing is sent until you approve it in your wallet.</p>
+              {error && <Msg text={error} />}
+              <Button variant="gradient" size="block" disabled={busy} onClick={doLock}>
+                {busy ? <><Spinner className="h-5 w-5" /> Locking rate…</> : 'Confirm and lock rate'}
+              </Button>
+            </>) : (<>
+              <p className="font-semibold text-ink">Send {locked.quote.amountUsdc} {brand.assetCode}</p>
+              <div className="w-full space-y-2 rounded-xl bg-surface p-4 text-left">
+                <Row label="Locked rate" value={`1 ${brand.assetCode} = ${inr(locked.quote.inrPerUsdc)}`} />
+                <Row label="Fees" value={inr(locked.quote.feeInr)} />
+                <Row label="You receive" value={inr(locked.quote.amountInr)} strong />
+                <Row label="Rate valid until" value={new Date(locked.quote.expiresAt).toLocaleTimeString()} />
+              </div>
+              <p className="max-w-xs text-sm text-muted">Send exactly {locked.quote.amountUsdc} {brand.assetCode} before the rate expires. A different amount or a late payment is held for manual review.</p>
+              {error && <Msg text={error} />}
+              <Button variant="gradient" size="block" disabled={busy} onClick={doSend}>
+                {busy ? <><Spinner className="h-5 w-5" /> Confirm in your wallet…</> : <><Wallet className="h-4 w-4" /> Send from wallet</>}
+              </Button>
+            </>)}
             <button className="text-sm text-muted transition-colors hover:text-ink" onClick={() => { setStep('confirm'); setError(''); }}>Back</button>
           </Panel>
         </div>

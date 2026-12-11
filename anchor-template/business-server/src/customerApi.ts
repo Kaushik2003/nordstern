@@ -3,7 +3,8 @@ import type { Request, Response } from 'express';
 import { listTransactions, fetchTransaction, patchTransaction } from './platform.js';
 import { pool } from './db.js';
 import { kyc, rate } from './adapters/index.js';
-import { ASSET_CODE, PROVIDERS, TREASURY_PUBLIC, WITHDRAWAL_QUOTE_WINDOW_SEC } from './config.js';
+import { ASSET_CODE, IS_MAINNET, PROVIDERS, RELAYER_GATEWAY_URL, RELAYER_TICKET_SECRET, TREASURY_PUBLIC, WITHDRAWAL_QUOTE_WINDOW_SEC } from './config.js';
+import { signRelayerTicket } from './relayerTicket.js';
 import { confirmWithdrawal } from './withdrawalConfirm.js';
 import { getQuote as getWithdrawalQuote, isExpired, type WithdrawalQuote } from './withdrawalQuotes.js';
 import { inrFor } from './pricing.js';
@@ -108,6 +109,14 @@ customerApiRouter.get('/customer/transactions/:id', async (req, res) => {
   } catch (err) {
     res.status(500).json({ error: (err as Error).message });
   }
+});
+
+// GET /customer/relayer-ticket — authenticated customers only. Returns the (ticketed) relayer URL the passkey wallet uses to
+// have its deployment sponsored. TESTNET ONLY: smart-wallet sponsorship is not offered on mainnet.
+customerApiRouter.get('/customer/relayer-ticket', (req, res) => {
+  if (IS_MAINNET || !RELAYER_GATEWAY_URL || !RELAYER_TICKET_SECRET) { res.status(404).json({ error: 'not available' }); return; }
+  const { ticket, expiresAt } = signRelayerTicket(RELAYER_TICKET_SECRET, customerId(req));
+  res.json({ relayerUrl: `${RELAYER_GATEWAY_URL.replace(/\/$/, '')}/relay/${ticket}`, expiresAt });
 });
 
 // ── Native withdrawal: INDICATIVE first, EXPLICIT confirmation to lock ─────────────────────────────────

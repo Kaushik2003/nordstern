@@ -151,3 +151,8 @@ export const TREASURY_SCAN_LOOKBACK_DAYS = envNum('TREASURY_SCAN_LOOKBACK_DAYS',
 
 // Soroban RPC: only used to send USDC to contract (C…) accounts (passkey smart wallets). Classic flows never touch it.
 export const SOROBAN_RPC_URL = process.env.SOROBAN_RPC_URL ?? 'https://soroban-testnet.stellar.org';
+
+// Gas sponsorship for passkey smart wallets (testnet only). The browser never gets relayer credentials: it gets a short-lived
+// ticket (below) for the gateway in front of the relayer. Unset = the feature is off and the endpoint answers 404.
+export const RELAYER_GATEWAY_URL = process.env.RELAYER_GATEWAY_URL ?? '';
+export const RELAYER_TICKET_SECRET = process.env.RELAYER_TICKET_SECRET ?? '';

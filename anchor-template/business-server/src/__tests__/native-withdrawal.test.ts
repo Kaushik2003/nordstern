@@ -103,3 +103,20 @@ describe('ownership', () => {
     expect((await confirm()).status).toBe(404);
   });
 });
+
+describe('relayer ticket (gas sponsorship is only for authenticated customers, testnet only)', () => {
+  const ticket = () => fetch(`${base}/customer/relayer-ticket`);
+  it('off by default (no gateway configured) → 404', async () => { await boot(); expect((await ticket()).status).toBe(404); });
+  it('configured → a short-lived HMAC ticket bound to the customer, in the gateway URL', async () => {
+    await boot({ RELAYER_GATEWAY_URL: 'https://gw.example.com/', RELAYER_TICKET_SECRET: 'x'.repeat(40) });
+    const b = await (await ticket()).json();
+    expect(b.relayerUrl).toMatch(/^https:\/\/gw\.example\.com\/relay\/v1\.[\w-]+\.[\w-]+$/);
+    const tk = b.relayerUrl.split('/relay/')[1] as string;
+    const payload = JSON.parse(Buffer.from(tk.split('.')[1]!, 'base64url').toString());
+    expect(payload).toMatchObject({ sub: 'cust-1', aud: 'relayer' }); expect(payload.exp - payload.iat).toBeLessThanOrEqual(900);
+  });
+  it('never on mainnet', async () => {
+    await boot({ RELAYER_GATEWAY_URL: 'https://gw.example.com', RELAYER_TICKET_SECRET: 'x'.repeat(40), HORIZON_URL: 'https://horizon.stellar.org', STELLAR_NETWORK: 'PUBLIC', NETWORK_PASSPHRASE: 'Public Global Stellar Network ; September 2015' });
+    expect((await ticket()).status).toBe(404);
+  });
+});

@@ -17,6 +17,9 @@ export interface MockBehaviour {
   settle?: 'complete' | 'fail' | 'stay_processing' | 'expire';
   /** listOrders failure */
   listFails?: boolean;
+  /** the provider list lags: an order is invisible in listOrders for this many seconds after creation */
+  listLagSec?: number;
+  /** the provider list is capped to this many items per request regardless of the requested page size (to exercise incomplete scans) */
   quoteTtlSec?: number;
   /** order expiry shorter than the quote (to exercise insufficient-time refusal) */
   orderTtlSec?: number;
@@ -48,7 +51,7 @@ export class MockQrPayProvider implements QrPayProvider {
   async registerWallet(userId: string, address: string) { this.log(`registerWallet:${address.slice(0, 6)}`); if (!this.users.has(userId)) throw new ProviderRejectedError('User not found', 'NOT_FOUND', 404); }
   async submitKyc(_u: string, _p: SandboxKycProfile) { this.log('submitKyc'); return { status: this.b.kycApproved === false ? 'PROCESSING' : 'APPROVED' }; }
   async marketStatus(_u: string, _c: string): Promise<MarketStatus> { return this.b.kycApproved === false ? 'PENDING' : 'APPROVED'; }
-  async parseQr(_qr: string, o: { country?: string }): Promise<QrInfo> { return { isValid: true, country: o.country ?? 'VN', beneficiaryName: 'MOCK BENEFICIARY', qrProvider: 'mock' }; }
+  async parseQr(_qr: string, o: { country?: string }): Promise<QrInfo> { return { isValid: true, country: o.country ?? 'VN', beneficiaryName: 'MOCK BENEFICIARY', bankName: 'MOCK BANK', accountMasked: '••••0018', qrProvider: 'mock' }; }
 
   async quote(o: { userId: string; qr: string; fiatAmount: number; country: string; fromAddress: string }): Promise<ProviderQuote> {
     this.log('quote'); const id = crypto.randomUUID(); const expiresAt = this.now() + (this.b.quoteTtlSec ?? 180) * 1000;
@@ -88,12 +91,13 @@ export class MockQrPayProvider implements QrPayProvider {
     return { orderId, status: o.status, statusLabel: o.label, transactionHash: o.hash, depositAddress: o.deposit, fiatAmount: o.fiat, fiatCurrency: o.currency, settlementAmount: o.settlement };
   }
 
-  async listOrders(userId: string): Promise<ProviderOrderSummary[]> {
+  async listOrders(userId: string, o2: { page?: number; pageSize?: number } = {}): Promise<ProviderOrderSummary[]> {
     this.log('listOrders'); if (this.b.listFails) throw new ProviderUnknownError('list unavailable', 503);
-    return [...this.orders.values()].filter((o) => o.userId === userId).sort((a, b) => b.createdAt - a.createdAt).map((o) => ({
+    const page = o2.page ?? 1, size = o2.pageSize ?? 20; const lag = (this.b.listLagSec ?? 0) * 1000;
+    return [...this.orders.values()].filter((o) => o.userId === userId && this.now() - o.createdAt >= lag).sort((a, b) => b.createdAt - a.createdAt).map((o) => ({
       orderId: o.id, statusLabel: o.label, fiatAmount: o.fiat.toFixed(6), fiatCurrency: o.currency, cryptoAmount: o.settlement,
       expiresAt: new Date(Math.round(o.expiresAt / 1000) * 1000).toISOString().replace('.000Z', 'Z'), createdAt: new Date(Math.floor(o.createdAt / 1000) * 1000).toISOString().replace('.000Z', 'Z'),
-    }));
+    })).slice((page - 1) * size, page * size);
   }
 
   /** Test hook: pretend the chain payment `hash` was made for order `orderId` (what verify would look for). */

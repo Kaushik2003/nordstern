@@ -99,10 +99,34 @@ describe('uncertain order creation: never retried, recovered by reading', () => 
     expect(fin.state).toBe('failed_unpaid'); expect(fin.last_error).toBe('order_recovered_not_payable'); expect(fin.provider_order_id).toBe([...provider.orders.keys()][0]); expect(placeCalls()).toBe(1);
     await settle(5); expect(placeCalls()).toBe(1);                                                       // no reconcile loop ever re-places
   });
-  it('timeout_lost (order never created): stays unknown until the quote has expired, then fails unpaid; still exactly one placeOrder', async () => {
+  it('timeout_lost (order never created): absence is NOT proof; only repeated COMPLETE scans after expiry + grace conclude, and placeOrder still ran once', async () => {
     provider.b.placeOrder = 'timeout_lost'; const r = await start(); expect((await row(r.id)).state).toBe('order_unknown');
-    await settle(3); expect((await row(r.id)).state).toBe('order_unknown'); adv(180); await S.reconcileQrPayments(); expect((await row(r.id)).state).toBe('order_unknown');   // within the 20s grace
-    adv(25); await S.reconcileQrPayments(); const f = await row(r.id); expect(f.state).toBe('failed_unpaid'); expect(f.last_error).toBe('order_not_created'); expect(placeCalls()).toBe(1);
+    await settle(3); expect((await row(r.id)).state).toBe('order_unknown');
+    adv(185); await S.reconcileQrPayments(); expect((await row(r.id)).recovery_scans).toBe(0);                      // quote expired, but inside the 60s grace: not counted
+    adv(60); await S.reconcileQrPayments(); expect((await row(r.id)).recovery_scans).toBe(1); await S.reconcileQrPayments(); expect((await row(r.id)).recovery_scans).toBe(1);   // spaced scans only
+    adv(31); await S.reconcileQrPayments(); expect((await row(r.id)).state).toBe('order_unknown'); expect((await row(r.id)).recovery_scans).toBe(2);
+    adv(31); await S.reconcileQrPayments(); const f = await row(r.id); expect(f.state).toBe('failed_unpaid'); expect(f.last_error).toBe('order_not_created'); expect(placeCalls()).toBe(1);
+  });
+  it('DELAYED VISIBILITY: an order that appears in the list late (after empty scans) is still found and adopted, not written off', async () => {
+    provider.b.placeOrder = 'timeout_created'; provider.b.listLagSec = 400; const r = await start(); expect((await row(r.id)).state).toBe('order_unknown');
+    adv(250); await S.reconcileQrPayments(); adv(40); await S.reconcileQrPayments(); expect((await row(r.id)).state).toBe('order_unknown');            // still invisible and not yet conclusive
+    adv(120); provider.b.listLagSec = 0; await S.reconcileQrPayments(); const f = await row(r.id); expect(f.state).toBe('failed_unpaid'); expect(f.last_error).toBe('order_recovered_not_payable');
+  });
+  it('PAGINATION: the match on a later page is found; a list that cannot be read to the end never concludes "not created"', async () => {
+    provider.b.placeOrder = 'timeout_created'; const r = await start();
+    const mine = [...provider.orders.values()][0]!; const userId = mine.userId;
+    for (let i = 0; i < 60; i++) provider.orders.set(`filler-${i}`, { ...mine, id: `filler-${i}`, fiat: 1000 + i, createdAt: mine.createdAt + 1000 + i });                // 60 newer, different orders push ours to page 2
+    await S.reconcileQrPayments(); const f = await row(r.id); expect(f.state).toBe('failed_unpaid'); expect(f.provider_order_id).toBe(mine.id); void userId;
+    // incomplete scan: every page is full (ten full pages), the end is never reached
+    await pool.query('TRUNCATE nordstern.qr_payments, nordstern.qr_payment_events CASCADE'); provider.orders.clear(); provider.b.placeOrder = 'timeout_lost'; adv(61);
+    const r2 = await start(); const u = (await pool.query('SELECT provider_user_id FROM nordstern.qr_payers')).rows[0].provider_user_id;
+    for (let i = 0; i < 600; i++) provider.orders.set(`full-${i}`, { id: `full-${i}`, userId: u, quoteId: `q${i}`, fiat: 7 + i, currency: 'VND', settlement: '1', createdAt: T + i, expiresAt: T + 999_999_000, status: 1, label: 'awaiting_deposit', memo: 'm', deposit: 'd', verifyCalls: 0 });
+    adv(400); for (let i = 0; i < 6; i++) { await S.reconcileQrPayments(); adv(31); } expect((await row(r2.id)).state).toBe('order_unknown'); expect((await row(r2.id)).recovery_scans).toBe(0);
+  });
+  it('PROVIDER OUTAGE: unreadable lists never conclude anything; after 30 minutes a human decides', async () => {
+    provider.b.placeOrder = 'timeout_lost'; provider.b.listFails = true; const r = await start(); adv(400); for (let i = 0; i < 5; i++) { await S.reconcileQrPayments(); adv(31); }
+    expect((await row(r.id)).state).toBe('order_unknown'); expect((await row(r.id)).recovery_scans).toBe(0);
+    adv(30 * 60); await S.reconcileQrPayments(); const f = await row(r.id); expect(f.state).toBe('needs_review'); expect(f.review_reason).toBe('order_unknown_unresolved');
   });
   it('409 (quote already consumed) is resolved by reading, not by re-placing', async () => {
     const q = await provider.quote({ userId: (await pool.query('SELECT provider_user_id FROM nordstern.qr_payers')).rows[0].provider_user_id, qr: QR, fiatAmount: 50000, country: 'VN', fromAddress: payer.publicKey() });
@@ -261,5 +285,56 @@ describe('testnet-only fence', () => {
     expect(() => assertTestnetOnly({ ...c, horizonUrl: 'https://horizon.stellar.org' })).toThrow(/testnet/);
     expect(() => assertTestnetOnly({ ...c, usdcIssuer: 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN' })).toThrow(/issuer/);
     expect(() => assertTestnetOnly({ ...c, provider: 'gaian', gaianBaseUrl: 'https://api.gaian.network' })).toThrow(/sandbox/); void TESTNET_USDC_ISSUER;
+  });
+});
+
+describe('several server instances and restarts', () => {
+  it('concurrent reconcile passes never double-verify, double-submit or double-advance (leases + conditional updates)', async () => {
+    const id = await toSubmitted(); await S.reconcileQrPayments();                       // -> onchain_confirmed
+    await Promise.all(Array.from({ length: 8 }, () => S.reconcileQrPayments())); expect(verifyCalls()).toBe(1); expect(['processing', 'completed']).toContain((await row(id)).state); expect(submitCalls).toBe(1);
+  });
+  it('a row leased by a crashed worker is picked up again once the lease expires, not before', async () => {
+    const id = await toSubmitted(); await pool.query(`UPDATE nordstern.qr_payments SET lease_until=$2 WHERE id=$1`, [id, new Date(T + 60_000)]);
+    await S.reconcileQrPayments(); expect((await row(id)).state).toBe('submitted');                    // leased by "another instance"
+    adv(61); await S.reconcileQrPayments(); expect((await row(id)).state).toBe('onchain_confirmed');
+    expect((await row(id)).lease_until).toBeNull();
+  });
+  it('a restart in the middle of any state resumes correctly (state is only in Postgres)', async () => {
+    const id = await toSubmitted(); S.configureQrPay({ provider, horizon, now: clock });          // "new process": same DB, fresh dependencies
+    await settle(5); expect((await row(id)).state).toBe('completed'); expect(verifyCalls()).toBe(1);
+  });
+  it('rate limits hold across concurrent starts (the limit check is inside the per-customer lock)', async () => {
+    const amounts = [10000, 20000, 30000, 40000, 50000, 60000, 70000, 80000]; await S.ensurePayer({ customerId: CUST, address: payer.publicKey() });
+    const res = await Promise.allSettled(amounts.map((a) => start({ fiatAmount: a })));
+    const claimed = (await pool.query(`SELECT count(*)::int n FROM nordstern.qr_payments`)).rows[0].n; expect(claimed).toBeLessThanOrEqual(3); expect(placeCalls()).toBeLessThanOrEqual(3);
+    expect(res.filter((r) => r.status === 'rejected').length).toBeGreaterThanOrEqual(5);
+  });
+  it('a concurrent double start for the same QR+amount yields ONE live order', async () => {
+    const res = await Promise.allSettled([start(), start(), start(), start()]); const ids = new Set(res.filter((r) => r.status === 'fulfilled').map((r) => (r as PromiseFulfilledResult<any>).value.id));
+    expect(ids.size).toBe(1); expect(placeCalls()).toBe(1);
+  });
+});
+
+describe('what the customer is shown', () => {
+  it('exact USDC, destination, fees, rate, payment window and the terms a client re-validates; nothing payable once the window is too short', async () => {
+    const r = await toAwaiting(); const v = S.viewOf(r);
+    expect(v).toMatchObject({ usdcAmount: r.settlement_amount, fiatAmount: expect.stringMatching(/^50000/), fiatCurrency: 'VND', exchangeRate: '25805.0000', canPay: true });
+    expect(v.destination).toMatchObject({ beneficiary: 'MOCK BENEFICIARY', bank: 'MOCK BANK', accountMasked: '••••0018', country: 'VN' }); expect(v.fees?.note).toMatch(/includes these fees/i);
+    expect(v.terms).toMatchObject({ depositAddress: r.deposit_address, memo: r.memo, network: 'testnet', usdcIssuer: expect.stringMatching(/^GBBD47/) }); expect(v.payBy).toBe(r.order_expires_at!.toISOString());
+    adv(139); const low = S.viewOf(await row(r.id)); expect(low.canPay).toBe(false); expect(low.xdrToSign).toBeNull(); expect(low.message).toMatch(/about to expire|expired/i); expect(low.message).toMatch(/new quote/i);
+    adv(60); const gone = S.viewOf(await row(r.id)); expect(gone.canPay).toBe(false); expect(gone.message).toMatch(/Do not pay/i);
+  });
+});
+
+describe('signed transaction integrity', () => {
+  it('any change to the approved body (memo, sequence, timebounds, op) changes the hash and is refused; a signature copied from another transaction is invalid', async () => {
+    const r = await toAwaiting(); const t0 = TransactionBuilder.fromXDR(r.unsigned_xdr!, Networks.TESTNET) as Transaction;
+    const clone = (mut: (b: TransactionBuilder) => void) => { const b = TransactionBuilder.cloneFrom(t0, { fee: t0.fee, networkPassphrase: Networks.TESTNET, ...({ timebounds: { minTime: 0, maxTime: Number((t0.timeBounds as any).maxTime) - 7 } } as object) } as any); mut(b); const t = b.build(); t.sign(payer); return t.toXDR(); };
+    await expect(S.submitSigned(CUST, r.id, clone(() => {}))).rejects.toMatchObject({ code: 'tx_invalid' });
+    const other = TransactionBuilder.cloneFrom(t0, { fee: '101', networkPassphrase: Networks.TESTNET }).build(); other.sign(payer);                   // valid signature over a DIFFERENT body
+    const grafted = TransactionBuilder.fromXDR(r.unsigned_xdr!, Networks.TESTNET) as Transaction; grafted.signatures.push(other.signatures[0]!);
+    await expect(S.submitSigned(CUST, r.id, grafted.toXDR())).rejects.toMatchObject({ code: 'tx_invalid' });
+    expect(submitCalls).toBe(0); expect((await row(r.id)).state).toBe('awaiting_payment');
+    await S.submitSigned(CUST, r.id, sign(r.unsigned_xdr!)); expect(submitCalls).toBe(1);                                                                    // the faithful one goes through
   });
 });

@@ -81,7 +81,7 @@ export class GaianProvider implements QrPayProvider {
   }
   async parseQr(qr: string, o: { country?: string; userId?: string }): Promise<QrInfo> {
     const d = await this.call('POST', '/api/v2/parseQr', { body: { qrString: qr, ...(o.country ? { country: o.country } : {}), ...(o.userId ? { userId: o.userId } : {}) } });
-    return { isValid: d.isValid === true, country: str(d.country, 'country'), qrProvider: d.qrProvider, beneficiaryName: d.beneficiaryName, bankName: d.bankName, amount: typeof d.amount === 'number' ? d.amount : undefined, currency: d.currency };
+    return { isValid: d.isValid === true, country: str(d.country, 'country'), qrProvider: d.qrProvider, beneficiaryName: d.beneficiaryName, bankName: d.bankName, accountMasked: typeof d.accountNumber === 'string' && d.accountNumber.length >= 4 ? `••••${d.accountNumber.slice(-4)}` : undefined, amount: typeof d.amount === 'number' ? d.amount : undefined, currency: d.currency };
   }
   async quote(o: { userId: string; qr: string; fiatAmount: number; country: string; fromAddress: string }): Promise<ProviderQuote> {
     const d = await this.call('POST', '/api/v2/quote', { body: { qrString: o.qr, amount: o.fiatAmount, chainId: 148, settlementCurrency: 'USDC', country: o.country, fromAddress: o.fromAddress, userId: o.userId } });

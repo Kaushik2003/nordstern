@@ -17,7 +17,7 @@ export class ProviderUnknownError extends ProviderError { constructor(message: s
 /** Credentials / signature rejected: a configuration problem, not a payment outcome. */
 export class ProviderAuthError extends ProviderError { constructor(message: string) { super('auth', message, 'AUTH_FAILED', 401); this.name = 'ProviderAuthError'; } }
 
-export interface QrInfo { isValid: boolean; country: string; qrProvider?: string; beneficiaryName?: string; bankName?: string; amount?: number; currency?: string }
+export interface QrInfo { isValid: boolean; country: string; qrProvider?: string; beneficiaryName?: string; bankName?: string; accountMasked?: string; amount?: number; currency?: string }
 export interface ProviderQuote {
   quoteId: string; fiatAmount: number; fiatCurrency: string; settlementAmount: string; settlementCurrency: 'USDC'; exchangeRate: string;
   protocolFeeUsd?: string; minimumFeeUsd?: string; tenantFeeUsd?: string; expiresAt: string;

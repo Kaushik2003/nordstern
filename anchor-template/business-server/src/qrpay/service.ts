@@ -48,7 +48,7 @@ const ctxFor = (payer: string, minRemainingSec?: number): ValidationContext => {
 
 export const TERMINAL = ['completed', 'failed_unpaid', 'expired_unpaid', 'rejected', 'resolved'] as const;
 const isTerminal = (s: string) => (TERMINAL as readonly string[]).includes(s);
-const COLS = new Set(['state', 'provider_order_id', 'deposit_address', 'memo', 'settlement_amount', 'order_expires_at', 'unsigned_xdr', 'tx_hash', 'signed_xdr', 'ledger', 'onchain_at', 'provider_status', 'provider_label', 'verify_attempts', 'next_action_at', 'review_reason', 'review_resolution', 'resolved_by', 'resolved_note', 'resolved_at', 'last_error', 'beneficiary']);
+const COLS = new Set(['state', 'provider_order_id', 'deposit_address', 'memo', 'settlement_amount', 'order_expires_at', 'unsigned_xdr', 'tx_hash', 'signed_xdr', 'ledger', 'onchain_at', 'provider_status', 'provider_label', 'verify_attempts', 'next_action_at', 'review_reason', 'review_resolution', 'resolved_by', 'resolved_note', 'resolved_at', 'last_error', 'beneficiary', 'lease_until', 'recovery_scans', 'last_scan_at', 'account_masked', 'bank_name', 'exchange_rate', 'quote_fees']);
 
 export interface PaymentRow {
   id: string; customer_id: string; provider: string; provider_user_id: string; payer_address: string; state: string; country: string; qr_hash: string; beneficiary: string | null;
@@ -56,6 +56,7 @@ export interface PaymentRow {
   memo: string | null; order_expires_at: Date | null; unsigned_xdr: string | null; tx_hash: string | null; signed_xdr: string | null; ledger: string | null; onchain_at: Date | null;
   provider_status: number | null; provider_label: string | null; verify_attempts: number; next_action_at: Date | null; review_reason: string | null; review_resolution: string | null;
   last_error: string | null; claimed_at: Date; created_at: Date; updated_at: Date;
+  lease_until: Date | null; recovery_scans: number; last_scan_at: Date | null; account_masked: string | null; bank_name: string | null; exchange_rate: string | null; quote_fees: string | null;
 }
 
 const short = (s: unknown, n = 160) => String(s ?? '').replace(/\s+/g, ' ').slice(0, n);
@@ -113,45 +114,66 @@ export async function startPayment(i: StartInput): Promise<PaymentRow> {
   const payer = (await pool.query('SELECT * FROM nordstern.qr_payers WHERE customer_id = $1', [i.customerId])).rows[0];
   if (!payer) throw new ServiceError('payer_missing', 'Set up your payment profile first');
   if (payer.wallet_address !== i.payerAddress) throw new ServiceError('wallet_not_registered', 'This wallet is not registered for payments');
-  // Never open a SECOND live order for the same QR + amount: return the one in progress (prevents double payment from a double tap or retry).
   const qrHash = crypto.createHash('sha256').update(i.qr).digest('hex');
-  const live = (await pool.query(`SELECT * FROM nordstern.qr_payments WHERE customer_id = $1 AND qr_hash = $2 AND fiat_amount = $3 AND state IN ('awaiting_payment','submitting','submitted','submit_unknown','onchain_confirmed','verifying','processing') AND (order_expires_at IS NULL OR order_expires_at > $4 OR state <> 'awaiting_payment') ORDER BY created_at DESC LIMIT 1`, [i.customerId, qrHash, i.fiatAmount, new Date(D().now())])).rows[0];
-  if (live) return live;
-  await guardLocal(i.customerId, payer);
-  let quote: ProviderQuote;
-  try { quote = await provider.quote({ userId: payer.provider_user_id, qr: i.qr, fiatAmount: i.fiatAmount, country: i.country, fromAddress: i.payerAddress }); }
-  catch (e) { throw mapProviderError(e); }
+  // Never open a SECOND live order for the same QR + amount: return the one in progress (prevents double payment from a double tap or retry).
+  const existing = await liveFor(i.customerId, qrHash, i.fiatAmount); if (existing) return existing;
+  await preflight(i.customerId, payer);                                              // cheap early refusal; the authoritative check is inside the locked claim
+  let info; let quote: ProviderQuote;
+  try {
+    info = await provider.parseQr(i.qr, { country: i.country, userId: payer.provider_user_id });
+    if (!info.isValid) throw new ServiceError('qr_invalid', 'This QR code is not valid');
+    quote = await provider.quote({ userId: payer.provider_user_id, qr: i.qr, fiatAmount: i.fiatAmount, country: i.country, fromAddress: i.payerAddress });
+  } catch (e) { throw mapProviderError(e); }
   // The order inherits the quote's expiry: refuse before claiming if there is not enough time to sign and submit.
   const quoteLeft = (Date.parse(quote.expiresAt) - D().now()) / 1000;
   if (!(quoteLeft >= c.minSigningSec + 5)) throw new ServiceError('quote_too_short', `Only ${Math.max(0, Math.floor(quoteLeft))}s are left on this quote. Please request a new one.`);
   try { toStroops(quote.settlementAmount); } catch { throw new ServiceError('quote_invalid', 'The quote amount is invalid'); }
-  const row = await claim(i, payer, quote);
-  if (row.state !== 'order_requested') return row;                                  // an earlier attempt for the same quote already progressed: idempotent
+  const { row, fresh } = await claim(i, payer, quote, qrHash, info);
+  if (!fresh || row.state !== 'order_requested') return row;                         // an earlier/concurrent attempt already progressed: idempotent
   return placeOrderFor(row, quote);
 }
 
-async function guardLocal(customerId: string, payer: { provider_user_id: string; blocked_until: Date | null }): Promise<void> {
-  const now = D().now();
-  if (payer.blocked_until && payer.blocked_until.getTime() > now) throw new ServiceError('rate_limited', 'The payment provider asked us to slow down. Try again shortly.', Math.ceil((payer.blocked_until.getTime() - now) / 1000));
-  const { rows } = await pool.query(`SELECT claimed_at FROM nordstern.qr_payments WHERE provider_user_id = $1 AND claimed_at > $2 ORDER BY claimed_at ASC`, [payer.provider_user_id, new Date(now - 60_000)]);
-  if (rows.length >= qrpayConfig().maxOrdersPerMinute) throw new ServiceError('rate_limited', 'Too many payments started in the last minute. Try again shortly.', Math.max(1, Math.ceil((rows[0].claimed_at.getTime() + 60_000 - now) / 1000)));
-  const open = await pool.query(`SELECT 1 FROM nordstern.qr_payments WHERE customer_id = $1 AND state IN ('order_requested','order_unknown') LIMIT 1`, [customerId]);
-  if (open.rowCount) throw new ServiceError('payment_unresolved', 'A previous payment attempt is still being confirmed. Please wait a moment.');
+const LIVE_STATES = `('awaiting_payment','submitting','submitted','submit_unknown','onchain_confirmed','verifying','processing')`;
+async function liveFor(customerId: string, qrHash: string, fiat: number, c?: PoolClient): Promise<PaymentRow | null> {
+  const q = `SELECT * FROM nordstern.qr_payments WHERE customer_id = $1 AND qr_hash = $2 AND fiat_amount = $3 AND state IN ${LIVE_STATES} AND (state <> 'awaiting_payment' OR order_expires_at > $4) ORDER BY created_at DESC LIMIT 1`;
+  return ((await (c ?? pool).query(q, [customerId, qrHash, fiat, new Date(D().now())])).rows[0] as PaymentRow) ?? null;
 }
 
-async function claim(i: StartInput, payer: { provider: string; provider_user_id: string }, q: ProviderQuote): Promise<PaymentRow> {
+type Q = { query: PoolClient['query'] | typeof pool.query };
+/** A creation still being resolved blocks a new one. Must be evaluated BEFORE the live-payment lookup (states only move forward, so "nothing unresolved" then implies any earlier attempt is already visible as live). */
+async function assertNoUnresolved(db: Q, customerId: string): Promise<void> {
+  const open = await (db.query.bind(db) as typeof pool.query)(`SELECT 1 FROM nordstern.qr_payments WHERE customer_id = $1 AND state IN ('order_requested','order_unknown') LIMIT 1`, [customerId]);
+  if (open.rowCount) throw new ServiceError('payment_unresolved', 'A previous payment attempt is still being confirmed. Please wait a moment.');
+}
+/** Provider back-off and the local velocity limit (we stay under the provider's 4 / minute). */
+async function enforceLimits(db: Q, customerId: string, payer: { provider_user_id: string }): Promise<void> {
+  const now = D().now(); const q = db.query.bind(db) as typeof pool.query;
+  const blocked = (await q('SELECT blocked_until FROM nordstern.qr_payers WHERE customer_id = $1', [customerId])).rows[0]?.blocked_until as Date | null | undefined;
+  if (blocked && blocked.getTime() > now) throw new ServiceError('rate_limited', 'The payment provider asked us to slow down. Try again shortly.', Math.ceil((blocked.getTime() - now) / 1000));
+  const { rows } = await q(`SELECT claimed_at FROM nordstern.qr_payments WHERE provider_user_id = $1 AND claimed_at > $2 ORDER BY claimed_at ASC`, [payer.provider_user_id, new Date(now - 60_000)]);
+  if (rows.length >= qrpayConfig().maxOrdersPerMinute) throw new ServiceError('rate_limited', 'Too many payments started in the last minute. Try again shortly.', Math.max(1, Math.ceil((rows[0].claimed_at.getTime() + 60_000 - now) / 1000)));
+}
+const preflight = async (customerId: string, payer: { provider_user_id: string }) => { await assertNoUnresolved(pool, customerId); await enforceLimits(pool, customerId, payer); };
+
+async function claim(i: StartInput, payer: { provider: string; provider_user_id: string }, q: ProviderQuote, qrHash: string, info: { beneficiaryName?: string; bankName?: string; accountMasked?: string }): Promise<{ row: PaymentRow; fresh: boolean }> {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    // ONE lock per customer serialises every instance of this server: limits, the live-payment check and the insert are atomic across processes.
     await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`qrpay:${i.customerId}`]);
+    const prior = await client.query('SELECT * FROM nordstern.qr_payments WHERE customer_id = $1 AND quote_id = $2', [i.customerId, q.quoteId]);
+    if (prior.rows[0]) { await client.query('COMMIT'); return { row: prior.rows[0], fresh: false }; }
+    await assertNoUnresolved(client, i.customerId);
+    const live = await liveFor(i.customerId, qrHash, i.fiatAmount, client); if (live) { await client.query('COMMIT'); return { row: live, fresh: false }; }
+    await enforceLimits(client, i.customerId, payer);
     const ins = await client.query(
-      `INSERT INTO nordstern.qr_payments (customer_id, provider, provider_user_id, payer_address, state, country, qr_hash, fiat_amount, fiat_currency, quote_id, quote_expires_at, settlement_amount, claimed_at, updated_at)
-       VALUES ($1,$2,$3,$4,'order_requested',$5,$6,$7,$8,$9,$10,$11,$12,$12) ON CONFLICT (customer_id, quote_id) DO NOTHING RETURNING *`,
-      [i.customerId, payer.provider, payer.provider_user_id, i.payerAddress, i.country, crypto.createHash('sha256').update(i.qr).digest('hex'), q.fiatAmount, q.fiatCurrency, q.quoteId, new Date(q.expiresAt), q.settlementAmount, new Date(D().now())]);
-    let row = ins.rows[0];
-    if (row) await client.query(`INSERT INTO nordstern.qr_payment_events (payment_id, kind, to_state, detail) VALUES ($1,'claimed','order_requested',$2)`, [row.id, `quote ${q.quoteId.slice(0, 8)}`]);
-    else row = (await client.query('SELECT * FROM nordstern.qr_payments WHERE customer_id = $1 AND quote_id = $2', [i.customerId, q.quoteId])).rows[0];
-    await client.query('COMMIT'); return row;
+      `INSERT INTO nordstern.qr_payments (customer_id, provider, provider_user_id, payer_address, state, country, qr_hash, fiat_amount, fiat_currency, quote_id, quote_expires_at, settlement_amount, claimed_at, updated_at, beneficiary, account_masked, bank_name, exchange_rate, quote_fees)
+       VALUES ($1,$2,$3,$4,'order_requested',$5,$6,$7,$8,$9,$10,$11,$12,$12,$13,$14,$15,$16,$17) ON CONFLICT (customer_id, quote_id) DO NOTHING RETURNING *`,
+      [i.customerId, payer.provider, payer.provider_user_id, i.payerAddress, i.country, qrHash, q.fiatAmount, q.fiatCurrency, q.quoteId, new Date(q.expiresAt), q.settlementAmount, new Date(D().now()),
+        short(info.beneficiaryName, 80) || null, info.accountMasked ?? null, short(info.bankName, 80) || null, q.exchangeRate || null, JSON.stringify({ protocolFeeUsd: q.protocolFeeUsd, minimumFeeUsd: q.minimumFeeUsd, tenantFeeUsd: q.tenantFeeUsd })]);
+    const row = ins.rows[0] as PaymentRow;
+    await client.query(`INSERT INTO nordstern.qr_payment_events (payment_id, kind, to_state, detail) VALUES ($1,'claimed','order_requested',$2)`, [row.id, `quote ${q.quoteId.slice(0, 8)}`]);
+    await client.query('COMMIT'); return { row, fresh: true };
   } catch (e) { await client.query('ROLLBACK').catch(() => {}); throw e; } finally { client.release(); }
 }
 
@@ -198,23 +220,38 @@ async function acceptOrder(row: PaymentRow, order: ProviderOrder, quote: Provide
 const sec = (iso: string | Date) => Math.round((iso instanceof Date ? iso.getTime() : Date.parse(iso)) / 1000);
 const dec = (s: string) => { const n = Number(s); return Number.isFinite(n) ? n : NaN; };
 
+const SCAN_PAGE = 50, SCAN_MAX_PAGES = 10, RECOVERY_GRACE_MS = 60_000, RECOVERY_SCAN_GAP_MS = 30_000, RECOVERY_CONCLUSIVE_SCANS = 3, RECOVERY_GIVE_UP_MS = 30 * 60_000;
+
+/** Read the provider's whole order list (all pages). `complete` is true ONLY if the end of the list was reached: a partial scan proves nothing. */
+async function scanOrders(userId: string): Promise<{ orders: Awaited<ReturnType<QrPayProvider['listOrders']>>; complete: boolean }> {
+  const orders: Awaited<ReturnType<QrPayProvider['listOrders']>> = [];
+  for (let page = 1; page <= SCAN_MAX_PAGES; page++) {
+    const batch = await D().provider.listOrders(userId, { page, pageSize: SCAN_PAGE }); orders.push(...batch);
+    if (batch.length < SCAN_PAGE) return { orders, complete: true };
+  }
+  return { orders, complete: false };
+}
+
 export async function recoverOrder(id: string): Promise<PaymentRow | null> {
   const row = await load(id); if (!row || row.state !== 'order_unknown') return row;
-  const { provider } = D(); let list;
-  try { list = [...(await provider.listOrders(row.provider_user_id, { page: 1, pageSize: 50 }))]; }
-  catch { return row; }                                                                // cannot read: stay unknown, reconciler retries
+  const now = D().now(); let scan;
+  try { scan = await scanOrders(row.provider_user_id); }
+  catch { if (now - row.claimed_at.getTime() > RECOVERY_GIVE_UP_MS) await review(row, 'order_unknown', 'order_unknown_unresolved', 'the provider could not be read for 30 minutes'); return load(id); }          // outage: stay unknown
   const adopted = (await pool.query(`SELECT provider_order_id FROM nordstern.qr_payments WHERE provider_order_id IS NOT NULL AND provider_user_id = $1`, [row.provider_user_id])).rows.map((r) => r.provider_order_id);
   const claimedMs = row.claimed_at.getTime();
   // ALL available attributes: same user, rounded expiry == rounded quote expiry (the order inherits it), exact fiat amount + currency, created after we claimed,
   // and not already attributed to another payment.
-  const cands = list.filter((o) => !adopted.includes(o.orderId) && sec(o.expiresAt) === sec(row.quote_expires_at) && dec(o.fiatAmount) === dec(row.fiat_amount) && o.fiatCurrency === row.fiat_currency && Date.parse(o.createdAt) >= claimedMs - 2000);
-  if (cands.length === 1) {
-    await transition(id, 'order_unknown', 'failed_unpaid', { provider_order_id: cands[0]!.orderId, last_error: 'order_recovered_not_payable' }, 'order_recovered', `adopted ${cands[0]!.orderId.slice(0, 8)}; no signing material, will lapse unpaid`);
-  } else if (cands.length > 1) {
-    await review(row, 'order_unknown', 'order_recovery_ambiguous', `${cands.length} provider orders match`);
-  } else if (D().now() > row.quote_expires_at.getTime() + 20_000) {
-    await transition(id, 'order_unknown', 'failed_unpaid', { last_error: 'order_not_created' }, 'order_not_created', 'no matching order and the quote has expired, so none can exist');
-  }
+  const cands = scan.orders.filter((o) => !adopted.includes(o.orderId) && sec(o.expiresAt) === sec(row.quote_expires_at) && dec(o.fiatAmount) === dec(row.fiat_amount) && o.fiatCurrency === row.fiat_currency && Date.parse(o.createdAt) >= claimedMs - 2000);
+  if (cands.length === 1) { await transition(id, 'order_unknown', 'failed_unpaid', { provider_order_id: cands[0]!.orderId, last_error: 'order_recovered_not_payable' }, 'order_recovered', `adopted ${cands[0]!.orderId.slice(0, 8)}; no signing material, will lapse unpaid`); return load(id); }
+  if (cands.length > 1) { await review(row, 'order_unknown', 'order_recovery_ambiguous', `${cands.length} provider orders match`); return load(id); }
+  // ZERO matches. Absence is NOT proof: lists can lag, be paginated, or be unavailable. It only counts after the quote (and so any order) has expired plus a grace period,
+  // from COMPLETE scans, repeated several times with a gap between them. Otherwise it stays unknown, and after 30 minutes a human decides.
+  if (!scan.complete || now <= row.quote_expires_at.getTime() + RECOVERY_GRACE_MS) return load(id);
+  if (row.last_scan_at && now - row.last_scan_at.getTime() < RECOVERY_SCAN_GAP_MS) return load(id);
+  const scans = row.recovery_scans + 1;
+  if (scans >= RECOVERY_CONCLUSIVE_SCANS) await transition(id, 'order_unknown', 'failed_unpaid', { recovery_scans: scans, last_scan_at: new Date(now), last_error: 'order_not_created' }, 'order_not_created', `${scans} complete scans after expiry found no matching order`);
+  else if (now - claimedMs > RECOVERY_GIVE_UP_MS) await review(row, 'order_unknown', 'order_unknown_unresolved', 'not conclusively resolved after 30 minutes');
+  else await transition(id, 'order_unknown', 'order_unknown', { recovery_scans: scans, last_scan_at: new Date(now) }, 'recovery_scan', `empty complete scan ${scans}/${RECOVERY_CONCLUSIVE_SCANS}`);
   return load(id);
 }
 
@@ -304,8 +341,18 @@ async function sweepAwaiting(r: PaymentRow): Promise<void> {
   try { const s = await D().provider.getOrder(r.provider_order_id!); if ([20, 21, 22].includes(s.status)) await transition(r.id, 'awaiting_payment', 'failed_unpaid', { provider_status: s.status, last_error: `provider_${s.statusLabel}` }, 'provider_closed', s.statusLabel); } catch { /* later */ }
 }
 
+const LEASE_MS = 60_000;
+/**
+ * Safe across several server instances and restarts: each pass LEASES a batch of open payments (FOR UPDATE SKIP LOCKED + lease_until), so two workers
+ * never act on the same row at once; a crashed worker's lease simply expires. Every step below is additionally a conditional UPDATE, so even a
+ * lease that expires mid-step cannot cause a double transition, double verify or double submit.
+ */
 export async function reconcileQrPayments(limit = 50): Promise<{ examined: number }> {
-  const { rows } = await pool.query(`SELECT * FROM nordstern.qr_payments WHERE state NOT IN ('completed','failed_unpaid','expired_unpaid','rejected','resolved','needs_review') ORDER BY updated_at ASC LIMIT $1`, [limit]);
+  const now = D().now();
+  const { rows } = await pool.query(
+    `UPDATE nordstern.qr_payments SET lease_until = $2 WHERE id IN (
+       SELECT id FROM nordstern.qr_payments WHERE state NOT IN ('completed','failed_unpaid','expired_unpaid','rejected','resolved','needs_review') AND (lease_until IS NULL OR lease_until < $1)
+       ORDER BY updated_at ASC LIMIT $3 FOR UPDATE SKIP LOCKED) RETURNING *`, [new Date(now), new Date(now + LEASE_MS), limit]);
   for (const r of rows as PaymentRow[]) {
     try {
       switch (r.state) {
@@ -319,6 +366,7 @@ export async function reconcileQrPayments(limit = 50): Promise<{ examined: numbe
         case 'processing': await pollProvider(r); break;
       }
     } catch (e) { log.warn('qrpay: reconcile step failed', { payment: r.id, state: r.state, err: short((e as Error).message) }); }
+    finally { await pool.query('UPDATE nordstern.qr_payments SET lease_until = NULL WHERE id = $1', [r.id]).catch(() => {}); }
   }
   return { examined: rows.length };
 }
@@ -342,8 +390,17 @@ export async function resolveReview(id: string, d: { actor: { id: string; role: 
 
 // ─── customer views (wording is deliberately honest about funds at risk) ─────────────────────────────────────────────────
 export interface CustomerPaymentView {
-  id: string; state: string; message: string; fiatAmount: string; fiatCurrency: string; usdcAmount: string | null; beneficiary: string | null;
-  remainingSec: number | null; txHash: string | null; xdrToSign: string | null; reference: string; fundsAtRisk: boolean;
+  id: string; state: string; message: string; reference: string;
+  fiatAmount: string; fiatCurrency: string; exchangeRate: string | null;
+  /** The exact USDC the wallet will be asked to pay (7 dp), fees included. */
+  usdcAmount: string | null;
+  destination: { beneficiary: string | null; bank: string | null; accountMasked: string | null; country: string };
+  fees: { protocolFeeUsd?: string; minimumFeeUsd?: string; tenantFeeUsd?: string; note: string } | null;
+  /** The payment window: counts down to the PROVIDER's expiry. Never pay when canPay is false. */
+  payBy: string | null; remainingSec: number | null; canPay: boolean;
+  xdrToSign: string | null; txHash: string | null; fundsAtRisk: boolean;
+  /** What a client must re-check before asking a wallet to sign (the SDK validates exactly these). */
+  terms: { depositAddress: string; memo: string; usdcIssuer: string; network: 'testnet'; expiresAt: string } | null;
 }
 const MESSAGES: Record<string, string> = {
   order_requested: 'Preparing your payment…', order_unknown: 'We are confirming your payment request. You have not been charged.', awaiting_payment: 'Review and approve the payment in your wallet.',
@@ -354,12 +411,21 @@ const MESSAGES: Record<string, string> = {
   resolved: 'This payment has been reviewed by our team. Please contact support if you have questions.',
 };
 export function viewOf(r: PaymentRow): CustomerPaymentView {
-  const now = D().now(); const remaining = r.order_expires_at ? Math.max(0, Math.floor((r.order_expires_at.getTime() - now) / 1000)) : null;
-  const canSign = r.state === 'awaiting_payment' && remaining !== null && remaining >= qrpayConfig().minSigningSec;
+  const c = qrpayConfig(); const now = D().now();
+  const remaining = r.order_expires_at ? Math.max(0, Math.floor((r.order_expires_at.getTime() - now) / 1000)) : null;
+  const awaiting = r.state === 'awaiting_payment';
+  const canPay = awaiting && remaining !== null && remaining >= c.minSigningSec;
+  let message = MESSAGES[r.state] ?? 'In progress';
+  if (awaiting && !canPay) message = remaining === 0 ? 'This payment quote has expired. Do not pay: request a new quote.' : 'This quote is about to expire, so it can no longer be paid. Request a new quote.';
+  let fees: CustomerPaymentView['fees'] = null;
+  if (r.quote_fees) { try { fees = { ...JSON.parse(r.quote_fees), note: 'The USDC amount already includes these fees. Network fees are paid separately in XLM (a fraction of a cent).' }; } catch { /* ignore */ } }
   return {
-    id: r.id, state: r.state, message: MESSAGES[r.state] ?? 'In progress', fiatAmount: r.fiat_amount, fiatCurrency: r.fiat_currency, usdcAmount: r.settlement_amount, beneficiary: r.beneficiary,
-    remainingSec: r.state === 'awaiting_payment' ? remaining : null, txHash: r.tx_hash, xdrToSign: canSign ? r.unsigned_xdr : null, reference: r.id.slice(0, 8).toUpperCase(),
-    fundsAtRisk: r.state === 'needs_review' && !!r.tx_hash,
+    id: r.id, state: r.state, message, reference: r.id.slice(0, 8).toUpperCase(),
+    fiatAmount: r.fiat_amount, fiatCurrency: r.fiat_currency, exchangeRate: r.exchange_rate, usdcAmount: r.settlement_amount,
+    destination: { beneficiary: r.beneficiary, bank: r.bank_name, accountMasked: r.account_masked, country: r.country },
+    fees, payBy: awaiting && r.order_expires_at ? r.order_expires_at.toISOString() : null, remainingSec: awaiting ? remaining : null, canPay,
+    xdrToSign: canPay ? r.unsigned_xdr : null, txHash: r.tx_hash, fundsAtRisk: r.state === 'needs_review' && !!r.tx_hash,
+    terms: awaiting && r.deposit_address && r.memo && r.settlement_amount && r.order_expires_at ? { depositAddress: r.deposit_address, memo: r.memo, usdcIssuer: c.usdcIssuer, network: 'testnet', expiresAt: r.order_expires_at.toISOString() } : null,
   };
 }
 export async function getForCustomer(customerId: string, id: string): Promise<CustomerPaymentView> {

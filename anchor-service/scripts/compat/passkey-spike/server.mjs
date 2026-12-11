@@ -8,6 +8,8 @@ http.createServer(async (rq, rs) => {
   const u = new URL(rq.url, 'http://x'); const send = (c, b, t = 'application/json') => { rs.writeHead(c, { 'content-type': t }); rs.end(typeof b === 'string' || Buffer.isBuffer(b) ? b : JSON.stringify(b)); };
   try {
     if (u.pathname === '/') return send(200, '<!doctype html><title>spike</title><script type="module" src="/bundle.js"></script>', 'text/html');
+    if (u.pathname === '/recovery.html') return send(200, '<!doctype html><title>recovery</title><script type="module" src="/recovery.js"></script>', 'text/html');
+    if (u.pathname === '/recovery.js') return send(200, fs.readFileSync('/tmp/p0/pk/web/recovery.bundle.js'), 'text/javascript');
     if (u.pathname === '/bundle.js') return send(200, fs.readFileSync('/tmp/p0/pk/web/bundle.js'), 'text/javascript');
     if (u.pathname === '/p/challenge') {
       const r = await fetch(`${AP}/sep45/auth?account=${u.searchParams.get('account')}&home_domain=localhost:8080`); const j = await r.json();
@@ -19,7 +21,7 @@ http.createServer(async (rq, rs) => {
     if (u.pathname === '/p/token') {
       let body = ''; for await (const c of rq) body += c; const { entries } = JSON.parse(body);
       const raws = entries.map((b) => Buffer.from(b, 'base64')); const head = Buffer.alloc(4); head.writeUInt32BE(raws.length);
-      const joined = Buffer.concat([head, ...raws]).toString('base64');
+      const joined = Buffer.concat([head, ...raws]).toString('base64'); fs.writeFileSync('/tmp/p0/pk/signed.json', JSON.stringify({ joined }));
       const r = await fetch(`${AP}/sep45/auth`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ authorization_entries: joined }) });
       return send(200, { status: r.status, body: await r.json().catch(async () => ({ text: 'unparseable' })) });
     }

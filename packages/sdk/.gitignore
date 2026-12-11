@@ -1,3 +1,7 @@
 node_modules/
 dist/
 coverage/
+tests/integration/b6-report.json
+payment-*.json
+.nordstern-live.json
+.env.local

@@ -15,7 +15,8 @@
     "@stellar/stellar-sdk": "^13.3.0",
     "next": "^15.3.3",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react-dom": "^19.0.0",
+    "smart-account-kit": "^0.11.1"
   },
   "devDependencies": {
     "@types/node": "^22",

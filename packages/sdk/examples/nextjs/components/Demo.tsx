@@ -6,6 +6,8 @@ import { config } from '@/lib/config';
 import { describeError } from '@/lib/describe-error';
 import { listRecords } from '@/lib/payments-store';
 import { type Wallet, connectFreighter, createDevWallet } from '@/lib/wallets';
+import { type PasskeyWallet, connectPasskeyWallet, createPasskeyWallet, passkeyEnabled } from '@/lib/passkey';
+import { PasskeyPanel } from './PasskeyPanel';
 import { RecoveryPanel } from './RecoveryPanel';
 import { TransactPanel } from './TransactPanel';
 
@@ -15,6 +17,7 @@ export function Demo() {
   const [boot] = useState<{ client?: Nordstern; error?: string }>(() => { try { return { client: getClient() }; } catch (e) { return { error: (e as Error).message }; } });
   const client = boot.client;
   const [wallet, setWallet] = useState<Wallet>();
+  const [passkey, setPasskey] = useState<PasskeyWallet>();
   const [anchors, setAnchors] = useState<Anchor[]>();
   const [anchorId, setAnchorId] = useState<string>();
   const [side, setSide] = useState<'buy' | 'sell'>('buy');
@@ -50,7 +53,8 @@ export function Demo() {
       : { side, send: money(asset, amount), fiat: fiatAsset('INR'), rail: anchor?.rails[0] ?? 'UPI' });
     setQuotes(r.quotes); setUnavailable(r.unavailable);
   });
-  const authenticate = () => run('auth', async () => { if (client && wallet && anchorId) setSession(await client.sessions.open({ anchorId, wallet: wallet.adapter })); });
+  const connectPasskey = (create: boolean) => run('wallet', async () => { setSession(undefined); setWallet(undefined); setPasskey(await (create ? createPasskeyWallet() : connectPasskeyWallet())); });
+  const authenticate = () => run('auth', async () => { if (client && anchorId) { const w = passkey ?? wallet; if (w) setSession(await client.sessions.open({ anchorId, wallet: w.adapter })); } });
 
   if (!client) return <div className="notice err"><b>Not configured</b>{boot.error}</div>;
   return (
@@ -58,10 +62,11 @@ export function Demo() {
       <header className="top">
         <h1>Nordstern SDK example</h1><span className="badge">testnet</span>
         <span className="spacer" />
-        {wallet ? <span className="row"><span className="badge ok">{wallet.kind === 'dev' ? 'dev wallet' : 'Freighter'}</span><span className="mono" title={wallet.address}>{short(wallet.address)}</span></span> : (
+        {passkey ? <span className="row"><span className="badge ok">passkey wallet (testnet)</span><span className="mono" title={passkey.address}>{short(passkey.address)}</span></span> : wallet ? <span className="row"><span className="badge ok">{wallet.kind === 'dev' ? 'dev wallet' : 'Freighter'}</span><span className="mono" title={wallet.address}>{short(wallet.address)}</span></span> : (
           <span className="row">
             <button className="primary" disabled={busy === 'wallet'} onClick={() => connect('freighter')}>Connect Freighter</button>
             {config.devWallet && <button onClick={() => connect('dev')} title="Throwaway in-browser key. Dev only.">Use dev wallet</button>}
+            {passkeyEnabled() && <><button onClick={() => connectPasskey(true)} disabled={busy === 'wallet'} title="Creates a passkey on this device and a smart wallet (testnet, gas sponsored).">Create passkey wallet</button><button onClick={() => connectPasskey(false)} disabled={busy === 'wallet'}>Use passkey</button></>}
           </span>
         )}
       </header>
@@ -116,7 +121,7 @@ export function Demo() {
         ))}
       </section>
 
-      <section className={`card ${wallet && anchor ? '' : 'disabled'}`} aria-labelledby="s3">
+      <section className={`card ${(wallet || passkey) && anchor ? '' : 'disabled'}`} aria-labelledby="s3">
         <h2 id="s3"><span className="n">3</span> Authenticate (SEP-10)</h2>
         <p className="hint">Your wallet signs a challenge the SDK has fully validated. The session token stays inside the SDK and only goes to this anchor.</p>
         <div className="row">
@@ -125,10 +130,11 @@ export function Demo() {
         </div>
       </section>
 
-      <section className={`card ${session && wallet && asset ? '' : 'disabled'}`} aria-labelledby="s4">
+      <section className={`card ${session && (wallet || passkey) && asset ? '' : 'disabled'}`} aria-labelledby="s4">
         <h2 id="s4"><span className="n">4</span> Deposit or withdraw</h2>
         <p className="hint">The anchor&apos;s page handles KYC and payment details. For withdrawals the SDK builds and verifies the payment itself; your wallet only signs.</p>
-        {session && wallet && asset && <TransactPanel client={client} session={session} wallet={wallet} asset={asset} onRecordsChanged={refreshRecords} />}
+        {session && passkey && asset && <PasskeyPanel client={client} session={session} wallet={passkey} asset={asset} />}
+        {session && wallet && !passkey && asset && <TransactPanel client={client} session={session} wallet={wallet} asset={asset} onRecordsChanged={refreshRecords} />}
       </section>
 
       <RecoveryPanel client={client} session={session} records={records} onChange={refreshRecords} />

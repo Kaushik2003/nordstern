@@ -40,6 +40,7 @@ jobs:
           - { workspace: platform/api }
           - { workspace: anchor-service/control-plane }
           - { workspace: anchor-template/aggregator-service }
+          - { workspace: packages/sdk }
           - { workspace: anchor-template/business-server }
           - { workspace: anchor-template/anchor-client, install_flags: '--legacy-peer-deps' }
           - { workspace: anchor-template/console }

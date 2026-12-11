@@ -35,6 +35,7 @@ jobs:
         workspace:
           - anchor-template/business-server   # deposit release + withdrawal payout (real Postgres)
           - platform/api                       # SecretStore (real LocalStack)
+          - packages/sdk                       # SDK unit tests (hermetic: no network/containers)
           - anchor-template/aggregator-service # registry auth/SSRF/network guards, /v1 + legacy contract (real Postgres)
     steps:
       - uses: actions/checkout@v4

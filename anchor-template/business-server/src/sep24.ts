@@ -7,7 +7,7 @@ import { rate, deposit } from './adapters/index.js';
 import { kyc } from './adapters/index.js';
 import { verifyCheckout } from './adapters/deposit/razorpay.js';
 import { pool } from './db.js';
-import { inrFor, priceNewOrder } from './pricing.js';
+import { auditOf, inrFor, priceNewOrder } from './pricing.js';
 import { log } from './logger.js';
 import { getQuote, isExpired, type WithdrawalQuote } from './withdrawalQuotes.js';
 import { confirmWithdrawal } from './withdrawalConfirm.js';
@@ -582,7 +582,7 @@ sep24Router.get('/interactive', async (req, res) => {
         <div class="card"><div class="label">Your address</div><div class="value">${destination}</div></div>`));
       return;
     }
-    let pricing: { inrAmount?: string; inrPerUsdc?: string; rateSource?: string } = {};
+    let pricing: { inrAmount?: string; inrPerUsdc?: string; rateSource?: string; audit?: ReturnType<typeof auditOf> } = {};
     if (!deposit.wouldMintOrder || await deposit.wouldMintOrder({ transactionId: transaction_id, usdcAmount })) {
       const priced = await priceNewOrder(usdcAmount);
       if (priced.kind === 'unavailable') {
@@ -596,7 +596,7 @@ sep24Router.get('/interactive', async (req, res) => {
         unavailable('Deposits are paused for a price check', 'The exchange rate could not be verified against an independent source. Please try again later.');
         return;
       }
-      pricing = { inrAmount: priced.inrAmount, inrPerUsdc: priced.inrPerUsdc, rateSource: priced.rateSource };
+      pricing = { inrAmount: priced.inrAmount, inrPerUsdc: priced.inrPerUsdc, rateSource: priced.rateSource, audit: auditOf(priced.assessment) };
     }
     let order;
     try {

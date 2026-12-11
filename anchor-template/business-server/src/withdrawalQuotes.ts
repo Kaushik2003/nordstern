@@ -32,7 +32,7 @@ export const isExpired = (q: WithdrawalQuote, now = new Date()) => q.expiresAt.g
 export interface QuoteTerms {
   transactionId: string; amountUsdc: string; memo: string;
   inrPerUsdc: string; grossInr: string; feeInr: string; amountInr: string; rateSource: string;
-  audit?: { referenceInrPerUsdc?: string | null; deviationBps?: number | null; guardStatus?: string; guardMode?: string };
+  audit?: { referenceInrPerUsdc?: string | null; referenceAsOf?: string | null; deviationBps?: number | null; guardStatus?: string; guardMode?: string };
 }
 
 /**
@@ -44,11 +44,11 @@ export async function lockQuote(t: QuoteTerms, windowSec = WITHDRAWAL_QUOTE_WIND
   const ins = await pool.query(
     `INSERT INTO nordstern.withdrawal_quotes
        (transaction_id, amount_usdc, inr_per_usdc, gross_inr, fee_inr, amount_inr, rate_source, memo, expires_at,
-        reference_inr_per_usdc, deviation_bps, guard_status, guard_mode)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8, now() + make_interval(secs => $9), $10,$11,$12,$13)
+        reference_inr_per_usdc, deviation_bps, guard_status, guard_mode, reference_as_of)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8, now() + make_interval(secs => $9), $10,$11,$12,$13,$14)
      ON CONFLICT (transaction_id) DO NOTHING RETURNING *`,
     [t.transactionId, t.amountUsdc, t.inrPerUsdc, t.grossInr, t.feeInr, t.amountInr, t.rateSource, t.memo, windowSec,
-     a.referenceInrPerUsdc ?? null, a.deviationBps ?? null, a.guardStatus ?? null, a.guardMode ?? null],
+     a.referenceInrPerUsdc ?? null, a.deviationBps ?? null, a.guardStatus ?? null, a.guardMode ?? null, a.referenceAsOf ?? null],
   );
   if (ins.rows[0]) return { quote: toQuote(ins.rows[0]), created: true };
   return { quote: (await getQuote(t.transactionId))!, created: false };

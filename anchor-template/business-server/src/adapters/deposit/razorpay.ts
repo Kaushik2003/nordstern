@@ -78,6 +78,8 @@ export async function createOrder(args: {
   transactionId: string; usdcAmount: string;
   /** Needed ONLY when a new order is minted; ignored when an existing order is reused. */
   inrAmount?: string; inrPerUsdc?: string; rateSource?: string;
+  /** Audit-only: what the independent reference said when this rate was locked. Stored with the order; never used to price. */
+  audit?: { referenceInrPerUsdc: string | null; referenceAsOf: string | null; deviationBps: number | null; guardStatus: string; guardMode: string };
   account: string; destination: string;
 }): Promise<DepositOrder> {
   const prior = (await pool.query(
@@ -106,17 +108,21 @@ export async function createOrder(args: {
   await pool.query(
     `INSERT INTO nordstern.razorpay_payments
        (transaction_id, order_id, amount_usdc, amount_inr, amount_paise,
-        inr_per_usdc, rate_source, status, account, destination, payment_id, updated_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, 'created', $8, $9, NULL, now())
+        inr_per_usdc, rate_source, status, account, destination, payment_id, updated_at,
+        reference_inr_per_usdc, reference_as_of, deviation_bps, guard_status, guard_mode)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, 'created', $8, $9, NULL, now(), $10, $11, $12, $13, $14)
      ON CONFLICT (transaction_id) DO UPDATE SET
        order_id = EXCLUDED.order_id, amount_usdc = EXCLUDED.amount_usdc,
        amount_inr = EXCLUDED.amount_inr, amount_paise = EXCLUDED.amount_paise,
        inr_per_usdc = EXCLUDED.inr_per_usdc, rate_source = EXCLUDED.rate_source,
        status = 'created', account = EXCLUDED.account, destination = EXCLUDED.destination,
-       payment_id = NULL, updated_at = now()`,
+       payment_id = NULL, updated_at = now(),
+       reference_inr_per_usdc = EXCLUDED.reference_inr_per_usdc, reference_as_of = EXCLUDED.reference_as_of,
+       deviation_bps = EXCLUDED.deviation_bps, guard_status = EXCLUDED.guard_status, guard_mode = EXCLUDED.guard_mode`,
     [
       args.transactionId, order.id, args.usdcAmount, args.inrAmount, amountPaise,
       args.inrPerUsdc, args.rateSource, args.account, args.destination,
+      args.audit?.referenceInrPerUsdc ?? null, args.audit?.referenceAsOf ?? null, args.audit?.deviationBps ?? null, args.audit?.guardStatus ?? null, args.audit?.guardMode ?? null,
     ],
   );
 

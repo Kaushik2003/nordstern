@@ -82,7 +82,7 @@ describe('step 2 — explicit confirmation locks the rate, THEN shows payment in
     expect(res.status).toBe(200);
     const [q] = await quotes();
     expect(q).toMatchObject({ transaction_id: ID, amount_usdc: '10', inr_per_usdc: '92.72', gross_inr: '927.20', fee_inr: '0.00', amount_inr: '927.20', memo: MEMO, guard_status: 'ok', guard_mode: 'enforce' });
-    expect(q.reference_inr_per_usdc).toBe('92.727511');
+    expect(q.reference_inr_per_usdc).toBe('92.727511'); expect(q.reference_as_of).toBeTruthy();
     expect(new Date(q.expires_at).getTime() - new Date(q.locked_at).getTime()).toBe(900_000);          // default 15-minute window
     for (const s of ['1 USDC = ₹92.72', 'Fees: ₹0.00', '₹927.20', TREASURY, MEMO, new Date(q.expires_at).toISOString(), 'Send exactly 10 USDC']) expect(html).toContain(s);
     expect(h.patch).toHaveBeenCalledWith(ID, { status: 'pending_user_transfer_start', memo: MEMO, memo_type: 'text' });

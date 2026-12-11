@@ -73,3 +73,22 @@ describe('createOrder / wouldMintOrder — an existing order is reused untouched
   });
   it('a first request would mint', async () => { expect(await wouldMintOrder(base)).toBe(true); });
 });
+
+describe('R5 — financial audit metadata is stored with the locked order', () => {
+  const audit = { referenceInrPerUsdc: '92.727511', referenceAsOf: '2026-12-11T09:58:00.000Z', deviationBps: 104.9, guardStatus: 'warn', guardMode: 'advisory' };
+  const row = async () => (await pool.query('SELECT reference_inr_per_usdc, reference_as_of, deviation_bps, guard_status, guard_mode FROM nordstern.razorpay_payments')).rows[0];
+  it('a new order records reference price, its timestamp, deviation, guard status and mode', async () => {
+    await createOrder({ ...base, ...priced, audit });
+    expect(await row()).toMatchObject({ reference_inr_per_usdc: '92.727511', deviation_bps: '104.9', guard_status: 'warn', guard_mode: 'advisory' });
+    expect(new Date((await row()).reference_as_of).toISOString()).toBe('2026-12-11T09:58:00.000Z');
+  });
+  it('no audit supplied (guard off / unavailable) → NULLs, the order is unaffected', async () => {
+    await createOrder({ ...base, ...priced });
+    expect(await row()).toEqual({ reference_inr_per_usdc: null, reference_as_of: null, deviation_bps: null, guard_status: null, guard_mode: null });
+  });
+  it('reusing the order never rewrites the audit (it describes the moment the rate was locked)', async () => {
+    await createOrder({ ...base, ...priced, audit });
+    await createOrder({ ...base, audit: { ...audit, guardStatus: 'block', deviationBps: 999 } });      // reuse path: audit ignored
+    expect(await row()).toMatchObject({ guard_status: 'warn', deviation_bps: '104.9' });
+  });
+});

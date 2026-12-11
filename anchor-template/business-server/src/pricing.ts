@@ -64,6 +64,13 @@ export function inrFor(usdcAmount: string, inrPerUsdc: string): string | null {
   return a.times(r).decimalPlaces(2, BigNumber.ROUND_HALF_UP).toFixed(2);
 }
 
+/** What an order/quote records about the independent reference at the moment its rate was locked (audit only). */
+export interface PriceAudit { referenceInrPerUsdc: string | null; referenceAsOf: string | null; deviationBps: number | null; guardStatus: string; guardMode: string }
+export const auditOf = (a: GuardAssessment): PriceAudit => ({
+  referenceInrPerUsdc: a.reference?.inrPerUsdc ?? null, referenceAsOf: a.reference?.asOf ?? null,
+  deviationBps: a.verdict.deviationBps, guardStatus: a.verdict.status, guardMode: a.verdict.mode,
+});
+
 export type NewOrderPricing =
   | { kind: 'ok'; inrAmount: string; inrPerUsdc: string; rateSource: string; assessment: GuardAssessment }
   | { kind: 'unavailable'; message: string }

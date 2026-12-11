@@ -85,6 +85,7 @@ describe('new deposit order — the guard gates CREATION only', () => {
     expect(res.status).toBe(200);
     expect(h.createOrder).toHaveBeenCalledTimes(1);
     expect(h.createOrder.mock.calls[0]![0]).toMatchObject({ transactionId: 'tx1', usdcAmount: '10.5', inrAmount: '973.56', inrPerUsdc: PRIMARY, rateSource: 'cmc' });   // 10.5 × 92.72
+    expect(h.createOrder.mock.calls[0]![0].audit).toMatchObject({ referenceInrPerUsdc: '92.727511', guardStatus: 'ok', guardMode: 'enforce' });   // R5: audit only, never the price
   });
 
   it('enforce + FRESH reference that contradicts the rate by >3% → no order is created; the customer is told nothing was charged', async () => {

@@ -1,6 +1,6 @@
 import BigNumber from 'bignumber.js';
 import { patchTransaction } from './platform.js';
-import { priceNewOrder } from './pricing.js';
+import { auditOf, priceNewOrder } from './pricing.js';
 import { generateMemo } from './stellar.js';
 import { getQuote, isExpired, lockQuote, type WithdrawalQuote } from './withdrawalQuotes.js';
 
@@ -35,13 +35,12 @@ export async function confirmWithdrawal(transactionId: string, usdcAmount: strin
   const fee = withdrawalFee(priced.inrAmount);
   const net = new BigNumber(priced.inrAmount).minus(fee);
   if (!net.isFinite() || net.lte(0)) return { kind: 'unavailable', message: 'amount too small after fees' };
-  const v = priced.assessment.verdict;
   let quote: WithdrawalQuote;
   try {
     ({ quote } = await lockQuote({
     transactionId, amountUsdc: usdcAmount, memo,
     inrPerUsdc: priced.inrPerUsdc, grossInr: priced.inrAmount, feeInr: fee, amountInr: net.toFixed(2), rateSource: priced.rateSource,
-    audit: { referenceInrPerUsdc: priced.assessment.reference?.inrPerUsdc ?? null, deviationBps: v.deviationBps, guardStatus: v.status, guardMode: v.mode },
+    audit: auditOf(priced.assessment),
     }));
   } catch (e) {
     // memo is unique: a (vanishingly rare) collision with another withdrawal is refused rather than risking two customers' payments mixing

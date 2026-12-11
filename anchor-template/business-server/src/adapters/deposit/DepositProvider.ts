@@ -50,6 +50,8 @@ export interface DepositProvider {
     transactionId: string;
     usdcAmount: string;
     inrAmount?: string;     // freshly quoted; REQUIRED only when minting a NEW order (ignored on reuse)
+    /** Audit-only record of the independent price reference when the rate was locked (never used to price). */
+    audit?: { referenceInrPerUsdc: string | null; referenceAsOf: string | null; deviationBps: number | null; guardStatus: string; guardMode: string };
     inrPerUsdc?: string;
     rateSource?: string;
     account: string;

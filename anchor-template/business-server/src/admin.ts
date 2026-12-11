@@ -9,6 +9,7 @@ import crypto from 'crypto';
 import { writeAudit } from './audit.js';
 import { listOpenReviews, listOpenExcess, resolveReview, resolveExcess, ReviewError, REVIEW_REASONS, type Actor } from './withdrawalQuotes.js';
 import { listUnmatchedInbound } from './treasuryLedger.js';
+import { listPriceAudit } from './priceAudit.js';
 
 // ─── Admin API (operator dashboard) ────────────────────────────────────────────
 // Read-only, live data for the Next.js dashboard: treasury float, transaction
@@ -667,4 +668,10 @@ adminRouter.post('/withdrawal-excess/:id/resolve', async (req, res) => {
     });
     res.json({ ok: true });
   } catch (err) { reviewError(res, err); }
+});
+
+// Price-reference audit trail: what the independent reference said when each deposit order / withdrawal quote was locked.
+adminRouter.get('/price-audit', async (req, res) => {
+  try { res.json({ rows: await listPriceAudit(Number(req.query.limit ?? 100)) }); }
+  catch (err) { res.status(500).json({ error: (err as Error).message }); }
 });

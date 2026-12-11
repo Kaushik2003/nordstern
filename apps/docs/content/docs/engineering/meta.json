@@ -17,6 +17,7 @@
     "observability",
     "ports-and-services",
     "money-flow",
-    "price-oracle-and-rate-lock"
+    "price-oracle-and-rate-lock",
+    "passkey-wallets"
   ]
 }

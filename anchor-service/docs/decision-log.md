@@ -87,3 +87,11 @@
 - **Operator authority:** deciding a held payment or excess funds needs an owner/admin, a coded reason and a note, audit-logged atomically with the decision. Excess/duplicate funds are a separate ledger.
 - **Open (live-integration blockers, with B6):** Anchor Platform `amount_out` / expiry synchronisation; live Horizon and Cashfree verification.
 
+## DL-014 — Passkey smart wallets via Smart Account Kit + SEP-45 (testnet only)
+- **Decision:** Customers can hold a passkey smart wallet (Soroban contract account) using Smart Account Kit (not the legacy Passkey Kit; Launchtube is retired). Login is SEP-45 on Anchor Platform **pinned to 5.0.1**; SEP-10 and classic wallets are unchanged. Scope: **deposits only**, testnet only. Contract-account withdrawals, Gaian payments (classic payer), mobile and mainnet are deferred.
+- **Gas:** the official relayer proxy over the hosted OpenZeppelin testnet relayer, behind our authenticating gateway (ticket from a signed-in customer; trusted-IP, per-customer/IP/global limits). CORS is not authentication; the proxy's IP trust is spoofable off Cloudflare.
+- **Settlement:** SAC transfer from the treasury; Soroban transactions cannot carry memos, so recovery is by pre-persisted transaction hash; undecodable/unconfirmed outcomes are never failures; exhausted attempts become `needs_review`. No fiat is taken unless the asset contract is deployed.
+- **Recovery:** offline backup key in its own token-scoped rule (not the default rule).
+- **Reset support:** vendored sha256-pinned WASM + `ensure.mjs`; SEP-45 advertised only if the web-auth contract is live.
+- **Open:** shared wallet origin (recommend a dedicated `wallet.` origin + popup); contract-account withdrawals need a muxed-address memo redesign.
+

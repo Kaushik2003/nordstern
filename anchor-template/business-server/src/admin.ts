@@ -6,6 +6,7 @@ import { rate } from './adapters/index.js';
 import { pool } from './db.js';
 import { releaseDeposit } from './sep24.js';
 import crypto from 'crypto';
+import { listOpenReviews, resolveReview, ReviewError } from './withdrawalQuotes.js';
 
 // ─── Admin API (operator dashboard) ────────────────────────────────────────────
 // Read-only, live data for the Next.js dashboard: treasury float, transaction
@@ -632,5 +633,30 @@ adminRouter.post('/treasury/pause', async (req, res) => {
     res.status(500).json({ error: (err as Error).message });
   } finally {
     client.release();
+  }
+});
+
+// ─── Withdrawal payment reviews (R4) ───────────────────────────────────────────────
+// Payments the system will NOT pay automatically: partial, over-paid, late (after the quote expired), received before a
+// quote existed, duplicates, or funds received for a withdrawal that was never rate-locked. An operator decides; the
+// system never reprices received funds on its own.
+adminRouter.get('/withdrawal-reviews', async (_req, res) => {
+  try { res.json({ reviews: await listOpenReviews() }); }
+  catch (err) { res.status(500).json({ error: (err as Error).message }); }
+});
+
+adminRouter.post('/withdrawal-reviews/:hash/resolve', async (req, res) => {
+  const body = (req.body ?? {}) as { action?: string; inrAmount?: string; note?: string };
+  if (body.action !== 'approve' && body.action !== 'reject') { res.status(400).json({ error: 'action must be "approve" or "reject"' }); return; }
+  const by = (req as any).operator?.sub ?? 'operator';
+  try {
+    await resolveReview(String(req.params.hash), {
+      action: body.action, by, ...(body.inrAmount !== undefined ? { inrAmount: String(body.inrAmount) } : {}),
+      ...(body.note ? { note: String(body.note).slice(0, 500) } : {}),
+    });
+    res.json({ ok: true });
+  } catch (err) {
+    if (err instanceof ReviewError) { res.status(err.code === 'not_found' ? 404 : err.code === 'invalid' ? 400 : 409).json({ error: err.message, code: err.code }); return; }
+    res.status(500).json({ error: (err as Error).message });
   }
 });

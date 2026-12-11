@@ -140,3 +140,8 @@ export const REFLECTOR_DEADLINE_MS = envNum('REFLECTOR_DEADLINE_MS', 3000);     
 export const PRICE_GUARD_ASSET_ISSUERS = new Set(
   (process.env.PRICE_GUARD_ASSET_ISSUERS ?? 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN').split(',').map((s) => s.trim()).filter(Boolean),
 );
+
+// Withdrawal rate lock: once the customer confirms, the INR payout is fixed for this long. A transfer INCLUDED ON-CHAIN
+// within the window is honoured at the locked rate whatever happens afterwards (payout delays, oracle/feed outages);
+// anything later goes to operator review and is never silently repriced.
+export const WITHDRAWAL_QUOTE_WINDOW_SEC = Math.max(60, envNum('WITHDRAWAL_QUOTE_WINDOW_SEC', 900));

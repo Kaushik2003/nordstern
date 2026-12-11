@@ -9,6 +9,9 @@ import { verifyCheckout } from './adapters/deposit/razorpay.js';
 import { pool } from './db.js';
 import { inrFor, priceNewOrder } from './pricing.js';
 import { log } from './logger.js';
+import { getQuote, isExpired, type WithdrawalQuote } from './withdrawalQuotes.js';
+import { confirmWithdrawal } from './withdrawalConfirm.js';
+import { WITHDRAWAL_QUOTE_WINDOW_SEC } from './config.js';
 
 // ─── SEP-24 interactive ────────────────────────────────────────────────────────
 // The Anchor Platform opens this URL in the wallet's webview.
@@ -426,6 +429,38 @@ sep24Router.post('/interactive/amount', async (req, res) => {
   res.redirect(`/sep24/interactive?transaction_id=${encodeURIComponent(transaction_id)}`);
 });
 
+const esc = (v: unknown) => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
+
+/** The agreed terms + payment instructions for a confirmed withdrawal; or the expired notice. Reads ONLY the immutable quote. */
+function lockedWithdrawalPage(transactionId: string, q: WithdrawalQuote): string {
+  if (isExpired(q)) {
+    return page('Quote expired', `
+      <div class="center"><h2>This quote has expired</h2>
+      <p class="note" style="text-align:center">The rate locked at ${esc(q.lockedAt.toISOString())} expired at ${esc(q.expiresAt.toISOString())}.
+        <b>Do not send ${ASSET_CODE} for this withdrawal.</b> If you already did, keep reference <code>${esc(transactionId)}</code> and contact the anchor —
+        a payment received after expiry is reviewed by an operator and is never repriced automatically. Otherwise start a new withdrawal from your wallet.</p></div>`);
+  }
+  const left = Math.max(0, Math.floor((q.expiresAt.getTime() - Date.now()) / 1000));
+  return page(`Withdraw ${ASSET_CODE}`, `
+    <h2>Withdraw ${ASSET_CODE}</h2>
+    <p class="sub">Transaction <code>${esc(transactionId)}</code></p>
+    <div class="card hero"><div class="label">You send</div>
+      <div class="value big">${esc(q.amountUsdc)}<span class="unit">${ASSET_CODE}</span></div></div>
+    <div class="card"><div class="label">Locked rate</div><div class="value">1 ${ASSET_CODE} = ₹${esc(q.inrPerUsdc)}</div>
+      <div class="rateline">Fees: ₹${esc(q.feeInr)}</div></div>
+    <div class="card hero"><div class="label">You receive (final)</div><div class="value big recv">₹${esc(q.amountInr)}</div>
+      <div class="rateline">Quote expires <span id="ns-exp" data-left="${left}">in ${Math.ceil(left / 60)} min</span> (${esc(q.expiresAt.toISOString())})</div></div>
+    <div class="card"><div class="label">Send exactly ${esc(q.amountUsdc)} ${ASSET_CODE} to</div><div class="value">${esc(TREASURY_PUBLIC)}</div></div>
+    <div class="card"><div class="label">Memo (text) — required</div><div class="value">${esc(q.memo)}</div></div>
+    <p class="note">Send <b>exactly</b> ${esc(q.amountUsdc)} ${ASSET_CODE} with the memo above <b>before the quote expires</b>. The payment time is the time it is
+      included on the Stellar network. A different amount, or a payment after expiry, is held for manual review and is not paid automatically.</p>
+    <form method="POST" action="/sep24/interactive/complete">
+      <input type="hidden" name="transaction_id" value="${esc(transactionId)}" />
+      <button type="submit" class="btn">I have sent ${esc(q.amountUsdc)} ${ASSET_CODE}</button>
+    </form>
+    <script>(function(){var e=document.getElementById('ns-exp'),n=+e.dataset.left;setInterval(function(){n=Math.max(0,n-1);e.textContent=n>0?'in '+Math.floor(n/60)+'m '+(n%60)+'s':'now (expired)'},1000)})()</script>`);
+}
+
 // ── GET interactive: render the deposit / withdraw screen ───────────────────────
 sep24Router.get('/interactive', async (req, res) => {
   const { transaction_id } = req.query as Record<string, string>;
@@ -485,18 +520,35 @@ sep24Router.get('/interactive', async (req, res) => {
   const memo = generateMemo(transaction_id);
 
   if (kind === 'withdrawal') {
+    // A confirmed withdrawal ALWAYS shows its locked terms (never a fresh price), whatever the feed/oracle is doing.
+    const locked = await getQuote(transaction_id);
+    if (locked) { res.type('html').send(lockedWithdrawalPage(transaction_id, locked)); return; }
+    // Not confirmed yet: an INDICATIVE price only. Nothing is locked and no payment instructions are shown.
+    let indicative: { rate: string; inr: string; source: string } | null = null;
+    try {
+      const q = await rate.quote();
+      const inr = inrFor(usdcAmount, q.inrPerUsdc);
+      if (inr) indicative = { rate: q.inrPerUsdc, inr, source: q.source };
+    } catch { /* unavailable: no confirm button below */ }
+    if (!indicative) {
+      res.status(503).type('html').send(page('Pricing unavailable', `
+        <div class="center"><h2>Pricing is temporarily unavailable</h2>
+        <p class="note" style="text-align:center">We can't quote a rate right now. Nothing has been sent or locked. Please try again in a few minutes.</p></div>`));
+      return;
+    }
     res.type('html').send(page(`Withdraw ${ASSET_CODE}`, `
       <h2>Withdraw ${ASSET_CODE}</h2>
-      <p class="sub">Transaction <code>${transaction_id}</code></p>
+      <p class="sub">Transaction <code>${esc(transaction_id)}</code></p>
       <div class="card hero"><div class="label">You send</div>
-        <div class="value big">${usdcAmount}<span class="unit">${ASSET_CODE}</span></div></div>
-      <div class="card"><div class="label">Send your ${ASSET_CODE} to</div><div class="value">${TREASURY_PUBLIC}</div></div>
-      <div class="card"><div class="label">Memo (text) — required</div><div class="value">${memo}</div></div>
-      <p class="note">Send exactly ${usdcAmount} ${ASSET_CODE} with the memo above, then confirm.
-        The anchor detects the transfer and pays out INR (payout is simulated in Phase C).</p>
-      <form method="POST" action="/sep24/interactive/complete">
-        <input type="hidden" name="transaction_id" value="${transaction_id}" />
-        <button type="submit" class="btn">I have sent ${usdcAmount} ${ASSET_CODE}</button>
+        <div class="value big">${esc(usdcAmount)}<span class="unit">${ASSET_CODE}</span></div></div>
+      <div class="card"><div class="label">You would receive (indicative)</div>
+        <div class="value big recv">₹${esc(indicative.inr)}</div>
+        <div class="rateline">1 ${ASSET_CODE} ≈ ₹${esc(indicative.rate)} · ${esc(indicative.source)} · not locked yet</div></div>
+      <p class="note">This is an estimate. When you confirm, the rate is <b>locked for ${Math.round(WITHDRAWAL_QUOTE_WINDOW_SEC / 60)} minutes</b> and
+        the payment details are shown. Do not send anything before then.</p>
+      <form method="POST" action="/sep24/interactive/withdraw/confirm">
+        <input type="hidden" name="transaction_id" value="${esc(transaction_id)}" />
+        <button type="submit" class="btn">Confirm and lock rate</button>
       </form>`));
     return;
   }
@@ -607,6 +659,52 @@ sep24Router.get('/interactive', async (req, res) => {
     </form>`));
 });
 
+// ── POST withdraw/confirm: the customer's explicit confirmation — lock the rate, THEN show payment details ──
+sep24Router.post('/interactive/withdraw/confirm', async (req, res) => {
+  const { transaction_id } = req.body as Record<string, string>;
+  if (!transaction_id) { res.status(400).send('Missing transaction_id'); return; }
+  let tx: Record<string, any>;
+  try { tx = await fetchTransaction(transaction_id); }
+  catch (err) { res.status(500).send(`<h3>Platform API error</h3><pre>${esc(err)}</pre>`); return; }
+  if ((tx.kind ?? 'deposit') !== 'withdrawal') { res.status(400).send('<h3>Not a withdrawal</h3>'); return; }
+
+  // Same server-side gates as the money screen (never trust that the client came through GET).
+  const strategy = await pool.query('SELECT config FROM nordstern.strategy_config ORDER BY version DESC LIMIT 1').then(r => r.rows[0]?.config ?? null);
+  if (strategy && (strategy.emergencyStop || strategy.maintenanceMode)) {
+    res.status(503).type('html').send(page('Service Paused', '<div class="center"><h2>Service Paused</h2><p class="note" style="text-align:center">The service is temporarily suspended. Please try again later.</p></div>'));
+    return;
+  }
+  if ((await kyc.getStatus(resolveAccount(tx)).catch(() => 'NEEDS_INFO')) !== 'ACCEPTED') {
+    res.status(403).type('html').send(page('Verification required', '<div class="center"><h2>Verification required</h2><p class="note" style="text-align:center">Complete identity verification before this transaction can proceed.</p></div>'));
+    return;
+  }
+  const apAmount = tx.amount_expected?.amount;
+  const usdcAmount = (apAmount && Number(apAmount) > 0) ? apAmount : await getStoredAmount(transaction_id);
+  if (!usdcAmount || Number(usdcAmount) <= 0) { res.status(400).send('<h3 class="err">No amount set for this transaction</h3>'); return; }
+  if (strategy && (Number(usdcAmount) < strategy.minDeposit || Number(usdcAmount) > strategy.maxDeposit)) {
+    res.status(400).type('html').send(page('Limit Exceeded', `<div class="center"><h2>Operational Limits Exceeded</h2><p class="note" style="text-align:center">Min: ${esc(strategy.minDeposit)} ${ASSET_CODE}, Max: ${esc(strategy.maxDeposit)} ${ASSET_CODE}.</p></div>`));
+    return;
+  }
+
+  try {
+    const r = await confirmWithdrawal(transaction_id, usdcAmount);
+    if (r.kind === 'unavailable') {
+      log.warn('withdrawal not locked: pricing unavailable', { transactionId: transaction_id, reason: r.message });
+      res.status(503).type('html').send(page('Pricing unavailable', '<div class="center"><h2>Pricing is temporarily unavailable</h2><p class="note" style="text-align:center">Nothing has been locked or sent. Please try again in a few minutes.</p></div>'));
+      return;
+    }
+    if (r.kind === 'blocked') {
+      log.warn('withdrawal refused by price guard (enforce mode)', { transactionId: transaction_id, reasons: r.reasons });
+      res.status(503).type('html').send(page('Withdrawals are paused for a price check', '<div class="center"><h2>Withdrawals are paused for a price check</h2><p class="note" style="text-align:center">The exchange rate could not be verified against an independent source. Nothing has been locked or sent. Please try again later.</p></div>'));
+      return;
+    }
+    res.type('html').send(lockedWithdrawalPage(transaction_id, r.quote));
+  } catch (err) {
+    log.error('withdrawal confirm failed', { transactionId: transaction_id, error: err instanceof Error ? err.message : String(err) });
+    res.status(502).type('html').send(page('Could not lock the rate', '<h3 class="err">Could not lock the rate</h3><p class="note">Nothing was sent. Please retry.</p>'));
+  }
+});
+
 // ── POST complete: perform the money movement ───────────────────────────────────
 sep24Router.post('/interactive/complete', async (req, res) => {
   const { transaction_id } = req.body as Record<string, string>;
@@ -673,17 +771,25 @@ sep24Router.post('/interactive/complete', async (req, res) => {
   try {
     // ── Withdrawal: record the expected transfer; detection/payout is Phase C ──
     if (kind === 'withdrawal') {
+      // "I have sent" is only meaningful against a LOCKED quote — otherwise there is nothing agreed to pay out against.
+      const q = await getQuote(transaction_id);
+      if (!q) {
+        res.status(409).type('html').send(page('Confirm first', `<div class="center"><h2>Confirm the withdrawal first</h2><p class="note" style="text-align:center"><a class="link" href="/sep24/interactive?transaction_id=${encodeURIComponent(transaction_id)}">Review and lock the rate</a>.</p></div>`));
+        return;
+      }
+      if (isExpired(q)) { res.type('html').send(lockedWithdrawalPage(transaction_id, q)); return; }
       await patchTransaction(transaction_id, {
-        status: 'pending_user_transfer_start', memo, memo_type: 'text',
+        status: 'pending_user_transfer_start', memo: q.memo, memo_type: 'text',
       });
       res.type('html').send(page('Waiting for transfer', `
         <div class="center"><div class="spinner"></div>
           <h2>Waiting for your ${ASSET_CODE}</h2></div>
-        <div class="card"><div class="label">Send to</div><div class="value">${TREASURY_PUBLIC}</div></div>
-        <div class="card"><div class="label">Amount</div><div class="value">${usdcAmount} ${ASSET_CODE}</div></div>
-        <div class="card"><div class="label">Memo (text)</div><div class="value">${memo}</div></div>
-        <p class="note">Once received, the anchor releases INR (Phase C). You can close this page.</p>
-        <script>try{window.parent.postMessage({type:'sep24_withdrawal_pending',txId:'${transaction_id}',memo:'${memo}'},'*')}catch(e){}</script>`));
+        <div class="card"><div class="label">Send to</div><div class="value">${esc(TREASURY_PUBLIC)}</div></div>
+        <div class="card"><div class="label">Amount</div><div class="value">${esc(q.amountUsdc)} ${ASSET_CODE}</div></div>
+        <div class="card"><div class="label">Memo (text)</div><div class="value">${esc(q.memo)}</div></div>
+        <div class="card"><div class="label">You receive</div><div class="value">₹${esc(q.amountInr)} (rate locked until ${esc(q.expiresAt.toISOString())})</div></div>
+        <p class="note">Once your payment is included on the network the anchor pays out INR at the locked rate. You can close this page.</p>
+        <script>try{window.parent.postMessage({type:'sep24_withdrawal_pending',txId:${JSON.stringify(transaction_id)},memo:${JSON.stringify(q.memo)}},'*')}catch(e){}</script>`));
       return;
     }
 

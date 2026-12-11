@@ -1,3 +1,4 @@
+import BigNumber from 'bignumber.js';
 import {
   Keypair, Horizon, TransactionBuilder, BASE_FEE, Operation, Asset, Memo,
 } from '@stellar/stellar-sdk';
@@ -124,36 +125,30 @@ export async function findTreasuryPayment(
   return null;
 }
 
-// Mirror of findTreasuryPayment for the OFF-ramp: has the user's asset arrived AT the
-// treasury for this withdrawal? Matches the incoming payment by memo + exact amount/asset.
-// Used by the withdrawal poller to detect the transfer itself when the Anchor Platform
-// Observer can't advance the tx (e.g. AP events disabled) — so off-ramp completes without
-// depending on the AP event pipeline. Confirming amount+asset+memo (not memo alone) keeps
-// it safe against an unrelated payment that happens to reuse a memo.
-export async function findIncomingWithdrawal(
-  amount: string,
-  memo: string,
-): Promise<{ hash: string } | null> {
-  if (!TREASURY_PUBLIC) return null;
-  const page = await horizon
-    .transactions()
-    .forAccount(TREASURY_PUBLIC)
-    .order('desc')
-    .limit(SCAN_LIMIT)
-    .call();
-
+// OFF-ramp: every USDC payment that arrived AT the treasury carrying one of `memos` (text memo). Returns what is
+// on chain, nothing more: amount (summed per Stellar transaction) and the ledger-close time of the transaction's
+// INCLUSION, which is the authoritative moment of payment (not when we noticed it). Classification (exact / partial /
+// over / late) is the caller's job — an exact-amount-only matcher silently ignored partial and over-payments.
+//
+// Bounded to the most recent WITHDRAWAL_SCAN_LIMIT treasury transactions (Horizon max 200). A very busy treasury
+// would page with a stored cursor instead — noted as a scaling follow-up.
+const WITHDRAWAL_SCAN_LIMIT = 200;
+export interface TreasuryPayment { hash: string; memo: string; amount: string; paidAt: string }
+export async function findTreasuryPaymentsByMemo(memos: string[]): Promise<TreasuryPayment[]> {
+  if (!TREASURY_PUBLIC || memos.length === 0) return [];
+  const wanted = new Set(memos);
+  const page = await horizon.transactions().forAccount(TREASURY_PUBLIC).order('desc').limit(WITHDRAWAL_SCAN_LIMIT).call();
+  const out: TreasuryPayment[] = [];
   for (const rec of page.records) {
-    if (!rec.successful || rec.memo_type !== 'text' || rec.memo !== memo) continue;
+    if (!rec.successful || rec.memo_type !== 'text' || !wanted.has(String(rec.memo))) continue;
     const ops = await rec.operations();
-    const received = ops.records.some(
-      (o: any) =>
-        o.type === 'payment' &&
-        o.to === TREASURY_PUBLIC &&
-        o.asset_code === ASSET_CODE &&
-        o.asset_issuer === ASSET_ISSUER_PUBLIC &&
-        Number(o.amount) === Number(amount),
-    );
-    if (received) return { hash: rec.hash };
+    let total = new BigNumber(0), any = false;
+    for (const o of ops.records as any[]) {
+      if (o.type === 'payment' && o.to === TREASURY_PUBLIC && o.asset_code === ASSET_CODE && o.asset_issuer === ASSET_ISSUER_PUBLIC) {
+        total = total.plus(o.amount); any = true;
+      }
+    }
+    if (any) out.push({ hash: rec.hash, memo: String(rec.memo), amount: total.toFixed(7), paidAt: new Date(rec.created_at).toISOString() });
   }
-  return null;
+  return out;
 }

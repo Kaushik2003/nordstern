@@ -4,7 +4,7 @@ import { listTransactions, fetchTransaction, patchTransaction } from './platform
 import { pool } from './db.js';
 import { kyc } from './adapters/index.js';
 import { ASSET_CODE, PROVIDERS, TREASURY_PUBLIC } from './config.js';
-import { generateMemo } from './stellar.js';
+import { confirmWithdrawal } from './withdrawalConfirm.js';
 import { requireCustomerSession, fetchCustomerWallets } from './customerSession.js';
 import { propagateKycToPlatform } from './kycPropagate.js';
 
@@ -115,13 +115,24 @@ customerApiRouter.get('/customer/transactions/:id', async (req, res) => {
 // (generateMemo), so the Observer matches the incoming payment automatically.
 customerApiRouter.get('/customer/withdraw/:id', async (req, res) => {
   const id = req.params.id as string;
-  const memo = generateMemo(id);
-  // Register the expected transfer with the Anchor Platform so its Observer matches the
-  // incoming payment by memo and advances the tx to pending_anchor. The SEP-24 webview does
-  // this on render; the native "click to send" flow bypasses the webview, so it MUST happen
-  // here — otherwise the payment lands on-chain but is never matched and the sell hangs.
-  await patchTransaction(id, { status: 'pending_user_transfer_start', memo, memo_type: 'text' }).catch(() => {});
-  res.json({ treasury: TREASURY_PUBLIC, memo, assetCode: ASSET_CODE });
+  try {
+    // Opening the payment instructions IS the customer's confirmation in the native app: lock the rate first (R4), then
+    // register the expected transfer with the AP so its Observer matches the payment by memo.
+    const tx = await fetchTransaction(id);
+    const apAmount = tx.amount_expected?.amount;
+    if (!apAmount || Number(apAmount) <= 0) { res.status(400).json({ error: 'no amount set for this withdrawal' }); return; }
+    const r = await confirmWithdrawal(id, String(apAmount));
+    if (r.kind === 'unavailable') { res.status(503).json({ error: 'pricing_unavailable', message: 'Pricing is temporarily unavailable. Nothing was locked.' }); return; }
+    if (r.kind === 'blocked') { res.status(503).json({ error: 'price_check_pause', message: 'Withdrawals are paused for a price check. Nothing was locked.' }); return; }
+    if (r.kind === 'expired') { res.status(410).json({ error: 'quote_expired', message: 'The quote expired. Do not send funds; start a new withdrawal.', expiresAt: r.quote.expiresAt }); return; }
+    const q = r.quote;
+    res.json({
+      treasury: TREASURY_PUBLIC, memo: q.memo, assetCode: ASSET_CODE,
+      quote: { amountUsdc: q.amountUsdc, inrPerUsdc: q.inrPerUsdc, feeInr: q.feeInr, amountInr: q.amountInr, lockedAt: q.lockedAt, expiresAt: q.expiresAt },
+    });
+  } catch (err) {
+    res.status(502).json({ error: 'could_not_lock', message: (err as Error).message });
+  }
 });
 
 // POST /customer/kyc/start — begin DIDIT verification tied to the CUSTOMER identity.

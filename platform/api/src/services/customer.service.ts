@@ -3,7 +3,6 @@ import { customerWalletsRepo } from '../repositories/customerWallets.repo.js';
 import { customerWalletChallengesRepo } from '../repositories/customerWalletChallenges.repo.js';
 import { badRequest, conflict, notFound } from '../lib/errors.js';
 import { buildChallengeXdr, verifySignedChallenge, newNonce, CHALLENGE_TTL_MS, isContractAddress, buildContractChallenge, newContractNonce, verifyContractChallenge, type SimulateRpc } from '../lib/walletProof.js';
-import { env } from '../config/env.js';
 
 const isStellarAddress = (a: string) => /^G[A-Z2-7]{55}$/.test(a);
 
@@ -12,14 +11,17 @@ function shape(c: NonNullable<Awaited<ReturnType<typeof customersRepo.findById>>
 }
 
 export interface ContractProofDeps { available: () => boolean; latestLedger: () => Promise<number>; proof: () => { simulate: SimulateRpc; simulationSource: string } }
+// env is loaded lazily: importing this service (and its unit tests) must not require the whole process environment.
+const loadEnv = async () => (await import('../config/env.js')).env;
 async function rpc(method: string, params: unknown): Promise<any> {
+  const env = await loadEnv();
   const r = await fetch(env.SOROBAN_RPC_URL, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
   return ((await r.json()) as { result?: unknown }).result;
 }
 const defaultContractDeps: ContractProofDeps = {
-  available: () => !!env.WALLET_PROOF_SIM_ACCOUNT && /^testnet$/i.test(env.STELLAR_NETWORK),
+  available: () => { const e = process.env; return !!e.WALLET_PROOF_SIM_ACCOUNT && /^testnet$/i.test(e.STELLAR_NETWORK ?? 'TESTNET'); },
   latestLedger: async () => { const n = Number((await rpc('getLatestLedger', {}))?.sequence); if (!Number.isInteger(n) || n <= 0) throw badRequest('The network is unavailable. Try again.'); return n; },
-  proof: () => ({ simulationSource: env.WALLET_PROOF_SIM_ACCOUNT!, simulate: async (txXdr) => { const r = await rpc('simulateTransaction', { transaction: txXdr }); return r === undefined ? undefined : { error: (r as { error?: string }).error }; } }),
+  proof: () => ({ simulationSource: process.env.WALLET_PROOF_SIM_ACCOUNT!, simulate: async (txXdr) => { const r = await rpc('simulateTransaction', { transaction: txXdr }); return r === undefined ? undefined : { error: (r as { error?: string }).error }; } }),
 };
 
 export const customerService = {

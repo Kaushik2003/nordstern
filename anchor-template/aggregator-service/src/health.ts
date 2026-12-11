@@ -1,4 +1,5 @@
 import { pool } from './db.js';
+import { safeFetch } from './security.js';
 
 export async function checkAnchorHealth(anchorId: string, apiUrl: string) {
   const start = Date.now();
@@ -6,10 +7,10 @@ export async function checkAnchorHealth(anchorId: string, apiUrl: string) {
     // Prefer the rich /admin/summary (anchor-template); fall back to /health, which
     // EVERY anchor exposes (incl. the anchor-service/ANCH stack that the provisioner
     // launches). Basic reachability drives availability; treasury is best-effort.
-    let res = await fetch(`${apiUrl}/admin/summary`, { signal: AbortSignal.timeout(5000), headers: { 'Cache-Control': 'no-store' } });
+    let res = await safeFetch(`${apiUrl}/admin/summary`, { headers: { 'Cache-Control': 'no-store' } }, { anchorId });
     let summary: any = res.ok ? await res.json().catch(() => ({})) : {};
     if (!res.ok) {
-      res = await fetch(`${apiUrl}/health`, { signal: AbortSignal.timeout(5000), headers: { 'Cache-Control': 'no-store' } });
+      res = await safeFetch(`${apiUrl}/health`, { headers: { 'Cache-Control': 'no-store' } }, { anchorId });
       summary = res.ok ? await res.json().catch(() => ({})) : {};
     }
 

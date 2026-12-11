@@ -2,6 +2,11 @@ import { Router } from 'express';
 import { pool } from './db.js';
 import { createQuote, getQuote } from './quote.js';
 import { calculateBestRoute } from './routing.js';
+import { NETWORK, NETWORK_PASSPHRASES } from './config.js';
+import {
+  requireServiceSecret, safeFetch, ValidationError, validateAnchorId, validateApiUrl,
+  validateCapabilities, validateDomain, validateNetwork,
+} from './security.js';
 
 export const sdkRouter = Router();
 
@@ -170,7 +175,14 @@ sdkRouter.post('/transactions/start', async (req, res) => {
     let transferServer = `${scheme}://${anchor.domain}/sep24`;
     let webAuthEndpoint = `${scheme}://${anchor.domain}/auth`;
     try {
-      const toml = await fetch(`${scheme}://${anchor.domain}/.well-known/stellar.toml`).then((r) => (r.ok ? r.text() : ''));
+      const toml = await safeFetch(`${scheme}://${anchor.domain}/.well-known/stellar.toml`, {}, { timeoutMs: 5000 })
+        .then((r) => (r.ok ? r.text() : ''));
+      // Cross-network guard: never hand a wallet endpoints from an anchor on another network.
+      const passphrase = toml.match(/NETWORK_PASSPHRASE\s*=\s*"([^"]+)"/)?.[1];
+      if (passphrase && passphrase !== NETWORK_PASSPHRASES[NETWORK]) {
+        res.status(409).json({ error: `Anchor is on a different Stellar network than this aggregator (${NETWORK})` });
+        return;
+      }
       const ts = toml.match(/TRANSFER_SERVER_SEP0024\s*=\s*"([^"]+)"/)?.[1];
       const wa = toml.match(/WEB_AUTH_ENDPOINT\s*=\s*"([^"]+)"/)?.[1];
       if (ts) transferServer = ts;
@@ -199,16 +211,33 @@ sdkRouter.post('/transactions/start', async (req, res) => {
 
 // 8. POST /anchors
 // Registers or updates an anchor in the registry dynamically.
-sdkRouter.post('/anchors', async (req, res) => {
-  const { id, name, domain, api_url, status, regions, capabilities, limits, fee_config } = req.body;
+sdkRouter.post('/anchors', requireServiceSecret, async (req, res) => {
+  const { id, name, domain, api_url, status, regions, capabilities, limits, fee_config, network } = req.body ?? {};
   if (!id || !name || !domain) {
     res.status(400).json({ error: 'Missing required parameters: id, name, domain' });
     return;
   }
+  let v: { id: string; domain: string; apiUrl: string; network: string; caps: Record<string, unknown> };
+  try {
+    const vid = validateAnchorId(id);
+    v = {
+      id: vid,
+      domain: validateDomain(domain),
+      // No api_url → the provisioner's internal naming (validated like any other).
+      apiUrl: validateApiUrl(api_url || `http://business-server-${vid}:3000`, vid),
+      network: validateNetwork(network),
+      caps: validateCapabilities(capabilities),
+    };
+    if (typeof name !== 'string' || name.length > 100) throw new ValidationError('name must be a string up to 100 chars');
+    if (status !== undefined && !['active', 'suspended', 'inactive'].includes(status)) throw new ValidationError('invalid status');
+  } catch (err) {
+    if (err instanceof ValidationError) { res.status(400).json({ error: err.message }); return; }
+    throw err;
+  }
   try {
     const query = `
-      INSERT INTO aggregator.anchors (id, name, domain, api_url, status, regions, capabilities, limits, fee_config)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+      INSERT INTO aggregator.anchors (id, name, domain, api_url, status, regions, capabilities, limits, fee_config, network)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
       ON CONFLICT (id) DO UPDATE SET
         name = EXCLUDED.name,
         domain = EXCLUDED.domain,
@@ -218,22 +247,21 @@ sdkRouter.post('/anchors', async (req, res) => {
         capabilities = EXCLUDED.capabilities,
         limits = EXCLUDED.limits,
         fee_config = EXCLUDED.fee_config,
+        network = EXCLUDED.network,
         updated_at = now()
       RETURNING *
     `;
-    // Prefer the real reachable endpoint the provisioner reports; fall back to the
-    // container-DNS template only if the caller didn't supply one.
-    const apiUrl = api_url || `http://business-server-${id}:3000`;
     const { rows } = await pool.query(query, [
-      id,
+      v.id,
       name,
-      domain,
-      apiUrl,
+      v.domain,
+      v.apiUrl,
       status || 'active',
       regions || ['India'],
-      capabilities || {},
+      v.caps,
       limits || {},
-      fee_config || {}
+      fee_config || {},
+      v.network,
     ]);
     res.json({ success: true, anchor: rows[0] });
   } catch (err) {

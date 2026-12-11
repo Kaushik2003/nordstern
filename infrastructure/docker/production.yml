@@ -66,6 +66,7 @@ services:
       # Network the provisioner runs on — surfaced to the redeem UI so custom
       # self-issued tokens are only offered on testnet (minting is mainnet-forbidden).
       STELLAR_NETWORK: ${STELLAR_NETWORK:-PUBLIC}
+      AGGREGATOR_SERVICE_SECRET: ${AGGREGATOR_SERVICE_SECRET:?set AGGREGATOR_SERVICE_SECRET (>=32 chars)}
       ADMIN_USERNAME: ${ADMIN_USERNAME}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD}
       # Real AWS Secrets Manager via the EC2 instance role (empty endpoint + no static creds).
@@ -121,7 +122,24 @@ services:
     environment:
       DATABASE_URL: postgres://${DB_USER}:${DB_PASSWORD}@${RDS_HOST}:5432/aggregatordb?sslmode=no-verify
       PGSSLMODE: no-verify
+      STELLAR_NETWORK: ${STELLAR_NETWORK:-PUBLIC}
+      # REQUIRED (>= 32 chars). No default: compose fails to start rather than run with a known secret.
+      AGGREGATOR_SERVICE_SECRET: ${AGGREGATOR_SERVICE_SECRET:?set AGGREGATOR_SERVICE_SECRET (>=32 chars)}
+      ALLOW_PRIVATE_ANCHOR_HOSTS: "false"
+      TRUST_PROXY_HOPS: "1"          # one hop: Traefik — so rate limiting sees the real client IP
     ports: []
+    # Public READ gateway: ONLY https://api.nordstern.live/aggregator/v1/* is exposed (path is
+    # stripped to /v1/*). The legacy un-prefixed routes — incl. anchor registration — stay
+    # internal-only. Longer rule than platform-api's Host() rule, so it wins by priority.
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.aggregator.rule=Host(`api.nordstern.live`) && PathPrefix(`/aggregator/v1`)
+      - traefik.http.routers.aggregator.priority=100
+      - traefik.http.routers.aggregator.entrypoints=websecure
+      - traefik.http.routers.aggregator.tls.certresolver=le
+      - traefik.http.routers.aggregator.middlewares=aggregator-strip
+      - traefik.http.middlewares.aggregator-strip.stripprefix.prefixes=/aggregator
+      - traefik.http.services.aggregator.loadbalancer.server.port=3005
 
   # ── Founder console → register.nordstern.live (HTTPS) ──
   founder-console:

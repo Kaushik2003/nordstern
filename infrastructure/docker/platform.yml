@@ -151,6 +151,14 @@ services:
     environment:
       PORT: 3005
       DATABASE_URL: postgres://anchor:anchor@db:5432/aggregatordb
+      # Registry writes (platform-api → POST /anchors) are authenticated; the aggregator fails
+      # closed without this. Dev default only — production.yml requires a real secret and the
+      # aggregator refuses to boot on mainnet with this default.
+      AGGREGATOR_SERVICE_SECRET: ${AGGREGATOR_SERVICE_SECRET:-dev-aggregator-service-secret-change-me}
+      STELLAR_NETWORK: ${STELLAR_NETWORK:-TESTNET}
+      # Dev anchors live on Docker DNS names / *.localhost (private). Ignored on mainnet and
+      # forced off in production.yml.
+      ALLOW_PRIVATE_ANCHOR_HOSTS: "true"
     networks: [nordstern-net]
 
   # ── One-shot schema push for the platform DB, then exits. ──
@@ -198,6 +206,7 @@ services:
       # Integration wiring (this is what connects the three services):
       CONTROL_PLANE_URL: http://control-plane:3002
       AGGREGATOR_URL: http://aggregator:3005
+      AGGREGATOR_SERVICE_SECRET: ${AGGREGATOR_SERVICE_SECRET:-dev-aggregator-service-secret-change-me}
       CP_SERVICE_EMAIL: platform-service@nordstern.internal
       CP_SERVICE_PASSWORD: ${CP_SERVICE_PASSWORD:-dev-service-secret}
       # Shared secret for backend→platform service calls (e.g. business-server propagating

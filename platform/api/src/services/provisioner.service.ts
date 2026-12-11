@@ -7,6 +7,10 @@
 
 const CP_URL       = process.env.CONTROL_PLANE_URL  ?? 'http://localhost:3002';
 const AGG_URL      = process.env.AGGREGATOR_URL     ?? 'http://localhost:3005';
+// Registry writes are authenticated (the aggregator fails closed without it). Same secret is
+// configured on the aggregator as AGGREGATOR_SERVICE_SECRET.
+const AGG_SECRET   = process.env.AGGREGATOR_SERVICE_SECRET ?? '';
+const AGG_NETWORK  = /^(public|mainnet)$/i.test(process.env.STELLAR_NETWORK ?? '') ? 'mainnet' : 'testnet';
 const CP_EMAIL     = process.env.CP_SERVICE_EMAIL   ?? 'platform-service@nordstern.internal';
 // No default: this password bootstraps the platform→control-plane service operator that
 // can create and provision anchors. A hardcoded fallback would let anyone who reaches the
@@ -129,12 +133,17 @@ export const provisionerService = {
 
   // Register the now-live anchor with the Aggregator using REAL values (Phase 4).
   async registerWithAggregator(o: ProvisionOutcome, orgName: string): Promise<void> {
+    if (!AGG_SECRET) throw new Error('AGGREGATOR_SERVICE_SECRET is not set — cannot register the anchor with the aggregator');
     const res = await fetch(`${AGG_URL}/anchors`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'x-service-secret': AGG_SECRET },
       body: JSON.stringify({
         id: o.slug,
         name: orgName,
-        domain: `sep.${o.homeDomain}`,
+        // The anchor's SEP endpoints + stellar.toml are served on the bare home domain (Traefik
+        // path-routes them; there is no `sep.` host — see control-plane orchestrator/provision).
+        domain: o.homeDomain,
+        // Declared so the aggregator can refuse cross-network registration/routing.
+        network: AGG_NETWORK,
         // Container-reachable endpoint for the aggregator's health checks + handoff
         // resolution (same nordstern-net). The public Traefik host (o.homeDomain) is
         // for wallets; the aggregator lives beside the anchor, not on the internet.

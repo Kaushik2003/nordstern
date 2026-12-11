@@ -1,26 +1,16 @@
-import express from 'express';
 import { writeAuditLog } from './db.js';
 import { runMigrations } from './migrate.js';
 import { PORT } from './config.js';
-import { sdkRouter } from './sdk.js';
+import { createApp } from './app.js';
+import { assertBootConfig } from './security.js';
 import { startBackgroundWorkers, stopBackgroundWorkers } from './workers.js';
-
-const app = express();
-
-app.use(express.json());
-
-// Log every incoming request for observability
-app.use((req, _res, next) => {
-  console.log(`[aggregator] ${req.method} ${req.url}`);
-  next();
-});
-
-// Mount SDK APIs
-app.use('/', sdkRouter);
 
 // Start Server
 async function start() {
   try {
+    assertBootConfig();
+    const app = createApp();
+
     // 1. Migrate-on-start (R6 M4.3) — replaces runtime initSchema() DDL. The idempotent
     //    baseline is a no-op on existing aggregator DBs and creates fresh ones.
     await runMigrations();

@@ -8,18 +8,19 @@ export const NETWORK_PASSPHRASES: Record<NetworkName, string> = {
 };
 
 /**
- * Nordstern's public aggregator gateway (serves only /v1/*, read-only). Which Stellar network
- * a given deployment serves is decided server-side; the SDK verifies the `network` the API
- * reports against the one configured here and refuses to proceed on a mismatch.
+ * Nordstern's public aggregator gateway. Used ONLY as the default for `mainnet`; `testnet`
+ * has no default and must be pointed at a testnet aggregator explicitly — we do not assume the
+ * production gateway serves testnet. Either way the network the API reports is verified against
+ * the configured one on every response (see `NetworkMismatchError`).
  */
-export const DEFAULT_AGGREGATOR_URL = 'https://api.nordstern.live/aggregator';
+export const DEFAULT_MAINNET_AGGREGATOR_URL = 'https://api.nordstern.live/aggregator';
 
 export interface ClientOptions {
   /** Defaults to `testnet`. */
   network?: NetworkName;
   /** Real money. Must be set explicitly to use `network: 'mainnet'`. */
   allowMainnet?: boolean;
-  /** Override the aggregator base URL (self-hosting, staging). */
+  /** Aggregator base URL. REQUIRED for `testnet`; defaults to the public gateway for `mainnet`. */
   aggregatorUrl?: string;
   /** Allow plain http to a non-local host. Off by default; never enable in production. */
   allowInsecureHttp?: boolean;
@@ -29,6 +30,8 @@ export interface ClientOptions {
   timeoutMs?: number;
   /** Max automatic retries for SAFE (read) requests. Default 2. Writes are never retried. */
   maxRetries?: number;
+  /** Clock (ms since epoch). Test seam for expiry/time-bound logic; leave unset in production. */
+  now?: () => number;
 }
 
 export interface ResolvedConfig {
@@ -45,5 +48,9 @@ export function resolveConfig(opts: ClientOptions = {}): ResolvedConfig {
   if (network === 'mainnet' && opts.allowMainnet !== true) {
     throw new InvalidParameterError('mainnet moves real money and is disabled by default: pass { allowMainnet: true } to opt in');
   }
-  return { network, networkPassphrase: NETWORK_PASSPHRASES[network], aggregatorUrl: opts.aggregatorUrl ?? DEFAULT_AGGREGATOR_URL };
+  const aggregatorUrl = opts.aggregatorUrl ?? (network === 'mainnet' ? DEFAULT_MAINNET_AGGREGATOR_URL : undefined);
+  if (!aggregatorUrl) {
+    throw new InvalidParameterError('`aggregatorUrl` is required for testnet: point it at a Nordstern aggregator that serves testnet (the production gateway is not assumed to)');
+  }
+  return { network, networkPassphrase: NETWORK_PASSPHRASES[network], aggregatorUrl };
 }

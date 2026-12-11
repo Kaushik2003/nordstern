@@ -31,6 +31,8 @@ export interface RequestOptions {
   retry?: 'safe' | 'never';
   /** Sent as `Idempotency-Key` (allowed by the gateway's CORS policy). */
   idempotencyKey?: string;
+  /** Response format. Default 'json'. */
+  as?: 'json' | 'text';
 }
 
 const MAX_RESPONSE_BYTES = 1_048_576;
@@ -72,7 +74,7 @@ export class HttpClient {
   post<T>(path: string, o: RequestOptions = {}): Promise<T> { return this.request<T>('POST', path, o); }
 
   async request<T>(method: string, path: string, o: RequestOptions = {}): Promise<T> {
-    if (!path.startsWith('/')) throw new InvalidParameterError('Request path must start with "/"');
+    if (path !== '' && !path.startsWith('/')) throw new InvalidParameterError('Request path must be empty or start with "/"');
     const ctx = { method, path };
     const qs = new URLSearchParams();
     for (const [k, v] of Object.entries(o.query ?? {})) if (v !== undefined) qs.set(k, String(v));
@@ -121,6 +123,11 @@ export class HttpClient {
         throw new NetworkError('Could not reach the Nordstern API', { cause, context: ctx });
       }
       const text = await this.readBody(res, ctx);
+      if (o.as === 'text') {
+        if (!res.ok) throw errorFromResponse(res.status, undefined, ctx);
+        if (text.length === 0) throw new InvalidResponseError('Server returned an empty response', { context: { ...ctx, status: res.status } });
+        return text as unknown as T;
+      }
       let json: unknown;
       if (text.length > 0) {
         try { json = JSON.parse(text); } catch (cause) {

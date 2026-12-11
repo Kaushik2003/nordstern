@@ -4,3 +4,6 @@ export * from './errors.js';
 export * from './assets.js';
 export * from './money.js';
 export * from './config.js';
+export { Nordstern } from './client.js';
+export type { Anchor, AnchorAsset, Limits, ListAnchorsOptions } from './anchors.js';
+export type { Quote, QuoteRequest, CompareOptions } from './quotes.js';

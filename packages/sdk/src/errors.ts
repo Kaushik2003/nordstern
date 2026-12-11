@@ -9,7 +9,7 @@
 export type ErrorCode =
   | 'network_error' | 'timeout' | 'aborted' | 'invalid_response' | 'invalid_parameter'
   | 'api_error' | 'not_found' | 'rate_limited' | 'service_unavailable'
-  | 'no_eligible_anchor' | 'amount_out_of_limits';
+  | 'no_eligible_anchor' | 'amount_out_of_limits' | 'network_mismatch';
 
 export interface ErrorContext { method?: string; path?: string; status?: number; apiCode?: string; details?: unknown }
 
@@ -71,13 +71,22 @@ export class AmountOutOfLimitsError extends ApiError {
   constructor(message: string, opts: { context?: ErrorContext } = {}) { super(message, { code: 'amount_out_of_limits', ...opts }); }
 }
 
+/** The API, an anchor or a challenge is on a different Stellar network than this client is configured for. */
+export class NetworkMismatchError extends NordsternError {
+  constructor(public readonly expected: string, public readonly actual: string, opts: { what?: string; context?: ErrorContext } = {}) {
+    super('network_mismatch', `${opts.what ?? 'Server'} is on "${actual}" but this client is configured for "${expected}"`, { context: opts.context });
+  }
+}
+
 export const isNordsternError = (e: unknown): e is NordsternError => e instanceof NordsternError;
 
 /** Map the aggregator's `{error:{code,message,details?}}` + HTTP status to a typed error. */
 export function errorFromResponse(
   status: number, body: unknown, ctx: { method: string; path: string }, retryAfterMs?: number,
 ): NordsternError {
-  const e = (body as { error?: { code?: unknown; message?: unknown; details?: unknown } } | null)?.error;
+  const raw = (body as { error?: unknown } | null)?.error;
+  // Aggregator: {error:{code,message,details}}. SEP servers: {error:"text"}.
+  const e = (typeof raw === 'string' ? { message: raw.slice(0, 200) } : raw) as { code?: unknown; message?: unknown; details?: unknown } | undefined;
   const apiCode = typeof e?.code === 'string' ? e.code : undefined;
   const message = typeof e?.message === 'string' && e.message ? e.message : `Request failed with HTTP ${status}`;
   const context: ErrorContext = { ...ctx, status, apiCode, ...(e?.details !== undefined ? { details: e.details } : {}) };

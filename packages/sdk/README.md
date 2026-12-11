@@ -2,8 +2,8 @@
 
 TypeScript SDK for **Nordstern-provisioned Stellar anchors**.
 
-> **Status: S1–S5 (discovery, indicative quotes, SEP-10 sessions, SEP-24 deposits/withdrawals). Private, unpublished.**
-> Transaction tracking (`transactions.get/watch`) lands in S6.
+> **Status: S1–S6 (discovery, indicative quotes, SEP-10 sessions, SEP-24 deposits/withdrawals, transaction tracking). Private, unpublished.**
+> Next: the example app (E1) and docs (D1) once a live anchor has been verified.
 > **Not yet verified against a live provisioned anchor** (pending); everything below is tested against in-process fakes built with stellar-sdk's own server-side SEP-10 code.
 
 ## Usage
@@ -38,6 +38,15 @@ try {
 }
 ```
 
+```ts
+// Track it: cancellable, bounded, stops at SEP-24's terminal states.
+const ac = new AbortController();
+for await (const tx of ns.transactions.watch(session, w, { intervalMs: 3000, timeoutMs: 600_000, signal: ac.signal })) {
+  render(tx.phase, tx.status);          // `phase` is for display; use `status` / `terminal` for logic
+}
+const done = await ns.transactions.waitForTerminal(session, w);
+```
+
 ## What exists today
 
 | Module | What it gives you |
@@ -50,6 +59,7 @@ try {
 | `quotes` | Always **indicative** (`binding:false` enforced). Answer must match the question (side, issuer-qualified asset, amount); arithmetic is cross-checked; ranking is client-side, direction-aware; unknown limits are surfaced, never "unlimited". |
 | `sessions` | SEP-10 via stellar-sdk `WebAuth` (+ extra checks: exact operation set, required `web_auth_domain`, bounded time bounds, client binding). Tokens are private to a `Session`, scoped per network+anchor+account, and released only to the anchor's own host. Contract (`C…`) accounts → clear "needs SEP-45" error; not implemented. |
 | `deposits` / `withdrawals` | SEP-24 interactive start (URL, anchor identity, asset **issuer** and ownership validated); `withdrawals.pay` builds the payment locally with stellar-sdk, **re-verifies** destination/asset/amount/memo/fee/source/expiry/sequence, shows a `PaymentSummary`, re-checks the anchor's instructions, then has the wallet sign and **re-verifies what comes back**. `deposits.canReceive/addTrustline` handle `pending_trust`. |
+| `transactions` | `get`, `watch` (async iterator), `waitForTerminal`, `waitForStatus`. Polling honours `AbortSignal` (also inside the sleep), a configurable interval (min 500ms), an overall timeout (a timeout is **not** a terminal state), backs off on transient errors (honouring `Retry-After`) and stops immediately on 404 / rejected session / malformed data. Terminal set is exactly SEP-24's: `completed, refunded, expired, no_market, too_small, too_large, error`. |
 | payment safety | Idempotent per anchor transaction (repeat calls join, replay the receipt, or are refused while unresolved). An uncertain submit is **never retried**: it is resolved by looking the hash up, and if that cannot be settled you get `OutcomeUnknownError` (with the hash). Cancelling after submission starts also yields `OutcomeUnknownError`, never a clean "cancelled". |
 | `http` *(internal)* | https-only, no redirects, timeouts + `AbortSignal`, retries **only safe reads**, never writes; capped response size. |
 
@@ -78,3 +88,10 @@ Targets Node ≥ 18 and modern browsers (ESM + CJS). React Native is **not** cla
 - **Amount chosen inside the interactive flow** cannot be compared with anything; `pay` then *requires* `approve`.
 - **Horizon** is the only chain access (public SDF Horizon by default, configurable); its network passphrase is verified before use. Soroban/RPC and contract tokens are not supported.
 - **Classic accounts only.** `C…` (contract/passkey) accounts get an explicit "needs SEP-45" error; SEP-45, Passkey Kit and Gaian are intentionally not implemented, but `classifyAccount`, `Session.authMethod`, the retained `stellar.toml` fields and the minimal `WalletAdapter` are the seams they will use.
+
+## Discrepancies found in existing code (for the app team; nothing was changed there)
+
+- `anchor-client` `toPhase` maps `no_market`, `too_small`, `too_large` (SEP-24 **terminal failures**) to "processing", so a customer would see a spinner forever. `phaseOf` here maps them to `failed`; a parity test reads `anchor-client/lib/anchor.ts` and fails if the two mappings drift beyond that list.
+- `toPhase` maps `pending_user_transfer_complete` (withdrawal: payment received, funds ready to collect) to "awaiting_payment" and `pending_trust` (user must add a trustline) to "processing". Both look wrong for users; left identical here on purpose so the two stay in lock-step — fix them together.
+- `anchor-client`'s `getTx` reads `amount_in` as an object (`.amount`) and a `destination_account` field. SEP-24 3.8.0 (and this SDK) uses string amounts and `to`/`from`. If a live Anchor Platform really returns objects, the SDK will fail loudly with `InvalidResponseError` instead of silently showing blanks — that is a B6 question to settle against a real anchor.
+- SEP-24 defines 16 statuses incl. `on_hold`; unknown statuses are rejected, not guessed.

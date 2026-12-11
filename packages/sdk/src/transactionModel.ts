@@ -3,6 +3,7 @@ import { type IssuedAsset, assetEquals, parseAsset } from './assets.js';
 import { InvalidResponseError } from './errors.js';
 import { type Money, money } from './money.js';
 import { StrKey } from '@stellar/stellar-sdk';
+import { type Phase, phaseOf } from './phase.js';
 
 /**
  * SEP-24 v3.8.0 transaction model. The status set is the spec's closed vocabulary: an unknown
@@ -10,7 +11,7 @@ import { StrKey } from '@stellar/stellar-sdk';
  * allow/forbid payment) depends on knowing exactly what each one means.
  */
 export const SEP24_STATUSES = [
-  'incomplete', 'pending_user_transfer_start', 'pending_user_transfer_complete', 'pending_external', 'pending_anchor',
+  'incomplete', 'pending_user_transfer_start', 'pending_user_transfer_complete', 'pending_external', 'pending_anchor', 'on_hold',
   'pending_stellar', 'pending_trust', 'pending_user', 'completed', 'refunded', 'expired', 'no_market', 'too_small', 'too_large', 'error',
 ] as const;
 export type Sep24Status = (typeof SEP24_STATUSES)[number];
@@ -56,6 +57,8 @@ export interface AnchorTransaction {
   id: string;
   kind: 'deposit' | 'withdrawal';
   status: Sep24Status;
+  /** Coarse, UI-friendly stage. For any decision in code use `status`. */
+  phase: Phase;
   /** No further changes will happen (SEP-24 terminal set). */
   terminal: boolean;
   startedAt: Date;
@@ -111,7 +114,7 @@ export function normalizeTransaction(w: WireTransaction, ctx: { account: string;
     try { const u = new URL(w.more_info_url); if (u.protocol === 'https:' || u.protocol === 'http:') moreInfoUrl = u.toString(); } catch { /* ignore: purely informational */ }
   }
   return {
-    id: w.id, kind: w.kind, status: w.status, terminal: isTerminalStatus(w.status),
+    id: w.id, kind: w.kind, status: w.status, phase: phaseOf(w.status), terminal: isTerminalStatus(w.status),
     startedAt: new Date(w.started_at),
     ...(w.updated_at ? { updatedAt: new Date(w.updated_at) } : {}),
     ...(w.completed_at ? { completedAt: new Date(w.completed_at) } : {}),

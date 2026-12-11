@@ -8,6 +8,7 @@ import { HorizonClient } from './horizon.js';
 import { Payments } from './payments.js';
 import { QuotesResource } from './quotes.js';
 import { Sep24Api } from './sep24.js';
+import { TransactionsResource } from './transactions.js';
 import { SessionsResource } from './sessions.js';
 
 /**
@@ -27,6 +28,7 @@ export class Nordstern {
   readonly sessions: SessionsResource;
   readonly deposits: DepositsResource;
   readonly withdrawals: WithdrawalsResource;
+  readonly transactions: TransactionsResource;
 
   constructor(options: ClientOptions = {}) {
     this.config = Object.freeze(resolveConfig(options));
@@ -45,7 +47,9 @@ export class Nordstern {
     this.quotes = new QuotesResource(ctx);
     const directory = new AnchorDirectory(ctx, this.anchors);
     this.sessions = new SessionsResource(ctx, directory);
-    const flows = createFlows(ctx, new Sep24Api(ctx, directory), new Payments(ctx, new HorizonClient(ctx)));
+    const sep24 = new Sep24Api(ctx, directory);
+    const flows = createFlows(ctx, sep24, new Payments(ctx, new HorizonClient(ctx)));
+    this.transactions = new TransactionsResource(ctx, sep24);
     this.deposits = flows.deposits;
     this.withdrawals = flows.withdrawals;
   }

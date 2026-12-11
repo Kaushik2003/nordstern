@@ -66,7 +66,7 @@ export function horizonHandler(c: Chain) {
   };
 }
 
-export interface SepKnobs { maxRetries?: number; tx?: Record<string, unknown>; interactiveUrl?: string; interactiveId?: string; startStatus?: number; txOverrides?: Array<Record<string, unknown>>; txForId?: string }
+export interface SepKnobs { sleep?: (ms: number) => Promise<void>; faults?: string[]; maxRetries?: number; tx?: Record<string, unknown>; interactiveUrl?: string; interactiveId?: string; startStatus?: number; txOverrides?: Array<Record<string, unknown>>; txForId?: string }
 
 export function withdrawalTx(o: Record<string, unknown> = {}) {
   return {
@@ -82,7 +82,7 @@ export function depositTx(o: Record<string, unknown> = {}) {
 /** Whole world: aggregator + anchor (toml, SEP-10, SEP-24 transfer server) + Horizon, with a controllable clock. */
 export async function sepWorld(k: SepKnobs = {}) {
   const user = Keypair.random();
-  const clock = { t: Date.now() };
+  const clock = { t: Date.now(), sleeps: [] as number[] };
   const chain: Chain = {
     passphrase: TESTNET, accounts: new Map(), applied: new Map(), submits: [], lookups: 0, submitMode: 'ok', lookupFailures: 0, ledger: 1000,
   };
@@ -90,7 +90,7 @@ export async function sepWorld(k: SepKnobs = {}) {
   chain.accounts.set(ANCHOR_ACCOUNT, acct({ sequence: '9', subentry_count: 1, native: '10.0000000', usdc: '0.0000000' }));
 
   const base = anchorWorld({ tomlExtra: `TRANSFER_SERVER_SEP0024="https://${HOME}/sep24"\n` });
-  const state = { tx: k.tx ?? withdrawalTx(), seq: [...(k.txOverrides ?? [])], log: [] as string[], authHeaders: [] as Array<string | undefined>, startBodies: [] as any[], txFetches: 0, interactiveUrl: k.interactiveUrl ?? INTERACTIVE_URL };
+  const state = { faults: [...(k.faults ?? [])], tx: k.tx ?? withdrawalTx(), seq: [...(k.txOverrides ?? [])], log: [] as string[], authHeaders: [] as Array<string | undefined>, startBodies: [] as any[], txFetches: 0, served: 0, interactiveUrl: k.interactiveUrl ?? INTERACTIVE_URL };
   const horizon = horizonHandler(chain);
   const handler = async (url: URL, init: RequestInit): Promise<Response> => {
     state.log.push(`${init.method} ${url.host}${url.pathname}`);
@@ -105,7 +105,16 @@ export async function sepWorld(k: SepKnobs = {}) {
       }
       if (url.pathname === '/sep24/transaction' && init.method === 'GET') {
         state.txFetches++;
-        const next = state.seq.shift();
+        const f = state.faults.shift();
+        if (f === '503' || f === '500') return json(Number(f), { error: 'down' });
+        if (f?.startsWith('429:')) return json(429, { error: 'slow down' }, { 'retry-after': f.slice(4) });
+        if (f === '401') return json(401, { error: 'bad token' });
+        if (f === '404') return json(404, { error: 'no such transaction' });
+        if (f === 'garbage') return new Response('<html>oops</html>', { status: 200 });
+        if (f === 'network') throw new TypeError('connection reset');
+        if (f === 'hang') return new Promise<Response>((_r, rej) => init.signal?.addEventListener('abort', () => rej(new DOMException('aborted', 'AbortError'))));
+        // The first successful read shows the base state; later reads walk through the queued transitions.
+        const next = state.served++ > 0 ? state.seq.shift() : undefined;
         const tx = { ...(state.tx as object), ...(next ?? {}) } as Record<string, unknown>;
         if (next) state.tx = tx;
         return json(200, { transaction: k.txForId ? { ...tx, id: k.txForId } : tx });
@@ -117,7 +126,7 @@ export async function sepWorld(k: SepKnobs = {}) {
   const fetchImpl = (async (u: string, init: RequestInit) => { const url = new URL(u); calls.push({ url, init }); return handler(url, init); }) as unknown as typeof fetch;
   const ns = new Nordstern({
     aggregatorUrl: 'https://agg.example.com', fetch: fetchImpl, now: () => clock.t, maxRetries: k.maxRetries ?? 0,
-    sleep: async (ms) => { clock.t += ms; },
+    sleep: k.sleep ?? (async (ms) => { clock.sleeps.push(ms); clock.t += ms; }),
   });
   const w = keypairWallet(user);
   const session: Session = await ns.sessions.open({ anchorId: 'acme', wallet: w.wallet });

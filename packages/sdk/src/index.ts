@@ -17,3 +17,6 @@ export type { PayOptions, PayTarget, PaymentCheck, PaymentSummary, TrustlineResu
 export type { PaymentReceipt, MemoSpec } from './payments.js';
 export type { AnchorTransaction, Sep24Status, WithdrawalInstructions } from './transactionModel.js';
 export { SEP24_STATUSES, TERMINAL_STATUSES, isTerminalStatus } from './transactionModel.js';
+export type { GetOptions, WatchOptions, TxRef } from './transactions.js';
+export { phaseOf } from './phase.js';
+export type { Phase } from './phase.js';

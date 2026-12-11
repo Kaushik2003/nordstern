@@ -150,11 +150,14 @@ export type SorobanRpc = (method: string, params: unknown) => Promise<any>;
 export const MIN_LEDGERS_AHEAD = 3, MAX_LEDGERS_AHEAD = 17_280;       // ~15 s … ~24 h at 5 s/ledger
 
 /** Every entry's signatureExpirationLedger must lie in (latest, latest + 24 h]. */
-export async function checkExpiry(entries: xdr.SorobanAuthorizationEntry[], rpc: SorobanRpc): Promise<void> {
+export async function checkExpiry(entries: xdr.SorobanAuthorizationEntry[], rpc: SorobanRpc, clientIndex = -1): Promise<void> {
   const latest = Number((await rpc('getLatestLedger', {}))?.sequence);
   if (!Number.isInteger(latest) || latest <= 0) throw bad('could not read the latest ledger to check the challenge expiry');
   for (const e of entries) {
     const exp = e.credentials().address().signatureExpirationLedger();
+    // Anchor Platform 5.x leaves the CLIENT's entry unsigned with expiration 0 (found live): the wallet chooses it when it signs.
+    // That entry is exempt only here, before signing (`clientIndex`); it is checked strictly after signing. The server entry never is.
+    if (exp === 0 && clientIndex >= 0 && entries.indexOf(e) === clientIndex) continue;
     if (exp < latest + MIN_LEDGERS_AHEAD) throw bad('an entry\'s signature has expired or is about to');
     if (exp > latest + MAX_LEDGERS_AHEAD) throw bad('an entry\'s signature validity is implausibly long');
   }
@@ -229,9 +232,10 @@ export interface Sep45LoginParams extends Sep45Expect {
 export async function sep45Login(p: Sep45LoginParams): Promise<string> {
   const challenge = validateChallenge(await p.getChallenge(), p);
   const mine = challenge.entries[challenge.clientIndex]!;
-  await checkExpiry(challenge.entries, p.rpc);
+  await checkExpiry(challenge.entries, p.rpc, challenge.clientIndex);
   const signed = validateSigned(mine, await p.signAuthEntry(entryToBase64(mine)), p);
   const entries = challenge.entries.map((e, i) => (i === challenge.clientIndex ? signed : e));
+  await checkExpiry(entries, p.rpc);                          // strict: now the signed client entry must be in the window too
   await checkFootprint(entries, p, p.rpc);
   return p.postEntries(encodeEntries(entries));
 }

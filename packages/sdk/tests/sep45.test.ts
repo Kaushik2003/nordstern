@@ -1,7 +1,7 @@
 import { Address, Keypair, Networks, StrKey, authorizeEntry, xdr } from '@stellar/stellar-sdk';
 import { describe, expect, it } from 'vitest';
 import { AuthError, InvalidParameterError, InvalidResponseError, WalletRejectedError, type ContractWalletAdapter } from '../src/index.js';
-import { decodeEntries, encodeEntries, entryFromBase64, entryToBase64 } from '../src/sep45.js';
+import { checkExpiry, decodeEntries, encodeEntries, entryFromBase64, entryToBase64 } from '../src/sep45.js';
 import { json, mockClient, wireAnchor } from './_fixtures.js';
 import { HOME, jwt } from './_sep10.js';
 
@@ -233,6 +233,15 @@ describe('flows with a contract-account session', () => {
   });
 });
 
+
+describe('expiry: AP 5.x leaves the CLIENT entry at 0 for the wallet to set (found live); nothing else may be 0', () => {
+  const withExp = (e: xdr.SorobanAuthorizationEntry, n: number) => { e.credentials().address().signatureExpirationLedger(n); return e; };
+  const rpc = async () => ({ sequence: 3_000_000 - 10 });
+  const mk = () => [rawEntry(newContract(), {}), rawEntry(Keypair.random().publicKey(), {})];   // [client, server]
+  it('unsigned client 0 + server in window passes pre-signing', async () => { const [c, s] = mk(); await expect(checkExpiry([withExp(c!, 0), s!], rpc, 0)).resolves.toBeUndefined(); });
+  it('a server entry of 0 is rejected', async () => { const [c, s] = mk(); await expect(checkExpiry([c!, withExp(s!, 0)], rpc, 0)).rejects.toThrow(/expired/); });
+  it('a signed client entry of 0 is rejected (strict post-signing check)', async () => { const [c, s] = mk(); await expect(checkExpiry([withExp(c!, 0), s!], rpc)).rejects.toThrow(/expired/); });
+});
 
 describe('chain checks the spec requires: authorization expiry and footprint', () => {
   it('server entries that expire too soon (or already did) are rejected before the wallet is asked', async () => {

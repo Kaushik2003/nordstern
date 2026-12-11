@@ -56,7 +56,7 @@ async function stage2() {
   const wallet = process.env.GAIAN_TEST_WALLET;
   const u = await call('POST', '/api/v2/users'); note('s2.createUser', brief(u)); const userId = u.json?.data?.userId; if (!userId) return;
   if (wallet) note('s2.createWallet', brief(await call('POST', `/api/v2/users/${userId}/wallets`, { body: { address: wallet, chain: 'stellar' } })));
-  note('s2.kycUrl', brief(await call('POST', `/api/v2/users/${userId}/kyc-url`, { body: {} })));
+  note('s2.kycUrl', brief(await call('POST', `/api/v2/users/${userId}/kyc-url`)));
   note('s2.markets', brief(await call('GET', `/api/v2/users/${userId}/markets`)));
   note('s2.limits', brief(await call('GET', '/api/v2/limits/user', { query: `userId=${userId}&country=VN` })));
   console.log(`\nuserId=${userId}  -> open the KYC link above in a browser, finish the sandbox KYC, then re-run --stage 2 reads or --stage 3.`);

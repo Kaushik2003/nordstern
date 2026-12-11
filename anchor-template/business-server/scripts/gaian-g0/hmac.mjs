@@ -5,7 +5,8 @@
 import crypto from 'node:crypto';
 
 export function canonicalBody(body) {
-  if (body === undefined || body === null) return '';
+  // Found live: Gaian signs/expects NO body for an empty object (`{}` => 401 Signature verification failed). Send nothing instead.
+  if (body === undefined || body === null || Object.keys(body).length === 0) return '';
   const sorted = Object.fromEntries(Object.keys(body).sort().map((k) => [k, body[k]]));
   return JSON.stringify(sorted);
 }

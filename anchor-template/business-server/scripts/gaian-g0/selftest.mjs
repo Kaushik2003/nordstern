@@ -4,7 +4,7 @@ import { canonicalBody, sign, b64urlPadded, makeClient, redactor } from './hmac.
 
 test('canonical body sorts top-level keys and is compact; empty for no body', () => {
   assert.equal(canonicalBody({ b: 1, a: { z: 1, y: 2 } }), '{"a":{"z":1,"y":2},"b":1}');   // only TOP-LEVEL keys are sorted
-  assert.equal(canonicalBody(undefined), ''); assert.equal(canonicalBody(null), '');
+  assert.equal(canonicalBody(undefined), ''); assert.equal(canonicalBody(null), ''); assert.equal(canonicalBody({}), '');   // live finding: {} must be sent as no body
 });
 test('signature is base64url WITH padding, from the exact message order', () => {
   const r = sign({ apiKey: 'K', secret: 'S', method: 'post', path: '/api/v2/quote', query: '', body: { b: 2, a: 1 }, timestamp: '1700000000' });

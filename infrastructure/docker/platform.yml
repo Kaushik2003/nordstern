@@ -202,6 +202,10 @@ services:
       ANCHOR_PUBLIC_SCHEME: ${ANCHOR_PUBLIC_SCHEME:-http}
       # Network the provisioner runs on — surfaced to the redeem UI so custom
       # self-issued tokens are only offered on testnet (matches control-plane).
+      # Smart-wallet (C...) ownership proof (testnet only): any EXISTING testnet account, used only as the never-submitted
+      # simulation source. Unset => linking a passkey wallet to a customer profile is unavailable.
+      WALLET_PROOF_SIM_ACCOUNT: ${WALLET_PROOF_SIM_ACCOUNT:-}
+      SOROBAN_RPC_URL: ${SOROBAN_RPC_URL:-https://soroban-testnet.stellar.org}
       STELLAR_NETWORK: ${STELLAR_NETWORK:-TESTNET}
       # Integration wiring (this is what connects the three services):
       CONTROL_PLANE_URL: http://control-plane:3002

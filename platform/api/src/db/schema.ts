@@ -397,7 +397,7 @@ export const otps = pgTable('otps', {
 // grants nothing, so it is never stored. `proof_*` records that proof; it is the first concrete
 // instance of the future `credentials` proven-capability model (see IDENTITY_ARCHITECTURE.md §12).
 // The bond is GLOBALLY unique on `address`: a wallet belongs to at most one identity.
-export const walletProofType = pgEnum('wallet_proof_type', ['signed_challenge']);
+export const walletProofType = pgEnum('wallet_proof_type', ['signed_challenge', 'contract_auth']);
 export const customerWallets = pgTable('customer_wallets', {
   id: uuid('id').primaryKey().defaultRandom(),
   customerId: uuid('customer_id').notNull().references(() => customers.id, { onDelete: 'cascade' }),
@@ -424,6 +424,9 @@ export const customerWalletChallenges = pgTable('customer_wallet_challenges', {
   network: network('network').default('testnet').notNull(),
   expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
   consumedAt: timestamp('consumed_at', { withTimezone: true }),
+  // Contract (C...) accounts: the challenge is a Soroban authorization entry; its ledger expiry is recorded here.
+  kind: varchar('kind', { length: 16 }).default('classic').notNull(),
+  expiryLedger: integer('expiry_ledger'),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 }, (t) => [
   index('customer_wallet_challenges_lookup_idx').on(t.customerId, t.address),

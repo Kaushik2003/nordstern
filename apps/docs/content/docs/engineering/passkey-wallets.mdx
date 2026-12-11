@@ -44,3 +44,14 @@ browser will not offer that passkey there, and the contract's signer is verified
 The fix is a single dedicated wallet origin (for example `wallet.nordstern.live`) that every anchor delegates signing to through a
 popup, analysed in `docs/architecture/PasskeyWalletOrigin.md` (recommendation D). **Its implementation is deliberately deferred**;
 until then smart wallets stay testnet-only and per-anchor. Classic (G...) wallets are unaffected.
+
+## Linking a passkey wallet to a customer profile
+
+A passkey wallet has no key to sign a challenge transaction with, so ownership is proven the way the chain defines it: the identity
+service issues a Soroban authorization entry for a no-op (`transfer(wallet, wallet, 0)` on the native asset contract, never
+submitted) with a random nonce and a short ledger expiry. The passkey signs it, and the identity service **simulates it in enforcing
+mode on the network**, which runs the wallet's own `__check_auth`. Only a signature the network accepts, over exactly that entry,
+creates the link (`proof_type = contract_auth`; single use; globally unique per wallet). The customer app also refuses to sign
+anything that is not exactly that no-op for the same wallet, so a hostile server cannot obtain a signature over a real transfer.
+Configure `WALLET_PROOF_SIM_ACCOUNT` (any existing testnet account) on platform-api; testnet only. Live check:
+`anchor-service/scripts/compat/passkey-spike/proof-live.mts`.

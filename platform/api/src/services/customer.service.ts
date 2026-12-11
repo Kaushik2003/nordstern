@@ -2,13 +2,25 @@ import { customersRepo } from '../repositories/customers.repo.js';
 import { customerWalletsRepo } from '../repositories/customerWallets.repo.js';
 import { customerWalletChallengesRepo } from '../repositories/customerWalletChallenges.repo.js';
 import { badRequest, conflict, notFound } from '../lib/errors.js';
-import { buildChallengeXdr, verifySignedChallenge, newNonce, CHALLENGE_TTL_MS } from '../lib/walletProof.js';
+import { buildChallengeXdr, verifySignedChallenge, newNonce, CHALLENGE_TTL_MS, isContractAddress, buildContractChallenge, newContractNonce, verifyContractChallenge, type SimulateRpc } from '../lib/walletProof.js';
+import { env } from '../config/env.js';
 
 const isStellarAddress = (a: string) => /^G[A-Z2-7]{55}$/.test(a);
 
 function shape(c: NonNullable<Awaited<ReturnType<typeof customersRepo.findById>>>) {
   return { id: c.id, email: c.email, fullName: c.fullName, kycStatus: c.kycStatus, preferences: c.preferences, createdAt: c.createdAt };
 }
+
+export interface ContractProofDeps { available: () => boolean; latestLedger: () => Promise<number>; proof: () => { simulate: SimulateRpc; simulationSource: string } }
+async function rpc(method: string, params: unknown): Promise<any> {
+  const r = await fetch(env.SOROBAN_RPC_URL, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
+  return ((await r.json()) as { result?: unknown }).result;
+}
+const defaultContractDeps: ContractProofDeps = {
+  available: () => !!env.WALLET_PROOF_SIM_ACCOUNT && /^testnet$/i.test(env.STELLAR_NETWORK),
+  latestLedger: async () => { const n = Number((await rpc('getLatestLedger', {}))?.sequence); if (!Number.isInteger(n) || n <= 0) throw badRequest('The network is unavailable. Try again.'); return n; },
+  proof: () => ({ simulationSource: env.WALLET_PROOF_SIM_ACCOUNT!, simulate: async (txXdr) => { const r = await rpc('simulateTransaction', { transaction: txXdr }); return r === undefined ? undefined : { error: (r as { error?: string }).error }; } }),
+};
 
 export const customerService = {
   async me(id: string) {
@@ -77,6 +89,43 @@ export const customerService = {
       proofType: 'signed_challenge',
       proofNonce: challenge.nonce,
       proofSignature: signedXdr,
+    });
+  },
+
+  // ── Smart-wallet (C...) ownership proof ─────────────────────────────────────────────────────────────────
+  // The wallet must authorise a no-op Soroban call of its own and the NETWORK must accept that authorisation (passkey
+  // verified by the wallet contract). Testnet only. The proof binds to (customer, address, nonce, expiry ledger) and is single-use.
+  async createContractWalletChallenge(customerId: string, address: string, deps: ContractProofDeps = defaultContractDeps) {
+    const addr = address.trim();
+    if (!isContractAddress(addr)) throw badRequest("That doesn't look like a valid smart-wallet address");
+    if (!deps.available()) throw badRequest('Smart-wallet linking is not available on this deployment');
+    const owner = await customerWalletsRepo.findByAddressAnyCustomer(addr);
+    if (owner && owner.customerId !== customerId) throw conflict('That wallet is already linked to another account');
+    const latest = await deps.latestLedger();
+    const expiryLedger = latest + 60;                          // ~5 min
+    const nonce = newContractNonce();
+    const expiresAt = new Date(Date.now() + CHALLENGE_TTL_MS);
+    await customerWalletChallengesRepo.create(customerId, addr, nonce, 'testnet', expiresAt, { expiryLedger });
+    return { address: addr, network: 'testnet' as const, entryXdr: buildContractChallenge(addr, nonce, expiryLedger, 'testnet'), expiresAt };
+  },
+
+  async verifyContractWallet(customerId: string, address: string, signedEntryXdr: string, label: string | null, deps: ContractProofDeps = defaultContractDeps) {
+    const addr = address.trim();
+    if (!isContractAddress(addr)) throw badRequest("That doesn't look like a valid smart-wallet address");
+    if (!deps.available()) throw badRequest('Smart-wallet linking is not available on this deployment');
+    const challenge = await customerWalletChallengesRepo.findActive(customerId, addr);
+    if (!challenge || challenge.kind !== 'contract' || challenge.expiryLedger == null) throw badRequest('No active verification for this wallet. Start again.');
+    const ok = await verifyContractChallenge(signedEntryXdr, addr, challenge.nonce, challenge.expiryLedger, challenge.network, deps.proof());
+    if (!ok) throw badRequest('Could not verify wallet ownership. Please approve the exact request shown.');
+    const consumed = await customerWalletChallengesRepo.consume(challenge.id);
+    if (!consumed) throw badRequest('This verification was already used. Start again.');
+    const existing = await customerWalletsRepo.findByAddressAnyCustomer(addr);
+    if (existing) {
+      if (existing.customerId === customerId) return existing;
+      throw conflict('That wallet is already linked to another account');
+    }
+    return customerWalletsRepo.addProven(customerId, addr, label, challenge.network, {
+      provenAt: new Date(), proofType: 'contract_auth', proofNonce: challenge.nonce, proofSignature: signedEntryXdr,
     });
   },
 

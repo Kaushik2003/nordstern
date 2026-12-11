@@ -11,7 +11,7 @@ import { FadeUp } from '@/components/motion';
 import { getQuote, startBuy, myTransaction, type CustomerTx } from '@/lib/anchor';
 import { ensureWalletLinked } from '@/lib/link-wallet';
 import { passkeySettler, settler, type SettlementSession } from '@/lib/settlement';
-import { isContractAddress, passkeyAvailable } from '@/lib/passkey';
+import { ensureContractWalletLinked, isContractAddress, passkeyAvailable } from '@/lib/passkey';
 import { inr } from '@/lib/format';
 import { getAccount, friendbot, buildTrustlineXdr, submitXdr } from '@/lib/api';
 import { signTransaction } from '@/lib/wallet';
@@ -144,6 +144,9 @@ export default function BuyPage() {
       if (isContractAddress(addr)) {
         setNeedsTrustline(false);
         const sp = await passkeySettler.authorize(addr);                   // SEP-45 + the passkey prompt
+        // Prove the wallet to the customer profile (network-verified passkey authorisation) so this deposit shows in "my transactions".
+        // Best-effort like classic linking: a decline never blocks the payment, it only leaves the history unscoped.
+        await ensureContractWalletLinked(addr).catch(() => {});
         setSession(sp);
         const { id, paymentUrl } = await startBuy(sp, Number(amount).toFixed(2), brand.assetCode);
         setTxId(id); setPayUrl(paymentUrl); setStep('pay');

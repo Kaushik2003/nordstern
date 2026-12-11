@@ -50,6 +50,13 @@
       "when": 1783683416479,
       "tag": "0006_nappy_pet_avengers",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797014766669,
+      "tag": "0007_contract_wallet_proof",
+      "breakpoints": true
     }
   ]
 }

@@ -4,9 +4,9 @@ import { customerWalletChallenges } from '../db/schema.js';
 
 // Short-lived, single-use ownership challenges. Replay/expiry guard for the link path.
 export const customerWalletChallengesRepo = {
-  async create(customerId: string, address: string, nonce: string, network: 'testnet' | 'mainnet', expiresAt: Date) {
+  async create(customerId: string, address: string, nonce: string, network: 'testnet' | 'mainnet', expiresAt: Date, contract?: { expiryLedger: number }) {
     const [c] = await db.insert(customerWalletChallenges)
-      .values({ customerId, address, nonce, network, expiresAt }).returning();
+      .values({ customerId, address, nonce, network, expiresAt, ...(contract ? { kind: 'contract', expiryLedger: contract.expiryLedger } : {}) }).returning();
     return c;
   },
 

@@ -48,6 +48,10 @@ const schema = z.object({
   // testnet (custom tokens are minted, which is forbidden on mainnet). Mirrors the
   // control-plane's own STELLAR_NETWORK; defaults to testnet.
   STELLAR_NETWORK: z.string().default('TESTNET'),
+  // Smart-wallet (C...) ownership proof: a Soroban RPC to simulate the signed authorization against, and ANY existing
+  // testnet account to use as the (never-submitted) simulation source. Unset => contract-wallet linking is unavailable.
+  SOROBAN_RPC_URL: z.string().default('https://soroban-testnet.stellar.org'),
+  WALLET_PROOF_SIM_ACCOUNT: z.string().optional(),
 
   // ── SecretStore (PSP/banking credentials — NEVER stored in the DB) ──────────
   // One AWS Secrets Manager secret per anchor at `${SECRETS_PREFIX}/${SECRETS_ENV}/anchor/${slug}`

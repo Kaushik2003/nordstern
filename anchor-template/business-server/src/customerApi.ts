@@ -35,7 +35,8 @@ const amt = (a: any): string | null => (a && a.amount != null ? String(a.amount)
 
 // Every Stellar account a transaction could belong to.
 function txAccounts(tx: Record<string, any>): string[] {
-  return [tx.sep10_account, tx.customers?.sender?.account, tx.destination_account].filter(Boolean);
+  // AP 5.x renamed sep10_account to web_auth_account (it holds the C... account for SEP-45 sessions): accept both.
+  return [tx.sep10_account, tx.web_auth_account, tx.customers?.sender?.account, tx.destination_account].filter(Boolean);
 }
 
 function toCustomerTx(tx: Record<string, any>) {

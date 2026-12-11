@@ -199,6 +199,14 @@ describe('/v1 — public API', () => {
     expect(r.status).toBe(400);
     expect((await j(r)).error.code).toBe('invalid_request');
   });
+  it('refuses fiat currencies the engine cannot price (INR-only; never mis-priced at an INR rate)', async () => {
+    for (const fiat of ['USD', 'JPY']) {
+      const r = await fetch(`${srv.url}/v1/quotes`, { method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ side: 'buy', amount: '10', fiat, asset: { code: 'USDC' }, rail: 'UPI' }) });
+      expect(r.status).toBe(400);
+      expect((await j(r)).error.code).toBe('unsupported_currency');
+    }
+  });
   it('v1 never leaks internal error text', async () => {
     const r = await fetch(`${srv.url}/v1/quotes/not-a-uuid`);
     expect(r.status).toBe(404);

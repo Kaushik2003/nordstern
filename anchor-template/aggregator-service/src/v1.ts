@@ -2,7 +2,7 @@ import { Router, type Request, type Response } from 'express';
 import BigNumber from 'bignumber.js';
 import { StrKey } from '@stellar/stellar-sdk';
 import { pool } from './db.js';
-import { NETWORK } from './config.js';
+import { NETWORK, SUPPORTED_FIAT } from './config.js';
 import { publicCors, rateLimit } from './gateway.js';
 import { createQuotesV1, QuoteError, quoteRowToV1, resolveLimits, type QuoteRequest } from './quoteV1.js';
 
@@ -91,6 +91,7 @@ function parseQuoteBody(b: any): QuoteRequest | string {
   if (typeof b.amount !== 'string' || !DEC.test(b.amount) || new BigNumber(b.amount).lte(0)) return 'amount must be a positive decimal string (max 7 decimals)';
   if (b.side === 'buy' && !/^\d{1,12}(\.\d{1,2})?$/.test(b.amount)) return 'fiat amount allows at most 2 decimals';
   if (typeof b.fiat !== 'string' || !/^[A-Z]{3}$/.test(b.fiat)) return 'fiat must be a 3-letter ISO currency code';
+  if (!SUPPORTED_FIAT.includes(b.fiat)) return `UNSUPPORTED_CURRENCY:${b.fiat} is not supported (supported: ${SUPPORTED_FIAT.join(', ')})`;
   const a = b.asset;
   if (!a || typeof a.code !== 'string' || !CODE.test(a.code)) return 'asset.code is required';
   if (a.issuer !== undefined && !(typeof a.issuer === 'string' && StrKey.isValidEd25519PublicKey(a.issuer))) return 'asset.issuer must be a valid Stellar public key';
@@ -101,7 +102,10 @@ function parseQuoteBody(b: any): QuoteRequest | string {
 
 v1Router.post('/v1/quotes', wrap(async (req, res) => {
   const parsed = parseQuoteBody(req.body);
-  if (typeof parsed === 'string') { fail(res, 400, 'invalid_request', parsed); return; }
+  if (typeof parsed === 'string') {
+    if (parsed.startsWith('UNSUPPORTED_CURRENCY:')) { fail(res, 400, 'unsupported_currency', parsed.slice('UNSUPPORTED_CURRENCY:'.length)); return; }
+    fail(res, 400, 'invalid_request', parsed); return;
+  }
   try {
     const quotes = await createQuotesV1(parsed);
     res.json({ network: NETWORK, quotes });

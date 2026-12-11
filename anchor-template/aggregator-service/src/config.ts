@@ -35,3 +35,9 @@ export const PUBLIC_CORS_ORIGINS = (process.env.PUBLIC_CORS_ORIGINS ?? '*')
 export const RATE_LIMIT_PER_MIN = Number(process.env.RATE_LIMIT_PER_MIN ?? 120);
 // Number of reverse-proxy hops to trust for client-IP (rate limiting). 0 = use socket IP.
 export const TRUST_PROXY_HOPS = Number(process.env.TRUST_PROXY_HOPS ?? 0);
+
+// ─── Quote currencies ───────────────────────────────────────────────────────────
+// The rate engine prices against each anchor's INR-per-unit rate and rounds fiat to 2 decimals
+// (FIAT_DP). Any other currency would be silently mis-priced, so /v1 quotes are INR-only until the
+// engine models per-currency rates and ISO-4217 minor units.
+export const SUPPORTED_FIAT = (process.env.SUPPORTED_FIAT ?? 'INR').split(',').map((s) => s.trim().toUpperCase()).filter(Boolean);

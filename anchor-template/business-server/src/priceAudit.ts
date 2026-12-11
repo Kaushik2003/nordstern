@@ -25,3 +25,17 @@ export async function listPriceAudit(limit = 100): Promise<PriceAuditRow[]> {
     deviationBps: r.deviation_bps === null ? null : Number(r.deviation_bps), guardStatus: r.guard_status, guardMode: r.guard_mode,
   }));
 }
+
+/** How the guard has been judging locked rates lately (monitoring). `none` = no reference was consulted. */
+export async function priceAuditSummary(hours = 24): Promise<{ hours: number; total: number; byStatus: Record<string, number>; maxDeviationBps: number | null }> {
+  const h = Math.min(Math.max(Math.trunc(hours) || 24, 1), 24 * 30);
+  const { rows } = await pool.query(
+    `SELECT COALESCE(guard_status,'none') AS status, count(*)::int AS n, max(deviation_bps) AS maxdev FROM (
+       SELECT guard_status, deviation_bps FROM nordstern.razorpay_payments WHERE updated_at > now() - make_interval(hours => $1)
+       UNION ALL
+       SELECT guard_status, deviation_bps FROM nordstern.withdrawal_quotes WHERE locked_at > now() - make_interval(hours => $1)
+     ) a GROUP BY 1`, [h]);
+  const byStatus: Record<string, number> = {}; let total = 0; let max: number | null = null;
+  for (const r of rows) { byStatus[r.status] = r.n; total += r.n; if (r.maxdev !== null && (max === null || Number(r.maxdev) > max)) max = Number(r.maxdev); }
+  return { hours: h, total, byStatus, maxDeviationBps: max };
+}

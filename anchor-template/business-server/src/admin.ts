@@ -9,7 +9,9 @@ import crypto from 'crypto';
 import { writeAudit } from './audit.js';
 import { listOpenReviews, listOpenExcess, resolveReview, resolveExcess, ReviewError, REVIEW_REASONS, type Actor } from './withdrawalQuotes.js';
 import { listUnmatchedInbound } from './treasuryLedger.js';
-import { listPriceAudit } from './priceAudit.js';
+import { listPriceAudit, priceAuditSummary } from './priceAudit.js';
+import { BOUNDS, CONFIG_REASONS, ConfigError, currentPolicy, defaultPolicy, savePolicy } from './priceGuardConfig.js';
+import { guardApplies, priceGuard, quoteWithAssessment } from './pricing.js';
 
 // ─── Admin API (operator dashboard) ────────────────────────────────────────────
 // Read-only, live data for the Next.js dashboard: treasury float, transaction
@@ -674,4 +676,37 @@ adminRouter.post('/withdrawal-excess/:id/resolve', async (req, res) => {
 adminRouter.get('/price-audit', async (req, res) => {
   try { res.json({ rows: await listPriceAudit(Number(req.query.limit ?? 100)) }); }
   catch (err) { res.status(500).json({ error: (err as Error).message }); }
+});
+
+// ─── Price oracle (Reflector reference): monitoring + configuration ───────────────────────────────
+// READ-ONLY reference data and the guard's judgement of the anchor's own rate. Nothing here sets a price.
+adminRouter.get('/price-oracle', async (_req, res) => {
+  try {
+    const policy = currentPolicy();
+    let primary: { inrPerUsdc: string; source: string; stale: boolean } | null = null; let primaryError: string | null = null;
+    let assessment: Awaited<ReturnType<typeof quoteWithAssessment>>['assessment'] | null = null;
+    try { const r = await quoteWithAssessment(); primary = { inrPerUsdc: r.quote.inrPerUsdc, source: r.quote.source, stale: r.quote.stale === true }; assessment = r.assessment; }
+    catch (e) { primaryError = (e as Error).message; }
+    const snap = assessment ? null : await priceGuard.referenceSnapshot();
+    res.json({
+      applicable: guardApplies(), anchorNetwork: IS_MAINNET ? 'mainnet' : 'testnet',
+      policy, defaults: defaultPolicy(), bounds: BOUNDS, reasons: CONFIG_REASONS,
+      primary, primaryError,
+      reference: assessment?.reference ?? snap?.reference ?? null, referenceUnavailable: assessment ? (assessment.reference ? null : (assessment.verdict.reasons[0]?.code ?? 'unavailable')) : snap?.unavailableReason ?? null,
+      verdict: assessment?.verdict ?? null,
+      summary: await priceAuditSummary(24),
+      note: 'Reference data is read-only context. It never sets, replaces or falls back to a price.',
+    });
+  } catch (err) { res.status(500).json({ error: (err as Error).message }); }
+});
+
+adminRouter.post('/price-oracle/config', async (req, res) => {
+  const body = (req.body ?? {}) as { mode?: unknown; thresholds?: Record<string, unknown>; reason?: unknown; note?: unknown };
+  try {
+    const policy = await savePolicy({ ...(body.thresholds ?? {}), ...(body.mode !== undefined ? { mode: body.mode } : {}) }, { reason: body.reason, note: body.note, actor: actorOf(req) });
+    res.json({ ok: true, policy });
+  } catch (err) {
+    if (err instanceof ConfigError) { res.status(err.code === 'forbidden' ? 403 : 400).json({ error: err.message, code: err.code }); return; }
+    res.status(500).json({ error: (err as Error).message });
+  }
 });

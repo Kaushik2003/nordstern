@@ -5,6 +5,7 @@ import { startKycReconciler } from './adapters/kyc/didit.js';
 import { runMigrations } from './migrate.js';
 import { assertMainnetBootConfig } from './bootGuard.js';
 import { warmPriceGuard } from './pricing.js';
+import { startPolicyRefresh } from './priceGuardConfig.js';
 import {
   PORT, ASSET_CODE, ASSET_ISSUER_PUBLIC, TREASURY_PUBLIC, PLATFORM_API_URL, IS_MAINNET, PROVIDERS, PRICE_GUARD,
 } from './config.js';
@@ -32,6 +33,7 @@ startReleaseReconciler();
 // DIDIT webhooks can't reach per-anchor subdomains (one DIDIT account, many anchors) — poll
 // PROCESSING sessions so KYC resolves without the callback. No-op unless the provider is DIDIT.
 if (PROVIDERS.kyc === 'didit') startKycReconciler();
+startPolicyRefresh();   // operator-configurable guard thresholds (anchor_settings), refreshed every 30s
 warmPriceGuard();   // fire-and-forget: primes the independent reference so the first new order doesn't pay the cold start
 
 app.listen(PORT, () => {

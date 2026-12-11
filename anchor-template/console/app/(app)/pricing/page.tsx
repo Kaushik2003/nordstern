@@ -8,6 +8,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
+import { PriceOracleCard } from '@/components/price-oracle-card';
 
 // Mirrors the real nordstern.strategy_config JSON. We only expose the fields the backend
 // actually stores; anything unknown is preserved untouched on save (POST replaces the
@@ -121,6 +122,8 @@ export default function PricingPage() {
           </CardContent>
         </Card>
       ) : null}
+
+      <PriceOracleCard />
 
       {draft.supportedRails?.length ? (
         <div className="flex flex-wrap items-center gap-2">

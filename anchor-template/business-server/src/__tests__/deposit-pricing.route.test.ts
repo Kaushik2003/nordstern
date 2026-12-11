@@ -238,3 +238,18 @@ describe('GET /api/quote — indicative, additive, never blocked by the guard', 
     }
   });
 });
+
+describe('R7 — the console can change the guard at runtime (no restart)', () => {
+  it('advisory → enforce via savePolicy: the very next NEW order is refused; back to advisory: allowed again', async () => {
+    await boot({ PRICE_GUARD_MODE: 'advisory' });
+    h.rateQuote.mockResolvedValue({ inrPerUsdc: '88.50', source: 'cmc', asOf: new Date().toISOString() });
+    expect((await page()).status).toBe(200);
+    const C = await import('../priceGuardConfig.js');
+    const who = { actor: { id: 'op', role: 'owner' }, reason: 'go_live', note: 'switching to enforcement for launch' };
+    await C.savePolicy({ mode: 'enforce' }, who);
+    h.createOrder.mockClear();
+    expect((await page()).status).toBe(503); expect(h.createOrder).not.toHaveBeenCalled();
+    await C.savePolicy({ mode: 'advisory' }, who);
+    expect((await page()).status).toBe(200);
+  });
+});

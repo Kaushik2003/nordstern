@@ -6,6 +6,7 @@ import {
   REFLECTOR_DEADLINE_MS, REFLECTOR_RPC_URL, REFLECTOR_TIMEOUT_MS,
 } from './config.js';
 import { log } from './logger.js';
+import { currentPolicy } from './priceGuardConfig.js';
 import { type GuardVerdict } from './reflector/guard.js';
 import { ReflectorReader, sorobanSimulate } from './reflector/reader.js';
 import { type GuardAssessment, PriceGuard } from './reflector/service.js';
@@ -24,7 +25,7 @@ export function guardApplies(): boolean {
 }
 
 function buildReader(): ReflectorReader | null {
-  if (PRICE_GUARD.mode === 'off') return null;
+  // Always built (cheap, lazy): the mode is runtime-configurable, so 'off' at boot must not make a later switch impossible.
   try {
     return new ReflectorReader({
       simulate: sorobanSimulate(REFLECTOR_RPC_URL, REFLECTOR_TIMEOUT_MS),
@@ -41,7 +42,7 @@ function buildReader(): ReflectorReader | null {
 let lastDegradedLog = 0;
 const reader = buildReader();
 export const priceGuard = new PriceGuard({
-  policy: PRICE_GUARD,
+  policy: currentPolicy,
   reader,
   applicable: guardApplies,
   anchorNetwork: IS_MAINNET ? 'mainnet' : 'testnet',
@@ -114,5 +115,5 @@ export const priceNewOrder = pricing.priceNewOrder;
  * cost. Explicit, not an import side effect: tests import this module without wanting network calls.
  */
 export function warmPriceGuard(): void {
-  if (reader && guardApplies()) void reader.inrPerUsdc().then((r) => log.info('price_guard warm-up', { ok: r.ok, ...(r.ok ? { inrPerUsdc: r.price.inrPerUsdc, ageSeconds: r.price.ageSeconds } : { reason: r.reason }) }));
+  if (reader && guardApplies() && currentPolicy().mode !== 'off') void reader.inrPerUsdc().then((r) => log.info('price_guard warm-up', { ok: r.ok, ...(r.ok ? { inrPerUsdc: r.price.inrPerUsdc, ageSeconds: r.price.ageSeconds } : { reason: r.reason }) }));
 }

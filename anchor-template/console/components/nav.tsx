@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
   LayoutDashboard, ArrowLeftRight, Landmark, Users, ShieldAlert, ScrollText,
-  SlidersHorizontal, KeyRound, Webhook, FileBarChart, UsersRound, Settings, Radio,
+  SlidersHorizontal, KeyRound, Webhook, FileBarChart, UsersRound, Settings, Radio, Scale,
 } from 'lucide-react';
 import { cn } from '@/lib/cn';
 
@@ -24,6 +24,7 @@ const GROUPS: { title: string; items: Item[] }[] = [
     title: 'Compliance',
     items: [
       { href: '/compliance', label: 'Compliance cases', icon: ShieldAlert },
+      { href: '/reviews', label: 'Withdrawal reviews', icon: Scale },
       { href: '/audit', label: 'Audit log', icon: ScrollText },
     ],
   },

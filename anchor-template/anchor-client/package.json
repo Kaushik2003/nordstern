@@ -19,6 +19,7 @@
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "react-hook-form": "^7.80.0",
+    "smart-account-kit": "^0.11.1",
     "tailwind-merge": "^3.6.0",
     "zod": "^4.4.3"
   },

@@ -10,7 +10,8 @@ import { Panel, PanelHead, Button, Spinner, Badge, reveal } from '@/components/u
 import { FadeUp } from '@/components/motion';
 import { getQuote, startBuy, myTransaction, type CustomerTx } from '@/lib/anchor';
 import { ensureWalletLinked } from '@/lib/link-wallet';
-import { settler, type SettlementSession } from '@/lib/settlement';
+import { passkeySettler, settler, type SettlementSession } from '@/lib/settlement';
+import { isContractAddress, passkeyAvailable } from '@/lib/passkey';
 import { inr } from '@/lib/format';
 import { getAccount, friendbot, buildTrustlineXdr, submitXdr } from '@/lib/api';
 import { signTransaction } from '@/lib/wallet';
@@ -47,6 +48,7 @@ export default function BuyPage() {
   // (not by string-matching `error`) because friendly() rewrites the message and drops the
   // word "trustline", which would hide the "Enable {asset}" button.
   const [needsTrustline, setNeedsTrustline] = useState(false);
+  const [usePasskey, setUsePasskey] = useState(false);   // smart-wallet option (testnet only; deposits only)
   // The anchor's official asset issuer — shown so the customer trusts the RIGHT asset (a
   // same-code trustline to another issuer is common on testnet and silently breaks delivery).
   const [assetIssuer, setAssetIssuer] = useState<string | null>(null);
@@ -135,7 +137,18 @@ export default function BuyPage() {
     setBusy(true); setError('');
     try {
       // Connect a wallet if needed, then the "secure confirmation" (wallet signs).
-      const addr = (await settler.available()) ?? (await settler.connect());
+      const active = usePasskey ? passkeySettler : settler;
+      const addr = (await active.available()) ?? (await active.connect());
+
+      // A passkey smart wallet (C…) holds the asset as a contract balance: no account funding, no trustline, no classic-wallet link.
+      if (isContractAddress(addr)) {
+        setNeedsTrustline(false);
+        const sp = await passkeySettler.authorize(addr);                   // SEP-45 + the passkey prompt
+        setSession(sp);
+        const { id, paymentUrl } = await startBuy(sp, Number(amount).toFixed(2), brand.assetCode);
+        setTxId(id); setPayUrl(paymentUrl); setStep('pay');
+        return;
+      }
 
       // Verify trustline is established
       const balances = await getAccount(addr);
@@ -310,6 +323,8 @@ export default function BuyPage() {
               )}
             </div>
           )}
+          {passkeyAvailable() && !usePasskey && <button type="button" className="mb-2 w-full text-center text-sm text-muted underline" onClick={() => setUsePasskey(true)}>Receive to a passkey wallet instead (testnet)</button>}
+          {usePasskey && <p className="mb-2 text-center text-xs text-subtle">Using a passkey wallet — no browser extension needed. Selling later needs a regular wallet. <button type="button" className="underline" onClick={() => setUsePasskey(false)}>Use a regular wallet</button></p>}
           <Button variant="gradient" size="block" disabled={busy} onClick={confirmAndAuthorize}>
             {busy ? <><Spinner className="h-5 w-5" /> Confirming…</> : <><ShieldCheck className="h-4 w-4" /> Confirm securely</>}
           </Button>

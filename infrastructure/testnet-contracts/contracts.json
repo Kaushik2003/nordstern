@@ -9,5 +9,31 @@
     "webauthnVerifier": "CC7EKIHQP3TN4CARQDND6CEOY2UXLWWC2X5GHTD5NLAT7BG5GPZIOM3F",
     "ed25519Verifier": "CAAVTMCBXEIBPR64EAASKFXERVPYFZA2JYP5A3BG6PESWEFUJX5IHKN4",
     "sep45WebAuth": "CD3LA6RKF5D2FN2R2L57MWXLBRSEWWENE74YBEFZSSGNJRJGICFGQXMX"
-  }
+  },
+  "wasmFiles": {
+    "smartAccount_v0_8_0": {
+      "file": "wasm/smart_account.wasm",
+      "sha256": "c514d35ea67eaea9bfc1fb3327854c0c06111bc1ddebd4fe217c504c1004b9e1"
+    },
+    "webauthnVerifier": {
+      "file": "wasm/webauthn_verifier.wasm",
+      "sha256": "e63a030d0f1a1481e36059a4837c433083b33e704c1f9625b7314795b6d72b76"
+    },
+    "ed25519Verifier": {
+      "file": "wasm/ed25519_verifier.wasm",
+      "sha256": "60e8798db610bdaf3370d39ebda56ee1dc2c15ce1c3a9e28b528bfa24a06b477"
+    },
+    "sep45WebAuth": {
+      "file": "wasm/web_auth.wasm",
+      "sha256": "edda1959f82a268a518d7a274da6499dc75efadd4033de308b80a5a4c8aa0323"
+    }
+  },
+  "singletons": {
+    "webauthnVerifier": "webauthnVerifier",
+    "ed25519Verifier": "ed25519Verifier",
+    "sep45WebAuth": "sep45WebAuth"
+  },
+  "constructorAdmin": [
+    "sep45WebAuth"
+  ]
 }

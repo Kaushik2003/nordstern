@@ -40,3 +40,18 @@ The relayer's channel accounts need no action (the proxy re-funds them through F
 A contract (C…) account holds a classic asset as a **Stellar Asset Contract (SAC)** balance. Circle's USDC already has a SAC on testnet/mainnet. A founder-issued token (like our test asset `ANCH`) does **not** until someone deploys it once (`stellar contract asset deploy --asset ANCH:<issuer> --source <any funded key> --network testnet`, or the `createStellarAssetContract` operation); without it a deposit to a smart wallet fails at simulation with nothing sent. Provisioning does not do this yet (follow-up for custom-asset anchors); `anchor-service/scripts/compat/contract-deposit-live.mjs` deploys it for the harness.
 
 Deposits to a C account cannot carry a memo (Soroban transactions have none): the business-server records the signed transaction's hash before sending and recovers by asking the chain about that hash.
+
+## One-command redeploy (testnet reset)
+
+`ensure.mjs` redeploys whatever is missing from the **vendored, sha256-pinned WASM** in `wasm/` (they are the exact builds from the published manifests; the script refuses to deploy a file whose hash differs). Run from `packages/sdk`:
+
+```bash
+node ../../infrastructure/testnet-contracts/check.mjs     # what is missing?
+DEPLOYER_SECRET=S… node ../../infrastructure/testnet-contracts/ensure.mjs   # redeploy it (omit the key for a throwaway Friendbot-funded one)
+node ../../infrastructure/testnet-contracts/check.mjs     # verify
+```
+It updates `contracts.json`. Then set `SEP45_WEB_AUTH_CONTRACT_ID` for the control-plane (new anchors get it; existing anchors need their `stellar.toml`/AP config regenerated and the AP restarted), and the frontends' `NEXT_PUBLIC_WEBAUTHN_VERIFIER` / `NEXT_PUBLIC_ED25519_VERIFIER`. The `sep45WebAuth` admin can **upgrade** the verifier: use a controlled key (not a throwaway) for anything beyond demos. The control-plane also refuses to advertise SEP-45 for a new anchor whose configured web-auth contract no longer exists on-chain (so a reset can never leave anchors publishing a dead contract).
+
+### State archival (not a reset): "Bad union switch" while deploying/simulating
+
+Soroban archives contract state whose TTL ran out (testnet included). An archived contract or WASM still shows up in some lookups but cannot be used until it is **restored**; the SDK 13 XDR codec cannot parse the simulation answer for that case and fails with `Bad union switch: 1`. Fix: `stellar contract restore --wasm-hash <hash> --source <funded identity> --network testnet` (or `--id <contract>`), then re-run. Seen live on the web-auth contract's code on 2026-12-11. `check.mjs` reports entry TTLs so a near-expiry contract is spotted before it archives.

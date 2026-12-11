@@ -29,3 +29,18 @@ Funds are never stranded: (1) the passkey can transfer assets to any classic acc
 
 ## Not supported yet
 Contract-account withdrawals (they cannot set a memo: need a muxed-address redesign), Gaian payments (classic payer account), mobile, mainnet, and a shared wallet origin across anchors (researched: `docs/architecture/PasskeyWalletOrigin.md`, recommendation: a dedicated `wallet.` origin used by popup). Current networks emit `V2` address credentials in simulations; the SDK's SDK-13 codec decodes the challenge Anchor Platform 5.0.1 returns (`V1`) and rejects anything else (fails closed).
+
+
+## Known limitation: passkey wallets are not portable across anchors
+
+A passkey wallet is bound to the WebAuthn **relying-party ID** (the origin) it was created on. Today each anchor serves its own
+customer app on its own domain, so a wallet created at `acme.anchors.example` **cannot be used at another anchor's domain**: the
+browser will not offer that passkey there, and the contract's signer is verified against that origin. Consequences:
+
+- A customer who deposits at two anchors with passkey wallets ends up with two separate wallets (two passkeys, two contract addresses).
+- Third-party apps built with the SDK get a wallet scoped to *their* origin, not the anchor's.
+- Moving funds between those wallets is an ordinary on-chain transfer (the recovery/transfer-out path), not an identity link.
+
+The fix is a single dedicated wallet origin (for example `wallet.nordstern.live`) that every anchor delegates signing to through a
+popup, analysed in `docs/architecture/PasskeyWalletOrigin.md` (recommendation D). **Its implementation is deliberately deferred**;
+until then smart wallets stay testnet-only and per-anchor. Classic (G...) wallets are unaffected.

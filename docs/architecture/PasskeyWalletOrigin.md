@@ -27,3 +27,9 @@
 
 ## Not verified
 Per-browser version numbers for ROR and iframe policy; Firefox shipping status; how the kit's `allowedOrigins` interacts with a popup-mediated flow (needs a spike before building D).
+
+## Current state (explicit limitation)
+
+Cross-anchor passkey portability is **not provided today**. Wallets are bound to each anchor's own origin (rpId), so one customer has
+one wallet per anchor and the SDK's passkey wallets are scoped to the integrating app's origin. The shared wallet origin above is
+researched and recommended but its implementation is deferred. See `apps/docs/content/docs/engineering/passkey-wallets.mdx`.

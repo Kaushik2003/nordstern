@@ -12,6 +12,9 @@ export interface ResolvedAnchor {
   /** SEP-10 server signing key (valid strkey), if the anchor publishes one. */
   signingKey?: string;
   webAuthEndpoint?: URL;
+  /** SEP-45 (contract accounts): endpoint + the web_auth verifier contract the anchor deployed. Absent = SEP-10 only. */
+  webAuthForContractsEndpoint?: URL;
+  webAuthContractId?: string;
   transferServer?: URL;
 }
 
@@ -52,6 +55,8 @@ export class AnchorDirectory {
       anchor, toml,
       signingKey: toml.signingKey,
       webAuthEndpoint: own('WEB_AUTH_ENDPOINT', toml.webAuthEndpoint),
+      webAuthForContractsEndpoint: own('WEB_AUTH_FOR_CONTRACTS_ENDPOINT', toml.webAuthForContractsEndpoint),
+      webAuthContractId: toml.webAuthContractId,
       transferServer: own('TRANSFER_SERVER_SEP0024', toml.transferServerSep24),
     };
     this.#cache.set(anchorId, { at: this.ctx.now(), value });

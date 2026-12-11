@@ -84,3 +84,10 @@ Every step honours the `AbortSignal` (HTTP requests, the wallet prompt, retry sl
 <Callout type="warn" title="If a live anchor's challenge is rejected">
   Investigate the anchor first (its `home_domain`, `web_auth_domain` and signing-key configuration). Do **not** loosen these checks to make an integration pass: each one exists to stop a specific attack.
 </Callout>
+
+
+## Contract accounts (SEP-45)
+
+A `C…` account (for example a passkey smart wallet) cannot use SEP-10. Pass a `ContractWalletAdapter` to `sessions.open()`; the SDK routes by account type, SEP-10 behaviour for `G…` wallets is unchanged, and the resulting `Session` has `authMethod: 'sep45'`.
+
+The anchor must publish `WEB_AUTH_FOR_CONTRACTS_ENDPOINT` and `WEB_AUTH_CONTRACT_ID` in its `stellar.toml` (Anchor Platform 5.0.1 or later; earlier versions use a non-spec response key and are rejected). Before the wallet is asked to sign anything, the SDK validates the challenge: only `web_auth_verify` on the anchor's declared contract, no sub-invocations, identical and exactly-expected arguments (account, home domain, web-auth domain, server account, nonce), exactly one server entry carrying a valid signature from the anchor's `SIGNING_KEY`, and exactly one unsigned entry for your account. The wallet signs **one entry**; what it returns must be that same entry (same nonce and invocation) with a signature, or nothing is sent. This SDK does not simulate the transaction (the optional footprint check in the spec); the anchor does.

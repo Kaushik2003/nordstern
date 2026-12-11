@@ -7,7 +7,8 @@ import {
 } from './errors.js';
 import { classifyAccount, validateChallenge, validateSignedChallenge } from './sep10.js';
 import { type NetworkName, networkFromPassphrase } from './config.js';
-import type { WalletAdapter } from './wallet.js';
+import { type ContractWalletAdapter, type WalletAdapter, isContractWallet } from './wallet.js';
+import * as sep45 from './sep45.js';
 
 const SESSION_SKEW_MS = 30_000;   // treat a token as expired slightly early
 const TOKEN_MAX_BYTES = 8_192;
@@ -21,7 +22,7 @@ const TOKEN_MAX_BYTES = 8_192;
  * object therefore cannot be replayed against another anchor, host or network by mistake.
  */
 export class Session {
-  readonly authMethod = 'sep10' as const;
+  readonly authMethod: 'sep10' | 'sep45';
   readonly anchorId: string;
   readonly homeDomain: string;
   readonly network: NetworkName;
@@ -31,7 +32,8 @@ export class Session {
   readonly #now: () => number;
 
   /** @internal — created by `sessions.open`. */
-  constructor(p: { anchorId: string; homeDomain: string; network: NetworkName; account: string; expiresAt: Date; token: string; now: () => number }) {
+  constructor(p: { anchorId: string; homeDomain: string; network: NetworkName; account: string; expiresAt: Date; token: string; now: () => number; authMethod?: 'sep10' | 'sep45' }) {
+    this.authMethod = p.authMethod ?? 'sep10';
     this.anchorId = p.anchorId; this.homeDomain = p.homeDomain; this.network = p.network; this.account = p.account;
     this.expiresAt = p.expiresAt; this.#token = p.token; this.#now = p.now;
     Object.freeze(this);
@@ -61,6 +63,7 @@ export class Session {
 }
 
 const challengeSchema = z.object({ transaction: z.string().min(1).max(20_000), network_passphrase: z.string().max(100).optional() }).passthrough();
+const sep45ChallengeSchema = z.object({ authorization_entries: z.string().min(1).max(20_000), network_passphrase: z.string().max(100).optional() }).passthrough();
 const tokenSchema = z.object({ token: z.string().min(10).max(TOKEN_MAX_BYTES) }).passthrough();
 
 /** Read exp/sub from a SEP-10 JWT WITHOUT trusting it: the signature is the anchor's (opaque to us); we only sanity-check claims. */
@@ -82,7 +85,8 @@ function readTokenClaims(token: string, account: string, nowMs: number): Date {
 
 export interface OpenSessionOptions {
   anchorId: string;
-  wallet: WalletAdapter;
+  /** A classic wallet (SEP-10) or, for a C… account, a `ContractWalletAdapter` (SEP-45). */
+  wallet: WalletAdapter | ContractWalletAdapter;
   signal?: AbortSignal;
   /** Skip the cached session and authenticate again. */
   force?: boolean;
@@ -122,8 +126,9 @@ export class SessionsResource {
     if (signal?.aborted) throw new AbortedError();
     const account = await raceAbort(wallet.getPublicKey({ signal }).catch((cause) => { throw new WalletRejectedError('The wallet did not provide an account', { cause }); }), signal);
     const kind = classifyAccount(account);
-    if (kind === 'contract') throw new InvalidParameterError('Contract (C…) accounts authenticate with SEP-45, which this SDK does not support yet');
-    if (kind !== 'classic') throw new InvalidParameterError('Unsupported account: expected a classic Stellar public key (G…)');
+    if (kind === 'contract' && !isContractWallet(wallet)) throw new InvalidParameterError('A contract (C…) account needs a ContractWalletAdapter (with signAuthEntry) to authenticate with SEP-45');
+    if (kind !== 'classic' && kind !== 'contract') throw new InvalidParameterError('Unsupported account: expected a classic (G…) or contract (C…) Stellar address');
+    if (kind === 'classic' && typeof (wallet as WalletAdapter).signTransaction !== 'function') throw new InvalidParameterError('A classic (G…) account needs a WalletAdapter (with signTransaction)');
 
     if (!opts.force) { const cached = this.get({ anchorId, account }); if (cached) return cached; }
 
@@ -152,7 +157,9 @@ export class SessionsResource {
     }
   }
 
-  private async authenticate(anchorId: string, account: string, wallet: WalletAdapter, signal: AbortSignal): Promise<Session> {
+  private async authenticate(anchorId: string, account: string, walletAny: WalletAdapter | ContractWalletAdapter, signal: AbortSignal): Promise<Session> {
+    if (classifyAccount(account) === 'contract') return this.authenticateContract(anchorId, account, walletAny as ContractWalletAdapter, signal);
+    const wallet = walletAny as WalletAdapter;
     const { config, now } = this.ctx;
     // 1+2. Anchor identity (network-verified registry) + its stellar.toml, all bound to its home domain.
     const resolved = await this.directory.resolve(anchorId, signal);
@@ -199,5 +206,46 @@ export class SessionsResource {
     }
     const expiresAt = readTokenClaims(tokenRes.token, account, now());
     return new Session({ anchorId, homeDomain, network: config.network, account, expiresAt, token: tokenRes.token, now });
+  }
+
+  /** SEP-45 for a contract account: validate the anchor's challenge, have the wallet sign ONE entry, re-validate, exchange for a token. */
+  private async authenticateContract(anchorId: string, account: string, wallet: ContractWalletAdapter, signal: AbortSignal): Promise<Session> {
+    const { config, now } = this.ctx;
+    const resolved = await this.directory.resolve(anchorId, signal);
+    const homeDomain = resolved.anchor.homeDomain;
+    const endpoint = resolved.webAuthForContractsEndpoint, signingKey = resolved.signingKey, contractId = resolved.webAuthContractId;
+    if (!endpoint || !signingKey || !contractId) throw new AuthError('anchor_misconfigured', 'This anchor does not support contract-account (SEP-45) login: its stellar.toml has no WEB_AUTH_FOR_CONTRACTS_ENDPOINT / WEB_AUTH_CONTRACT_ID / SIGNING_KEY');
+    const auth = this.ctx.httpFor(endpoint.toString());
+    const expect: sep45.Sep45Expect = { clientAccount: account, homeDomain, webAuthDomain: endpoint.host, serverSigningKey: signingKey, webAuthContractId: contractId, networkPassphrase: config.networkPassphrase };
+
+    const raw = parseWire(sep45ChallengeSchema, await auth.get<unknown>('', { query: { account, home_domain: homeDomain }, signal }), { method: 'GET', path: 'WEB_AUTH_FOR_CONTRACTS_ENDPOINT' });
+    if (raw.network_passphrase !== undefined && raw.network_passphrase !== config.networkPassphrase) {
+      throw new NetworkMismatchError(config.network, networkFromPassphrase(raw.network_passphrase) ?? 'an unknown network', { what: 'The anchor\'s challenge' });
+    }
+    const challenge = sep45.validateChallenge(raw.authorization_entries, expect);
+    const mine = challenge.entries[challenge.clientIndex]!;
+
+    let signedB64: string;
+    try {
+      signedB64 = await raceAbort(wallet.signAuthEntry(sep45.entryToBase64(mine), { networkPassphrase: config.networkPassphrase, address: account, signal }), signal);
+    } catch (e) {
+      if (e instanceof NordsternError) throw e;
+      throw new WalletRejectedError(undefined, { cause: e });
+    }
+    if (typeof signedB64 !== 'string') throw new AuthError('tampered_signature', 'The wallet returned an unexpected value');
+    const signed = sep45.validateSigned(mine, signedB64, expect);
+    const entries = challenge.entries.map((e, i) => (i === challenge.clientIndex ? signed : e));
+
+    let tokenRes: z.output<typeof tokenSchema>;
+    try {
+      tokenRes = parseWire(tokenSchema, await auth.post<unknown>('', { body: { authorization_entries: sep45.encodeEntries(entries) }, signal /* never retried: it is a write */ }), { method: 'POST', path: 'WEB_AUTH_FOR_CONTRACTS_ENDPOINT' });
+    } catch (e) {
+      if (e instanceof ApiError && (e.context.status === 400 || e.context.status === 401 || e.context.status === 403)) {
+        throw new AuthError('rejected_by_anchor', 'The anchor rejected the signed challenge', { cause: e, context: { status: e.context.status } });
+      }
+      throw e;
+    }
+    const expiresAt = readTokenClaims(tokenRes.token, account, now());
+    return new Session({ anchorId, homeDomain, network: config.network, account, expiresAt, token: tokenRes.token, now, authMethod: 'sep45' });
   }
 }

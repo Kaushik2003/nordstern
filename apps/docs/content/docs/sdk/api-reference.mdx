@@ -95,15 +95,19 @@ interface QuoteComparison { quotes: Quote[]; unavailable: UnavailableAnchor[] }
 | `clear({ anchorId?, account? }?)` | `void` |
 
 ```ts
-interface OpenSessionOptions { anchorId: string; wallet: WalletAdapter; signal?: AbortSignal; force?: boolean }
+interface OpenSessionOptions { anchorId: string; wallet: WalletAdapter | ContractWalletAdapter; signal?: AbortSignal; force?: boolean }
 class Session {
-  readonly authMethod: 'sep10'; anchorId; homeDomain; network; account; expiresAt: Date; isExpired: boolean;
+  readonly authMethod: 'sep10' | 'sep45'; anchorId; homeDomain; network; account; expiresAt: Date; isExpired: boolean;
   authorizationFor(url: string | URL): string;          // 'Bearer …', ONLY for this anchor's host; throws otherwise
   matches(q: { anchorId?; account?; network? }): boolean;
 }
 interface WalletAdapter {
   getPublicKey(opts?: { signal?: AbortSignal }): Promise<string>;
   signTransaction(xdr: string, opts: { networkPassphrase: string; address: string; signal?: AbortSignal }): Promise<string>;
+}
+interface ContractWalletAdapter {                                    // a C… (passkey smart) wallet: SEP-45
+  getPublicKey(opts?: { signal?: AbortSignal }): Promise<string>;      // the contract address (C…)
+  signAuthEntry(entryXdr: string, opts: { networkPassphrase: string; address: string; signal?: AbortSignal }): Promise<string>;   // base64 SorobanAuthorizationEntry in/out
 }
 type AccountKind = 'classic' | 'contract' | 'muxed' | 'invalid';
 classifyAccount(address: string): AccountKind;

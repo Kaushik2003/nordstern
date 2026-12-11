@@ -160,6 +160,24 @@ export async function checkExpiry(entries: xdr.SorobanAuthorizationEntry[], rpc:
 }
 
 /**
+ * Current networks return SorobanTransactionData whose `ext` is union v1 (archived-entry indexes, CAP-66); the XDR codec of the
+ * SDK major this package uses only knows v0 ("Bad union switch: 1", found against live testnet). The ext carries nothing this
+ * check reads, so re-frame it as v0 and decode the rest (resources/footprint) with the normal codec. Any other ext version, or
+ * any inconsistency, fails closed.
+ */
+export function normaliseSorobanData(b64: string): string {
+  const raw = Buffer.from(b64, 'base64');
+  if (raw.length < 8) throw new Error('truncated SorobanTransactionData');
+  const v = raw.readInt32BE(0);
+  if (v === 0) return b64;
+  if (v !== 1) throw new Error(`unsupported SorobanTransactionData ext v${v}`);
+  const n = raw.readUInt32BE(4);
+  const skip = 8 + 4 * n;
+  if (n > 100_000 || skip > raw.length) throw new Error('malformed SorobanResourcesExt');
+  return Buffer.concat([Buffer.alloc(4), raw.subarray(skip)]).toString('base64');
+}
+
+/**
  * SEP-45 §Client: simulate the verification and require the read-write footprint to touch ONLY replay-protection nonce
  * entries. A challenge that would write anything else (a token balance, wallet state…) is rejected, so that signing it can
  * never authorise more than "log in". Fail-closed: if the footprint cannot be established the challenge is rejected.
@@ -173,10 +191,20 @@ export async function checkFootprint(entries: xdr.SorobanAuthorizationEntry[], x
   const sim = await rpc('simulateTransaction', { transaction: tx.toXDR() });
   if (!sim || sim.error) throw bad(`the verification does not simulate successfully (${String(sim?.error ?? 'no result').slice(0, 80)})`);
   let keys: xdr.LedgerKey[];
-  try { keys = xdr.SorobanTransactionData.fromXDR(String(sim.transactionData), 'base64').resources().footprint().readWrite(); }
+  try { keys = xdr.SorobanTransactionData.fromXDR(normaliseSorobanData(String(sim.transactionData)), 'base64').resources().footprint().readWrite(); }
   catch (c) { throw bad('could not read the simulated footprint', c); }
+  // Allowed read-write entries (observed against a live anchor + passkey wallet, and the spec's "optionally the instance key"):
+  //   - replay-protection nonces;  - the web_auth contract's OWN instance entry (rent/TTL bump);
+  //   - contract CODE entries (immutable: the host can only extend their TTL).
+  // Anything else (a token balance, wallet storage, another contract's data…) is rejected.
   for (const k of keys) {
-    const isNonce = k.switch().name === 'contractData' && k.contractData().key().switch().name === 'scvLedgerKeyNonce';
-    if (!isNonce) throw bad('the verification would write state other than replay-protection nonces');
+    const sw = k.switch().name;
+    if (sw === 'contractCode') continue;
+    if (sw === 'contractData') {
+      const cd = k.contractData(), keySw = cd.key().switch().name;
+      if (keySw === 'scvLedgerKeyNonce') continue;
+      if (keySw === 'scvLedgerKeyContractInstance' && Address.fromScAddress(cd.contract()).toString() === x.webAuthContractId) continue;
+    }
+    throw bad('the verification would write state other than replay-protection nonces');
   }
 }

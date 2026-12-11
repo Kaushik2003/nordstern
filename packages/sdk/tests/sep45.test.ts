@@ -26,7 +26,7 @@ function rawEntry(address: string, args: Args, o: { contract?: string; fn?: stri
 interface Knobs {
   // challenge construction
   args?: (a: Args, who: 'server' | 'client') => Args; server?: Keypair; signServerWith?: Keypair; serverUnsigned?: boolean; clientPresigned?: boolean;
-  latest?: number; sim?: 'ok' | 'error' | 'extra-write' | 'garbage' | 'rpc-error' | 'no-footprint-key'; noRpc?: boolean;
+  latest?: number; sim?: 'ok' | 'live-shape' | 'other-instance' | 'error' | 'extra-write' | 'garbage' | 'rpc-error' | 'no-footprint-key'; noRpc?: boolean;
   contract?: string; fn?: string; sub?: boolean; extra?: 'third' | 'none' | 'garbage' | 'camel'; tomlSep45?: boolean; postStatus?: number; tokenSub?: (c: string) => string;
 }
 function world(k: Knobs = {}) {
@@ -41,6 +41,8 @@ function world(k: Knobs = {}) {
         if (k.sim === 'garbage') return json(200, { result: { transactionData: 'AAAA' } });
         const nonceKey = (n: string) => xdr.LedgerKey.contractData(new xdr.LedgerKeyContractData({ contract: new Address(WEB_AUTH).toScAddress(), key: xdr.ScVal.scvLedgerKeyNonce(new xdr.ScNonceKey({ nonce: xdr.Int64.fromString(n) })), durability: xdr.ContractDataDurability.temporary() }));
         const rw = [nonceKey('1'), nonceKey('2')];
+        if (k.sim === 'live-shape') { rw.push(xdr.LedgerKey.contractData(new xdr.LedgerKeyContractData({ contract: new Address(WEB_AUTH).toScAddress(), key: xdr.ScVal.scvLedgerKeyContractInstance(), durability: xdr.ContractDataDurability.persistent() })), xdr.LedgerKey.contractCode(new xdr.LedgerKeyContractCode({ hash: Buffer.alloc(32, 3) }))); }
+        if (k.sim === 'other-instance') rw.push(xdr.LedgerKey.contractData(new xdr.LedgerKeyContractData({ contract: new Address(OTHER_CONTRACT).toScAddress(), key: xdr.ScVal.scvLedgerKeyContractInstance(), durability: xdr.ContractDataDurability.persistent() })));
         if (k.sim === 'extra-write') rw.push(xdr.LedgerKey.contractData(new xdr.LedgerKeyContractData({ contract: new Address(WEB_AUTH).toScAddress(), key: xdr.ScVal.scvSymbol('Balance'), durability: xdr.ContractDataDurability.persistent() })));
         const data = new xdr.SorobanTransactionData({ ext: new (xdr.ExtensionPoint as any)(0), resources: new xdr.SorobanResources({ footprint: new xdr.LedgerFootprint({ readOnly: [], readWrite: rw }), instructions: 1, readBytes: 0, writeBytes: 0 }), resourceFee: xdr.Int64.fromString('1') });
         return json(200, { result: { transactionData: data.toXDR('base64') } });
@@ -258,6 +260,22 @@ describe('chain checks the spec requires: authorization expiry and footprint', (
   it('no sorobanRpcUrl configured (mainnet default) → SEP-45 login is refused, not unchecked', async () => {
     const { ns } = setup({ noRpc: true }); const cw = contractWallet();
     await expect(ns.sessions.open({ anchorId: 'acme', wallet: cw.wallet })).rejects.toBeInstanceOf(InvalidParameterError); expect(cw.seen).toHaveLength(0);
+  });
+  it('the footprint a REAL anchor + passkey wallet produces (nonces + the web_auth instance + contract code) is accepted', async () => {
+    const { ns } = setup({ sim: 'live-shape' }); const cw = contractWallet();
+    expect((await ns.sessions.open({ anchorId: 'acme', wallet: cw.wallet })).authMethod).toBe('sep45');
+  });
+  it("writing ANOTHER contract's instance is rejected (only the web_auth contract's own instance is tolerated)", async () => {
+    const { ns, posted } = setup({ sim: 'other-instance' });
+    expect(await reason(ns.sessions.open({ anchorId: 'acme', wallet: contractWallet().wallet }))).toBe('invalid_challenge'); expect(posted).toHaveLength(0);
+  });
+  it('current networks return SorobanTransactionData ext v1 (archived entries): normalised, malformed rejected', async () => {
+    const { normaliseSorobanData } = await import('../src/sep45.js');
+    const v1 = Buffer.concat([Buffer.from([0, 0, 0, 1]), Buffer.from([0, 0, 0, 2]), Buffer.alloc(8, 7), Buffer.from('REST')]);
+    expect(Buffer.from(normaliseSorobanData(v1.toString('base64')), 'base64').toString('hex')).toBe('00000000' + Buffer.from('REST').toString('hex'));
+    expect(() => normaliseSorobanData(Buffer.from([0, 0, 0, 9, 0, 0, 0, 0]).toString('base64'))).toThrow(/unsupported/);
+    expect(() => normaliseSorobanData(Buffer.from([0, 0, 0, 1, 0, 0, 0, 9, 1, 2]).toString('base64'))).toThrow(/malformed/);
+    expect(() => normaliseSorobanData('AAAA')).toThrow();
   });
   it('the happy path passes both checks (and simulates exactly once, with the signed entries)', async () => {
     const { ns } = setup(); const cw = contractWallet();

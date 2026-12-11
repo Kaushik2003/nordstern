@@ -4,7 +4,7 @@ import { useEffect } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
-  LayoutGrid, Zap, Landmark, Activity, User, LifeBuoy, BookOpen,
+  LayoutGrid, Zap, Landmark, Activity, User, LifeBuoy, BookOpen, Globe2,
   Search, Bell, ChevronRight,
 } from 'lucide-react';
 import { useCustomer } from '@/components/customer-context';
@@ -19,6 +19,7 @@ const NAV = [
   { href: '/home', label: 'Home', icon: LayoutGrid },
   { href: '/buy', label: 'Buy', icon: Zap },
   { href: '/sell', label: 'Sell', icon: Landmark },
+  { href: '/pay', label: 'Pay abroad', icon: Globe2 },
   { href: '/transactions', label: 'Activity', icon: Activity },
 ];
 

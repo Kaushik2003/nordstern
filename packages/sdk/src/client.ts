@@ -10,6 +10,7 @@ import { QuotesResource } from './quotes.js';
 import { Sep24Api } from './sep24.js';
 import { TransactionsResource } from './transactions.js';
 import { SessionsResource } from './sessions.js';
+import { QrPayClient, type QrPayClientOptions } from './qrpay/client.js';
 
 /**
  * Entry point. `network` defaults to `testnet`; the aggregator URL is configurable and the
@@ -29,9 +30,12 @@ export class Nordstern {
   readonly deposits: DepositsResource;
   readonly withdrawals: WithdrawalsResource;
   readonly transactions: TransactionsResource;
+  /** International QR payments (testnet, classic wallets): `ns.qrPay({ baseUrl, token })`. A separate capability from deposits/withdrawals. */
+  readonly qrPay: (options: QrPayClientOptions) => QrPayClient;
 
   constructor(options: ClientOptions = {}) {
     this.config = Object.freeze(resolveConfig(options));
+    this.qrPay = (o) => new QrPayClient({ fetch: options.fetch, timeoutMs: options.timeoutMs, allowInsecureHttp: options.allowInsecureHttp, now: options.now, sleep: options.sleep, ...o });
     const httpFor = (baseUrl: string) => new HttpClient({
       baseUrl, fetch: options.fetch, timeoutMs: options.timeoutMs, maxRetries: options.maxRetries, allowInsecureHttp: options.allowInsecureHttp, sleep: options.sleep,
     });

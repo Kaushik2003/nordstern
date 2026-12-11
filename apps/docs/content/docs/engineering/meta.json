@@ -18,6 +18,7 @@
     "ports-and-services",
     "money-flow",
     "price-oracle-and-rate-lock",
-    "passkey-wallets"
+    "passkey-wallets",
+    "qr-payments"
   ]
 }

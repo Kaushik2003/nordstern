@@ -101,6 +101,7 @@ export async function ensurePayer(o: { customerId: string; address: string; kycP
 function mapProviderError(e: unknown): ServiceError {
   if (e instanceof ServiceError) return e;
   if (e instanceof ProviderRateLimitedError) return new ServiceError('rate_limited', 'The payment provider is busy. Try again shortly.', e.retryAfterSec);
+  if (e instanceof ProviderRejectedError && e.code === 'NATIONALITY_REQUIRED') return new ServiceError('kyc_pending', 'Your identity check is still being processed. Try again in a few seconds.');
   if (e instanceof ProviderRejectedError) return new ServiceError(e.code === 'WALLET_TAKEN' ? 'wallet_in_use' : e.code === 'NATIONALITY_REQUIRED' ? 'kyc_pending' : (e.code ?? 'rejected').toLowerCase(), short(e.message));
   if (e instanceof ProviderAuthError) return new ServiceError('provider_misconfigured', 'The payment provider is not configured correctly.');
   if (e instanceof ProviderUnknownError) return new ServiceError('provider_unavailable', 'The payment provider is unavailable. Nothing was charged.');

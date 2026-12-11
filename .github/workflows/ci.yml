@@ -163,6 +163,13 @@ jobs:
       - name: The anchor-client SEP-45 copy must match the SDK source (single source of validation)
         if: matrix.workspace == 'packages/sdk'
         run: node packages/sdk/scripts/sync-sep45.mjs --check
+      - name: The SDK and anchor-client QR-payment validators must match the server source (generated copies)
+        if: matrix.workspace == 'packages/sdk'
+        run: node packages/sdk/scripts/sync-qrpay-validator.mjs --check
+      - name: Gaian G0 tooling (signing, XDR analysis, testnet guard) offline tests
+        if: matrix.workspace == 'anchor-template/business-server'
+        working-directory: anchor-template/business-server
+        run: npm run test:gaian-tools
       - name: Run tests
         working-directory: ${{ matrix.workspace }}
         env:

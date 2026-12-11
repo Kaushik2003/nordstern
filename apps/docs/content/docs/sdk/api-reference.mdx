@@ -240,3 +240,25 @@ See [Errors](/sdk/errors) for meaning and handling.
 | `TransactionStateError`, `PaymentFailedError`, `OutcomeUnknownError`, `DuplicatePaymentError` | Payments |
 | `errorFromResponse(status, body, ctx, retryAfterMs?)` | Maps a server response to a typed error |
 | types `ErrorCode`, `ErrorContext`, `AuthFailureReason` | |
+
+## International QR payments (`ns.qrPay`)
+
+A capability **separate** from deposits and withdrawals: pay a foreign QR code (Vietnam, Philippines, Brazil, …) with USDC from a **classic (G…) wallet**. **Stellar testnet only.**
+`ns.qrPay({ baseUrl, token })` returns a `QrPayClient` for an anchor's customer API (`baseUrl` is the anchor's `/biz` root; `token` is the customer's bearer token, sent only to `baseUrl`).
+Provider credentials and HMAC signing live on the anchor's server and never reach the SDK. See the [QR payments guide](/engineering/qr-payments).
+
+```ts
+const pay = ns.qrPay({ baseUrl: 'https://acme.example.com/biz', token });
+const qr = await pay.parse(qrText);                                  // recipient, bank, corridor
+const p = await pay.create({ qr: qrText, fiatAmount: 50000, country: qr.country, payerAddress });   // quote + order; NEVER auto-retried
+// show p.usdcAmount (exact), p.destination, p.fees, p.payBy / p.remainingSec to the customer…
+const sent = await pay.approve(p, wallet);                           // validate → wallet signs → re-validate → submit
+const done = await pay.track(sent.id, { onUpdate: console.log });    // polling; webhooks are never needed
+```
+
+- `QrPayClient` methods: `config()`, `profile()`, `setProfile(address, kyc?)`, `parse(qr, country?)`, `create(input)`, `get(id)`, `list()`, `refresh(id)`, `approve(payment, wallet, options?)`, `track(id, options?)`.
+- `approve` re-validates the provider-built transaction **before** the wallet is asked to sign (payer, pinned USDC issuer, destination, exact 7-decimal amount, text memo, fee cap, time bounds, and the time left against `minSigningSec`) and the **signed** transaction before submission (same body hash, valid signature). A failure throws `TransactionStateError` and nothing is signed or submitted. Wallet refusal throws `WalletRejectedError`.
+- The USDC issuer is **pinned in the client** (`QRPAY_TESTNET_USDC_ISSUER`); the server cannot change it. `QRPAY_TESTNET_PASSPHRASE` is the only network.
+- `QrPayment.fundsAtRisk` is true when funds left the wallet but the transfer did not complete: they **may not be recoverable** and no refund is promised.
+- `QrPaymentState` is one of `order_requested`, `order_unknown`, `awaiting_payment`, `submitting`, `submitted`, `submit_unknown`, `onchain_confirmed`, `verifying`, `processing`, `completed`, `failed_unpaid`, `expired_unpaid`, `rejected`, `needs_review`, `resolved`. `QRPAY_TERMINAL_STATES` / `isTerminalQrPayment(state)` list the end states (`needs_review` waits for an operator).
+- Types: `QrPayClientOptions`, `QrPayment`, `QrPayConfig`, `QrCorridor`, `QrDetails`, `QrKycForm` (sandbox identity form), `ApproveOptions`, `TrackOptions`. `TxValidationError` is the validator's error type.

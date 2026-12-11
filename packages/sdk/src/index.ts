@@ -21,3 +21,5 @@ export { SEP24_STATUSES, TERMINAL_STATUSES, isTerminalStatus } from './transacti
 export type { GetOptions, WatchOptions, TxRef } from './transactions.js';
 export { phaseOf } from './phase.js';
 export type { Phase } from './phase.js';
+export { QrPayClient, QRPAY_TERMINAL_STATES, QRPAY_TESTNET_USDC_ISSUER, QRPAY_TESTNET_PASSPHRASE, isTerminalQrPayment, TxValidationError } from './qrpay/client.js';
+export type { QrPayClientOptions, QrPayment, QrPaymentState, QrPayConfig, QrCorridor, QrDetails, QrKycForm, ApproveOptions, TrackOptions } from './qrpay/client.js';

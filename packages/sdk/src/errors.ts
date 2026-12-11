@@ -135,7 +135,9 @@ export function errorFromResponse(
   const raw = b?.error ?? (typeof b?.title === 'string' ? { message: b.title.slice(0, 200), details: b.extras?.result_codes } : undefined);
   // Aggregator: {error:{code,message,details}}. SEP servers: {error:"text"}.
   const e = (typeof raw === 'string' ? { message: raw.slice(0, 200) } : raw) as { code?: unknown; message?: unknown; details?: unknown } | undefined;
-  const apiCode = typeof e?.code === 'string' ? e.code : undefined;
+  // Aggregator: {error:{code}}. Business-server customer APIs: {error:"text", code:"…"} (top-level code).
+  const topCode = (body as { code?: unknown } | null)?.code;
+  const apiCode = typeof e?.code === 'string' ? e.code : typeof topCode === 'string' ? topCode : undefined;
   const message = typeof e?.message === 'string' && e.message ? e.message : `Request failed with HTTP ${status}`;
   const context: ErrorContext = { ...ctx, status, apiCode, ...(e?.details !== undefined ? { details: e.details } : {}) };
   if (apiCode === 'amount_out_of_limits') return new AmountOutOfLimitsError(message, { context });

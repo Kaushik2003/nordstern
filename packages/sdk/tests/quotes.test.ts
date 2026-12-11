@@ -151,3 +151,68 @@ describe('quotes.get', () => {
     expect((await ns.quotes.get('11111111-1111-4111-8111-111111111111')).expired).toBe(true);
   });
 });
+
+// ─── R6: advisory price-oracle metadata + unavailable anchors ─────────────────────────
+describe('quotes — advisory reference/guard (never trusted, never used to rank or price)', () => {
+  const REF = { source: 'reflector', role: 'reference_only', referenceNetwork: 'mainnet', anchorNetwork: 'testnet', inrPerUsdc: '92.727511', asOf: '2026-12-11T10:00:00.000Z', ageSeconds: 90 };
+  const GUARD = { status: 'warn', mode: 'advisory', blocked: false, deviationBps: 120, depegBps: 4, reasons: ['deviation_warn'] };
+  const withMeta = (meta: Record<string, unknown>, o: Record<string, unknown> = {}) => buyQuote({ ...o, rate: { inrPerUnit: '90', source: 'anchor:x', ...meta } });
+
+  it('exposes a validated reference (asOf as a Date) and guard on the quote', async () => {
+    const { ns } = mockClient(() => ok([withMeta({ reference: REF, guard: GUARD })]));
+    const [q] = await ns.quotes.compare(buyRequest());
+    expect(q!.rate.inrPerUnit).toBe('90');                                           // the ANCHOR's rate, untouched by the reference
+    expect(q!.rate.reference).toEqual({ ...REF, asOf: new Date('2026-12-11T10:00:00.000Z') });
+    expect(q!.rate.guard).toEqual(GUARD);
+  });
+  it('is absent when the anchor sends none (unchanged shape for existing callers)', async () => {
+    const { ns } = mockClient(() => ok([buyQuote()]));
+    const [q] = await ns.quotes.compare(buyRequest());
+    expect(q!.rate).not.toHaveProperty('reference'); expect(q!.rate).not.toHaveProperty('guard');
+  });
+  it.each([
+    ['reference role', { reference: { ...REF, role: 'executable' } }], ['reference rate format', { reference: { ...REF, inrPerUsdc: '1e9' } }],
+    ['reference date', { reference: { ...REF, asOf: 'soon' } }], ['guard status', { guard: { ...GUARD, status: 'great' } }],
+    ['guard reasons', { guard: { ...GUARD, reasons: [{ code: 'x' }] } }], ['inconsistent blocked claim', { guard: { ...GUARD, blocked: true } }],
+    ['hostile types', { reference: 'DROP TABLE', guard: 42 }],
+  ])('drops malformed advisory metadata (%s) but still serves the quote', async (_n, meta) => {
+    const { ns } = mockClient(() => ok([withMeta(meta)]));
+    const [q] = await ns.quotes.compare(buyRequest());
+    expect(q).toBeDefined(); expect(q!.rate.inrPerUnit).toBe('90');
+    expect(JSON.stringify(q!.rate)).not.toMatch(/DROP TABLE|executable|great/);
+  });
+  it('NEVER influences ranking: a glowing reference on the worse quote does not lift it', async () => {
+    const a = buyQuote({ id: U(1), anchorId: 'a', receive: usdcLeg('11.1111111'), fee: usdcLeg('0.0000000'), rate: { inrPerUnit: '90', source: 'x' } });
+    const b = buyQuote({ id: U(2), anchorId: 'b', receive: usdcLeg('10.0000000'), fee: usdcLeg('0.0000000'), rate: { inrPerUnit: '100', source: 'x', reference: REF, guard: { ...GUARD, status: 'ok', deviationBps: 0 } } });
+    const { ns } = mockClient(() => ok([b, a]));
+    expect((await ns.quotes.compare(buyRequest())).map((q) => q.anchorId)).toEqual(['a', 'b']);
+  });
+  it('a quote whose guard says it is BLOCKING new orders is never offered, and is reported as unavailable', async () => {
+    const blocked = withMeta({ guard: { status: 'block', mode: 'enforce', blocked: true, deviationBps: 900, depegBps: 1, reasons: [] } }, { id: U(3), anchorId: 'paused', anchorName: 'Paused Anchor' });
+    const fine = buyQuote({ id: U(4), anchorId: 'fine' });
+    const { ns } = mockClient(() => ok([blocked, fine]));
+    const r = await ns.quotes.compareDetailed(buyRequest());
+    expect(r.quotes.map((q) => q.anchorId)).toEqual(['fine']);
+    expect(r.unavailable).toEqual([{ anchorId: 'paused', anchorName: 'Paused Anchor', reason: 'price_check_pause' }]);
+    expect((await ns.quotes.compare(buyRequest())).map((q) => q.anchorId)).toEqual(['fine']);     // compare() keeps its shape
+  });
+});
+
+describe('quotes.compareDetailed — unavailable anchors are explicit', () => {
+  it('relays the aggregator\'s unavailable list', async () => {
+    const un = [{ anchorId: 'down', anchorName: 'Down Anchor', reason: 'rate_unavailable' }];
+    const { ns } = mockClient(() => json(200, { network: 'testnet', quotes: [buyQuote()], unavailable: un }));
+    expect((await ns.quotes.compareDetailed(buyRequest())).unavailable).toEqual(un);
+  });
+  it('is [] when the server sends none or sends garbage (it never breaks the quotes)', async () => {
+    for (const unavailable of [undefined, 'x', [{ anchorId: 'BAD ID', anchorName: 'x', reason: 'rate_unavailable' }], [{ anchorId: 'a', anchorName: 'x', reason: 'because' }]]) {
+      const { ns } = mockClient(() => json(200, { network: 'testnet', quotes: [buyQuote()], ...(unavailable === undefined ? {} : { unavailable }) }));
+      const r = await ns.quotes.compareDetailed(buyRequest());
+      expect(r.unavailable).toEqual([]); expect(r.quotes).toHaveLength(1);
+    }
+  });
+  it('503 rate_unavailable from the aggregator surfaces as a service-unavailable error (no invented quote)', async () => {
+    const { ns } = mockClient(() => json(503, { error: { code: 'rate_unavailable', message: 'No eligible anchor could supply a rate right now' } }));
+    await expect(ns.quotes.compare(buyRequest())).rejects.toMatchObject({ name: expect.stringMatching(/ServiceUnavailable/) });
+  });
+});

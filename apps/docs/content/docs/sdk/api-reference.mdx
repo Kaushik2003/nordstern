@@ -55,6 +55,7 @@ interface Limits { min: string | null; max: string | null; source: 'anchor' | 'r
 | Method | Returns |
 |---|---|
 | `compare(req: QuoteRequest, opts?: CompareOptions)` | `Promise<Quote[]>`, best first, expired dropped |
+| `compareDetailed(req: QuoteRequest, opts?: CompareOptions)` | `Promise<QuoteComparison>`: the same `quotes` plus the eligible anchors that could not be quoted (`unavailable`) |
 | `get(id, { signal }?)` | `Promise<Omit<Quote,'rank'> & { expired: boolean }>` |
 
 ```ts
@@ -65,10 +66,25 @@ interface CompareOptions { requireKnownLimits?: boolean }
 interface Quote {
   id: string; side: 'buy' | 'sell'; anchorId: string; anchorName: string;
   indicative: true; pay: Money; receive: Money; fee: Money;         // fee is in the asset and already deducted from `receive`
-  rate: { inrPerUnit: string; source: string }; limits: Limits;
+  rate: { inrPerUnit: string; source: string; reference?: QuoteReference; guard?: QuoteGuard }; limits: Limits;
   settlementEstimateMinutes: number; expiresAt: Date; rank: number;
 }
+
+// Advisory price-oracle context (R6). Reported by the anchor; the aggregator and SDK re-validate the SHAPE, never the content,
+// and NEVER price or rank from it. Malformed metadata is dropped (the quote is still served).
+interface QuoteReference {                                           // independent market data, e.g. Reflector (read-only)
+  source: 'reflector'; role: 'reference_only'; referenceNetwork: 'mainnet' | 'testnet'; anchorNetwork: 'mainnet' | 'testnet';
+  inrPerUsdc: string; asOf: Date; ageSeconds: number;
+}
+interface QuoteGuard {                                               // how the anchor's own rate compared with the reference
+  status: 'ok' | 'warn' | 'block' | 'degraded' | 'off' | 'not_applicable'; mode: 'off' | 'advisory' | 'enforce';
+  blocked: boolean; deviationBps: number | null; depegBps: number | null; reasons: string[];
+}
+interface UnavailableAnchor { anchorId: string; anchorName: string; reason: 'rate_unavailable' | 'price_check_pause' }
+interface QuoteComparison { quotes: Quote[]; unavailable: UnavailableAnchor[] }
 ```
+
+`reference`/`guard` are **context, not a price**: the quote's `rate.inrPerUnit` is what the anchor will use. A quote whose `guard.blocked` is true (the anchor is refusing new orders in `enforce` mode) is never returned; that anchor appears in `unavailable` as `price_check_pause`. A testnet anchor may carry a **mainnet** reference (`referenceNetwork !== anchorNetwork`): label it as such in any UI.
 
 ## `ns.sessions`
 

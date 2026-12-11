@@ -7,7 +7,7 @@ export { isKnownFiat, knownFiatCodes } from './currency.js';
 export * from './config.js';
 export { Nordstern } from './client.js';
 export type { Anchor, AnchorAsset, Limits, ListAnchorsOptions } from './anchors.js';
-export type { Quote, QuoteRequest, CompareOptions } from './quotes.js';
+export type { Quote, QuoteRequest, CompareOptions, QuoteReference, QuoteGuard, QuoteComparison, UnavailableAnchor } from './quotes.js';
 export type { WalletAdapter } from './wallet.js';
 export { Session } from './sessions.js';
 export type { OpenSessionOptions } from './sessions.js';

@@ -14,8 +14,13 @@ import fs from 'node:fs';
 import { makeClient } from './hmac.mjs';
 import { analyseXdr } from './xdr.mjs';
 
+// Optional: load the repo-root .env (git-ignored) without printing anything. Real environment variables win.
+try {
+  const envFile = new URL('../../../../.env', import.meta.url);
+  for (const line of fs.readFileSync(envFile, 'utf8').split('\n')) { const m = /^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/.exec(line); if (m && !(m[1] in process.env)) process.env[m[1]] = m[2].replace(/^(['"])(.*)\1$/, '$2'); }
+} catch { /* no .env: rely on the environment */ }
 const arg = (n, d) => { const i = process.argv.indexOf(`--${n}`); return i < 0 ? d : (process.argv[i + 1]?.startsWith('--') || process.argv[i + 1] === undefined ? true : process.argv[i + 1]); };
-const stage = Number(arg('stage', 0)); const apiKey = process.env.GAIAN_API_KEY, secret = process.env.GAIAN_API_SECRET;
+const stage = Number(arg('stage', 0)); const apiKey = process.env.GAIAN_API_KEY, secret = process.env.GAIAN_API_SECRET || process.env.GAIAN_SECRET_KEY;
 const baseUrl = (process.env.GAIAN_BASE_URL || 'https://sandbox.gaian.network').replace(/\/$/, '');
 const VIETQR_SAMPLE = '00020101021238600010A00000072701300006970407011697040000000000180208QRIBFTTA53037045802VN63047A5B';   // from Gaian's docs
 if (!apiKey || !secret) { console.error('Set GAIAN_API_KEY and GAIAN_API_SECRET in the environment (never in the repo).'); process.exit(2); }

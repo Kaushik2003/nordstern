@@ -137,18 +137,60 @@ jobs:
         working-directory: packages/sdk/examples/nextjs
         run: npm run typecheck
 
+  # Automated tests. The SDK suite is pure; the aggregator and business-server suites start REAL Postgres containers via
+  # Testcontainers (money-flow invariants run against real SQL, not mocks), which needs Docker: provided on ubuntu-latest.
+  # The relayer gateway has its own node:test suite (no dependencies).
+  tests:
+    name: tests (${{ matrix.workspace }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        workspace:
+          - packages/sdk
+          - anchor-template/aggregator-service
+          - anchor-template/business-server
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup + install
+        uses: ./.github/actions/setup
+        with:
+          workspace: ${{ matrix.workspace }}
+      - name: Pre-pull the Postgres image used by Testcontainers
+        if: matrix.workspace != 'packages/sdk'
+        run: docker pull postgres:15
+      - name: Run tests
+        working-directory: ${{ matrix.workspace }}
+        env:
+          CI: 'true'
+          TESTCONTAINERS_RYUK_DISABLED: 'false'
+        run: npm test
+
+  relayer-gateway:
+    name: relayer-gateway
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Gateway tests (ticket auth, spoof-proof IP, rate limits)
+        working-directory: infrastructure/relayer
+        run: node --test gateway.test.mjs
+
   # Single required check for branch protection. Green only if every blocking
   # matrix leg passed (apps/docs, being continue-on-error, cannot fail this).
   ci-required:
     name: ci-required
     if: always()
-    needs: [quality, platform-consoles, sdk-example]
+    needs: [quality, platform-consoles, sdk-example, tests, relayer-gateway]
     runs-on: ubuntu-latest
     steps:
       - name: Gate on results
         run: |
-          echo "quality: ${{ needs.quality.result }} | platform-consoles: ${{ needs.platform-consoles.result }} | sdk-example: ${{ needs.sdk-example.result }}"
-          if [ "${{ needs.quality.result }}" != "success" ] || [ "${{ needs.platform-consoles.result }}" != "success" ] || [ "${{ needs.sdk-example.result }}" != "success" ]; then
+          echo "quality: ${{ needs.quality.result }} | platform-consoles: ${{ needs.platform-consoles.result }} | sdk-example: ${{ needs.sdk-example.result }} | tests: ${{ needs.tests.result }} | relayer-gateway: ${{ needs.relayer-gateway.result }}"
+          if [ "${{ needs.quality.result }}" != "success" ] || [ "${{ needs.platform-consoles.result }}" != "success" ] || [ "${{ needs.sdk-example.result }}" != "success" ] || [ "${{ needs.tests.result }}" != "success" ] || [ "${{ needs.relayer-gateway.result }}" != "success" ]; then
             echo "::error::CI gate failed"
             exit 1
           fi

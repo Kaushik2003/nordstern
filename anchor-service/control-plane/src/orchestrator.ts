@@ -13,7 +13,7 @@ import { readAnchorSecrets } from './secrets.js';
 
 const docker = new Docker(); // uses /var/run/docker.sock
 
-const AP_IMAGE   = process.env.AP_IMAGE   ?? 'stellar/anchor-platform:latest';
+const AP_IMAGE   = process.env.AP_IMAGE   ?? 'stellar/anchor-platform:5.0.1';
 const BIZ_IMAGE  = process.env.BIZ_IMAGE  ?? 'nordstern/business-server:dev';
 const CLIENT_IMAGE = process.env.CLIENT_IMAGE ?? 'nordstern/anchor-client:dev';
 const CONSOLE_IMAGE = process.env.CONSOLE_IMAGE ?? 'nordstern/operator-console:dev';

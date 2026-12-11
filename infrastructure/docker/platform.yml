@@ -77,7 +77,7 @@ services:
       SERVICE_SECRET: ${SERVICE_SECRET:-dev-service-to-service-secret}
       MASTER_KEK: ${MASTER_KEK:?run anchor-service/scripts/setup-base.mjs and export MASTER_KEK}
       DOCKER_NETWORK: nordstern-net
-      AP_IMAGE: stellar/anchor-platform:latest
+      AP_IMAGE: stellar/anchor-platform:5.0.1
       BIZ_IMAGE: nordstern/business-server:dev
       ANCHOR_CONFIG_DIR: /anchor-configs
       ANCHOR_CONFIG_HOST_ROOT: ${ANCHOR_CONFIG_HOST_ROOT:?run anchor-service/scripts/setup-base.mjs and export ANCHOR_CONFIG_HOST_ROOT}

@@ -1,0 +1,47 @@
+name: p0
+services:
+  db:
+    image: postgres:15
+    environment: { POSTGRES_USER: anchor, POSTGRES_PASSWORD: anchor, POSTGRES_DB: anchordb_p0 }
+    healthcheck: { test: ["CMD-SHELL","pg_isready -U anchor -d anchordb_p0"], interval: 3s, retries: 20 }
+  anchor-platform-p0:
+    image: ${AP_IMAGE}
+    command: ["-s","-p","-o"]
+    depends_on: { db: { condition: service_healthy } }
+    ports: ["8080:8080","8085:8085"]
+    volumes: ["/tmp/p0/cfg/p0:/config:ro"]
+    environment:
+      STELLAR_ANCHOR_CONFIG: /config/anchor-platform.yaml
+      SECRET_SEP10_SIGNING_SEED: REDACTED_TESTNET_SEED
+      SECRET_SEP10_JWT_SECRET: p0-sep10-jwt-secret-0123456789abcdef0123456789
+      SECRET_SEP45_JWT_SECRET: p0-sep45-jwt-secret-0123456789abcdef0123456789
+      SECRET_DATA_USERNAME: anchor
+      SECRET_DATA_PASSWORD: anchor
+      SECRET_SEP24_INTERACTIVE_URL_JWT_SECRET: p0-sep24-int-secret-0123456789abcdef0123456
+      SECRET_SEP24_MORE_INFO_URL_JWT_SECRET: p0-sep24-more-secret-0123456789abcdef0123456
+      SECRET_SEP6_MORE_INFO_URL_JWT_SECRET: p0-sep6-more-secret-0123456789abcdef01234567
+  business-server-p0:
+    image: p0-biz
+    depends_on: { db: { condition: service_healthy } }
+    ports: ["3000:3000"]
+    environment:
+      PORT: 3000
+      ANCHOR_SLUG: p0
+      PLATFORM_API_URL: http://anchor-platform-p0:8085
+      DATABASE_URL: postgres://anchor:anchor@db:5432/anchordb_p0
+      ASSET_CODE: ANCH
+      ASSET_ISSUER_PUBLIC: GC7IPBH732SBQHPGLVBQMJIOTTYH6CVLJ2O5DE4ZK34XOA2M2STMFOCF
+      TREASURY_PUBLIC: GAAZ3ESCVPEXJQXILZEIFIV4G7H3IZBPV5FZEN4BAMRZFH7QQWT2BYWB
+      TREASURY_SECRET: REDACTED_TESTNET_SEED
+      PUBLIC_BASE_URL: http://localhost:3000
+      SEP_SERVER_URL: http://anchor-platform-p0:8080
+      HORIZON_URL: https://horizon-testnet.stellar.org
+      NETWORK_PASSPHRASE: "Test SDF Network ; September 2015"
+      KYC_PROVIDER: mock
+      ALLOW_MOCK_KYC: "true"
+      DEPOSIT_PROVIDER: mock
+      PAYOUT_PROVIDER: mock
+      FEE_PROVIDER: mock-fixed
+      RATE_INR_USD: "90"
+      PRICE_GUARD_MODE: "off"
+      WITHDRAWAL_QUOTE_WINDOW_SEC: "900"

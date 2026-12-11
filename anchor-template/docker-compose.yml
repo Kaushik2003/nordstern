@@ -25,7 +25,7 @@ services:
 
   # ── Anchor Platform (official image) — SEP server + Platform API + Observer ────
   anchor-platform:
-    image: stellar/anchor-platform:latest
+    image: stellar/anchor-platform:5.0.1
     command: ["-s", "-p", "-o"]
     restart: unless-stopped
     depends_on:

@@ -104,18 +104,51 @@ jobs:
           npm run -w @nordstern/founder-console typecheck
           npm run -w @nordstern/admin-console typecheck
 
+  # The SDK example app consumes the SDK as a `file:` dependency, so it needs the SDK's dist/ first
+  # (own lockfiles, built in dependency order). `next build` generates next-env.d.ts (git-ignored), which
+  # the separate typecheck needs, so build runs before typecheck.
+  sdk-example:
+    name: sdk-example
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: |
+            packages/sdk/package-lock.json
+            packages/sdk/examples/nextjs/package-lock.json
+      - name: Install + build the SDK
+        working-directory: packages/sdk
+        run: |
+          npm ci
+          npm run build
+      - name: Install the example
+        working-directory: packages/sdk/examples/nextjs
+        run: npm ci
+      - name: Build the example (also type-checks during `next build`)
+        working-directory: packages/sdk/examples/nextjs
+        env:
+          NEXT_PUBLIC_NORDSTERN_AGGREGATOR_URL: http://127.0.0.1:8787/agg
+          NEXT_PUBLIC_NORDSTERN_HORIZON_URL: http://127.0.0.1:8787/horizon
+        run: npm run build
+      - name: Typecheck the example
+        working-directory: packages/sdk/examples/nextjs
+        run: npm run typecheck
+
   # Single required check for branch protection. Green only if every blocking
   # matrix leg passed (apps/docs, being continue-on-error, cannot fail this).
   ci-required:
     name: ci-required
     if: always()
-    needs: [quality, platform-consoles]
+    needs: [quality, platform-consoles, sdk-example]
     runs-on: ubuntu-latest
     steps:
       - name: Gate on results
         run: |
-          echo "quality: ${{ needs.quality.result }} | platform-consoles: ${{ needs.platform-consoles.result }}"
-          if [ "${{ needs.quality.result }}" != "success" ] || [ "${{ needs.platform-consoles.result }}" != "success" ]; then
+          echo "quality: ${{ needs.quality.result }} | platform-consoles: ${{ needs.platform-consoles.result }} | sdk-example: ${{ needs.sdk-example.result }}"
+          if [ "${{ needs.quality.result }}" != "success" ] || [ "${{ needs.platform-consoles.result }}" != "success" ] || [ "${{ needs.sdk-example.result }}" != "success" ]; then
             echo "::error::CI gate failed"
             exit 1
           fi

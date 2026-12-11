@@ -58,6 +58,11 @@ export interface PayOptions {
    * restart, pass the stored record to `withdrawals.recover()` before ever paying that transaction again.
    */
   onBeforeSubmit?: (record: PaymentRecord) => void | Promise<void>;
+  /**
+   * If the submit result is lost, how long this call keeps trying to settle it before returning `OutcomeUnknownError`
+   * (default 90s; `Infinity` = until the transaction can no longer be applied). Running out of time is never treated as failure.
+   */
+  resolveTimeoutMs?: number;
 }
 
 export interface TrustlineSummary { kind: 'trustline'; asset: IssuedAsset; networkFee: Money; reserveXlm: string; network: string }
@@ -140,7 +145,7 @@ export class DepositsResource {
       const spec = { source: session.account, sequence: fresh.sequence, asset, networkPassphrase: ctx.config.networkPassphrase, baseFeeStroops: ctx.config.baseFeeStroops, nowSec: Math.floor(ctx.now() / 1000) };
       const tx = verifyTrustlineTx(buildTrustlineTx(spec).toXDR(), spec);
       entry.hash = tx.hash().toString('hex'); entry.maxTimeSec = Number(tx.timeBounds!.maxTime);
-      return payments.signAndSubmit(tx, session.account, opts.wallet, opts.signal);
+      return payments.signAndSubmit(tx, session.account, opts.wallet, { signal: opts.signal });
       });
       return { status: 'added', ...receipt };
     } catch (e) {
@@ -179,7 +184,7 @@ export class WithdrawalsResource {
   }
 
   /** Re-establish the outcome of a payment whose result was unknown. Never submits anything. */
-  async recheck(session: Session, transactionId: string, opts: { signal?: AbortSignal } = {}): Promise<PaymentReceipt> {
+  async recheck(session: Session, transactionId: string, opts: { signal?: AbortSignal; timeoutMs?: number } = {}): Promise<PaymentReceipt> {
     const { ctx, ledger, payments } = this.flows;
     const key = `pay|${ctx.config.network}|${session.anchorId}|${session.account}|${transactionId}`;
     const e = ledger.get(key);
@@ -188,7 +193,7 @@ export class WithdrawalsResource {
     if (e.state === 'in_progress' && e.promise) return raceAbort(e.promise, opts.signal);
     if (e.state !== 'unknown' || !e.hash || !e.maxTimeSec) throw new InvalidParameterError('There is nothing to re-check for that transaction');
     try {
-      const r = await payments.resolve(e.hash, e.maxTimeSec, opts.signal);
+      const r = await payments.resolve(e.hash, e.maxTimeSec, opts.signal, { untilDeadline: true, softLimitMs: opts.timeoutMs });
       e.state = 'confirmed'; e.receipt = r; return r;
     } catch (err) {
       if (err instanceof PaymentFailedError) ledger.delete(key);       // definitively did not happen: a new attempt is allowed
@@ -202,7 +207,7 @@ export class WithdrawalsResource {
    * (then paying again is allowed) or `OutcomeUnknownError` if it still cannot be established (do not pay).
    * It also re-arms this instance's duplicate guard for that transaction. Never submits anything.
    */
-  async recover(session: Session, record: PaymentRecord, opts: { signal?: AbortSignal } = {}): Promise<PaymentReceipt> {
+  async recover(session: Session, record: PaymentRecord, opts: { signal?: AbortSignal; timeoutMs?: number } = {}): Promise<PaymentReceipt> {
     const { ctx, ledger } = this.flows;
     const r = record as Partial<PaymentRecord> | undefined;
     if (!r || r.v !== 1 || typeof r.hash !== 'string' || !/^[0-9a-f]{64}$/.test(r.hash) || typeof r.anchorTransactionId !== 'string' || !ID.test(r.anchorTransactionId)
@@ -278,7 +283,7 @@ export class WithdrawalsResource {
       v: 1, hash: entry.hash, anchorId: session.anchorId, anchorTransactionId: target.id, account: session.account, network: ctx.config.network,
       maxTimeSec: entry.maxTimeSec, asset: formatAsset(target.asset), amount: first.amount,
     };
-    return payments.signAndSubmit(tx, session.account, opts.wallet, signal, opts.onBeforeSubmit ? () => opts.onBeforeSubmit!(record) : undefined);
+    return payments.signAndSubmit(tx, session.account, opts.wallet, { signal, resolveTimeoutMs: opts.resolveTimeoutMs, beforeSubmit: opts.onBeforeSubmit ? () => opts.onBeforeSubmit!(record) : undefined });
   }
 
   /** Validate an anchor transaction as "ready to be paid by this user for this asset". */

@@ -80,15 +80,33 @@ describe('uncertain outcomes are resolved explicitly, never guessed', () => {
     const e = await err(pay(x));
     expect(e).toBeInstanceOf(PaymentFailedError); expect(e.reason).toBe('failed_on_chain');
   });
-  it('lost response and NOT applied: only after the tx can no longer be applied is it called failed; then a fresh attempt is allowed', async () => {
+  it('lost response and NOT (yet) applied: after the soft limit the answer is UNKNOWN, never "failed" — failure is only concluded after expiry', async () => {
     const x = await sepWorld();
     x.chain.submitMode = 'http504';
     const t0 = x.clock.t;
     const e = await err(pay(x));
-    expect(e).toBeInstanceOf(PaymentFailedError); expect(e.reason).toBe('expired');
-    expect(x.clock.t - t0).toBeGreaterThan(300_000);               // it waited past maxTime + grace before concluding
+    expect(e).toBeInstanceOf(OutcomeUnknownError);                   // not PaymentFailedError: it could still be applied
+    expect(x.clock.t - t0).toBeGreaterThanOrEqual(90_000); expect(x.clock.t - t0).toBeLessThan(120_000);   // bounded by the soft limit, not the 5-minute validity
+    expect(await err(x.ns.withdrawals.recheck(x.session, 'tx1'))).toBeInstanceOf(OutcomeUnknownError);   // still before expiry: still unknown
+    x.clock.t += 300_000;                                            // the transaction's validity window passes unapplied
+    const failed = await err(x.ns.withdrawals.recheck(x.session, 'tx1'));
+    expect(failed).toBeInstanceOf(PaymentFailedError); expect(failed.reason).toBe('expired');
     x.chain.submitMode = 'ok';
-    await expect(pay(x)).resolves.toHaveProperty('hash');
+    await expect(pay(x)).resolves.toHaveProperty('hash');            // and only NOW is a fresh attempt allowed
+    expect(x.chain.submits).toHaveLength(2);
+  });
+  it('resolveTimeoutMs tunes the soft limit (Infinity = wait out the whole validity window, then conclude failure)', async () => {
+    const quick = await sepWorld();
+    quick.chain.submitMode = 'http504';
+    const t0 = quick.clock.t;
+    expect(await err(pay(quick, { resolveTimeoutMs: 5_000 }))).toBeInstanceOf(OutcomeUnknownError);
+    expect(quick.clock.t - t0).toBeLessThan(10_000);
+    const patient = await sepWorld();
+    patient.chain.submitMode = 'http504';
+    const t1 = patient.clock.t;
+    const e = await err(pay(patient, { resolveTimeoutMs: Infinity }));
+    expect(e).toBeInstanceOf(PaymentFailedError); expect(e.reason).toBe('expired');
+    expect(patient.clock.t - t1).toBeGreaterThan(300_000);
   });
   it('if lookups themselves keep failing → OutcomeUnknownError with the hash; paying again is REFUSED until resolved', async () => {
     const x = await sepWorld();
@@ -122,6 +140,7 @@ describe('uncertain outcomes are resolved explicitly, never guessed', () => {
     x.chain.submitMode = 'drop'; x.chain.lookupFailures = 1_000_000;
     await err(pay(x));
     x.chain.lookupFailures = 0;
+    x.clock.t += 400_000;                                            // past the transaction's expiry + grace
     const e = await err(x.ns.withdrawals.recheck(x.session, 'tx1'));
     expect(e).toBeInstanceOf(PaymentFailedError); expect(e.reason).toBe('expired');
     x.chain.submitMode = 'ok';

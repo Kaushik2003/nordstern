@@ -13,6 +13,8 @@ export const TX_TIMEOUT_SEC = 300;          // a built transaction is only valid
 export const SIGN_MARGIN_MS = 20_000;       // stop waiting for the wallet this long before the tx expires
 export const RESOLVE_GRACE_MS = 30_000;     // Horizon ingestion lag allowance after the tx's maxTime
 export const RESOLVE_INTERVAL_MS = 2_000;
+/** How long one call keeps trying to settle an uncertain outcome before handing back `OutcomeUnknownError`. */
+export const RESOLVE_SOFT_LIMIT_MS = 90_000;
 
 export interface PaymentReceipt { hash: string; ledger: number }
 
@@ -154,7 +156,8 @@ export class Payments {
    * comes back, then submit. After the signed XDR leaves this function's hands the outcome is only
    * ever "confirmed", "definitely failed" or "unknown (with the hash)" — never a silent guess.
    */
-  async signAndSubmit(tx: Transaction, source: string, wallet: WalletAdapter, signal?: AbortSignal, beforeSubmit?: () => void | Promise<void>): Promise<PaymentReceipt> {
+  async signAndSubmit(tx: Transaction, source: string, wallet: WalletAdapter, o: { signal?: AbortSignal; beforeSubmit?: () => void | Promise<void>; resolveTimeoutMs?: number } = {}): Promise<PaymentReceipt> {
+    const { signal, beforeSubmit } = o;
     const { config, now } = this.ctx;
     const maxTime = Number(tx.timeBounds!.maxTime);
     const hash = tx.hash().toString('hex');
@@ -178,10 +181,10 @@ export class Payments {
         throw new PaymentFailedError('not_recorded', 'Refusing to submit: the application could not record the payment first. Nothing was sent.', { hash, cause });
       }
     }
-    return this.submit(verified, hash, maxTime, signal);
+    return this.submit(verified, hash, maxTime, signal, o.resolveTimeoutMs);
   }
 
-  async submit(signedXdr: string, hash: string, maxTimeSec: number, signal?: AbortSignal): Promise<PaymentReceipt> {
+  async submit(signedXdr: string, hash: string, maxTimeSec: number, signal?: AbortSignal, resolveTimeoutMs?: number): Promise<PaymentReceipt> {
     try {
       const r = await this.horizon.submit(signedXdr, signal);
       if (r.hash !== hash) throw new InvalidResponseError('Horizon acknowledged a different transaction hash');
@@ -203,17 +206,21 @@ export class Payments {
         });
       }
       // Timeout, dropped connection, 5xx, rate limit, abort mid-flight: we cannot know. Find out.
-      return this.resolve(hash, maxTimeSec, signal, { untilDeadline: true });
+      return this.resolve(hash, maxTimeSec, signal, { untilDeadline: true, softLimitMs: resolveTimeoutMs });
     }
   }
 
   /**
    * Find out what happened to `hash`. Returns the receipt, throws PaymentFailedError when it
    * definitively did not happen (failed on-chain, or never included and now past its expiry), or
-   * OutcomeUnknownError when it cannot be established (including caller cancellation).
+   * OutcomeUnknownError when it cannot be established (including caller cancellation, and when
+   * `softLimitMs` elapses first — so a UI is never stuck for the transaction's whole 5-minute life).
+   * "Failed" is concluded ONLY after the expiry, never because the soft limit ran out.
    */
-  async resolve(hash: string, maxTimeSec: number, signal?: AbortSignal, o: { untilDeadline: boolean } = { untilDeadline: true }): Promise<PaymentReceipt> {
+  async resolve(hash: string, maxTimeSec: number, signal?: AbortSignal, o: { untilDeadline: boolean; softLimitMs?: number } = { untilDeadline: true }): Promise<PaymentReceipt> {
     const deadline = maxTimeSec * 1000 + RESOLVE_GRACE_MS;
+    const softLimit = o.softLimitMs ?? RESOLVE_SOFT_LIMIT_MS;
+    const giveUpAt = softLimit === Infinity ? Infinity : this.ctx.now() + softLimit;
     const unknown = (cause?: unknown) => new OutcomeUnknownError(hash, `Could not confirm whether the payment happened. Do NOT pay again: check transaction ${hash} first (withdrawals.recheck).`, { cause });
     for (;;) {
       if (signal?.aborted) throw unknown(new AbortedError());
@@ -227,7 +234,8 @@ export class Payments {
         }
         // Horizon says it has no such transaction. That is only FINAL once the transaction can no longer be applied.
         if (!o.untilDeadline || this.ctx.now() > deadline) throw new PaymentFailedError('expired', 'The transaction was not included before it expired', { hash });
-      } else if (!o.untilDeadline || this.ctx.now() > deadline) {
+        if (this.ctx.now() >= giveUpAt) throw unknown();     // not found YET, and not yet expired: still possibly in flight
+      } else if (!o.untilDeadline || this.ctx.now() > deadline || this.ctx.now() >= giveUpAt) {
         throw unknown(lookupError);
       }
       try { await this.sleep(RESOLVE_INTERVAL_MS, signal); } catch (e) { throw unknown(e); }

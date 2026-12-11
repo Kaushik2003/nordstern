@@ -68,6 +68,7 @@ describe('recovering across a restart', () => {
     const x = await world();
     const { record } = await unknownPayment(x);
     x.chain.lookupFailures = 0;
+    x.clock.t += 400_000; vi.setSystemTime(x.clock.t);               // past the transaction's expiry + grace
     const y = await x.restart();
     const e = await err(y.ns.withdrawals.recover(y.session, record));
     expect(e).toBeInstanceOf(PaymentFailedError); expect(e.reason).toBe('expired');

@@ -47,6 +47,8 @@ export async function startSim(o: { port?: number; log?: boolean; newAccountsTru
   const applied = new Map<string, { ledger: number }>();
   const quotes = new Map<string, any>();
   let ledger = 5000;
+  /** Fault injection for recovery drills: `submit` drops the connection (optionally AFTER applying); `lookupFailures` makes hash lookups 503. */
+  const faults: { submit?: 'drop' | 'drop_applied'; lookupFailures: number } = { lookupFailures: 0 };
   for (const a of anchors) accounts.set(a.vault.publicKey(), { seq: 1n, native: new BigNumber(100), usdc: { balance: new BigNumber('1000000') } });
   const acct = (addr: string): Acct => {
     let a = accounts.get(addr);
@@ -242,10 +244,15 @@ export async function startSim(o: { port?: number; log?: boolean; newAccountsTru
         const am = /^\/accounts\/(G[A-Z2-7]{55})$/.exec(h);
         if (am && req.method === 'GET') return StrKey.isValidEd25519PublicKey(am[1]!) ? send(res, 200, horizonAccount(am[1]!)) : miss();
         const tm = /^\/transactions\/([0-9a-f]{64})$/.exec(h);
-        if (tm && req.method === 'GET') { const t = applied.get(tm[1]!); return t ? send(res, 200, { hash: tm[1], successful: true, ledger: t.ledger }) : miss(); }
+        if (tm && req.method === 'GET') {
+          if (faults.lookupFailures > 0) { faults.lookupFailures--; return send(res, 503, { title: 'Service Unavailable', status: 503 }); }
+          const t = applied.get(tm[1]!); return t ? send(res, 200, { hash: tm[1], successful: true, ledger: t.ledger }) : miss();
+        }
         if (h === '/transactions' && req.method === 'POST') {
           const xdr = new URLSearchParams(await readBody(req)).get('tx') ?? '';
+          if (faults.submit === 'drop') { req.socket.destroy(); return; }
           const r = applyTx(xdr);
+          if (faults.submit === 'drop_applied') { req.socket.destroy(); return; }   // it landed, but the client never hears
           return r.ok ? send(res, 200, { hash: r.hash, successful: true, ledger: applied.get(r.hash)!.ledger }) : send(res, 400, { title: 'Transaction Failed', status: 400, extras: { result_codes: r.codes } });
         }
         return miss();
@@ -261,6 +268,10 @@ export async function startSim(o: { port?: number; log?: boolean; newAccountsTru
           setStatus(t, 'pending_user_transfer_start');
         }
         return send(res, 200, `<!doctype html><meta charset=utf-8><body style="font:16px system-ui;padding:2rem"><h2>Done (simulated)</h2><p>You can close this window and return to the app.</p>`, { 'content-type': 'text/html' });
+      }
+      if (p === '/sim/fault') {
+        const q = url.searchParams; faults.submit = (q.get('submit') as 'drop' | 'drop_applied' | null) ?? undefined; faults.lookupFailures = Number(q.get('lookupFailures') ?? 0);
+        return send(res, 200, faults);
       }
       if (p === '/sim/state') return send(res, 200, { txs: [...txs.values()].map((t) => ({ id: t.id, kind: t.kind, status: t.status })), applied: applied.size });
 

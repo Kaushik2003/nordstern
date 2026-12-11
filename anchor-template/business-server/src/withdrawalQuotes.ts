@@ -41,17 +41,22 @@ export interface QuoteTerms {
  */
 export async function lockQuote(t: QuoteTerms, windowSec = WITHDRAWAL_QUOTE_WINDOW_SEC): Promise<{ quote: WithdrawalQuote; created: boolean }> {
   const a = t.audit ?? {};
+  // ON CONFLICT DO NOTHING (no target): ANY unique violation (this transaction already quoted, OR the memo is taken) is
+  // skipped rather than raised mid-race; the check below distinguishes the two.
   const ins = await pool.query(
     `INSERT INTO nordstern.withdrawal_quotes
        (transaction_id, amount_usdc, inr_per_usdc, gross_inr, fee_inr, amount_inr, rate_source, memo, expires_at,
         reference_inr_per_usdc, deviation_bps, guard_status, guard_mode, reference_as_of)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8, now() + make_interval(secs => $9), $10,$11,$12,$13,$14)
-     ON CONFLICT (transaction_id) DO NOTHING RETURNING *`,
+     ON CONFLICT DO NOTHING RETURNING *`,
     [t.transactionId, t.amountUsdc, t.inrPerUsdc, t.grossInr, t.feeInr, t.amountInr, t.rateSource, t.memo, windowSec,
      a.referenceInrPerUsdc ?? null, a.deviationBps ?? null, a.guardStatus ?? null, a.guardMode ?? null, a.referenceAsOf ?? null],
   );
   if (ins.rows[0]) return { quote: toQuote(ins.rows[0]), created: true };
-  return { quote: (await getQuote(t.transactionId))!, created: false };
+  const existing = await getQuote(t.transactionId);
+  // No row for THIS transaction although the insert was skipped: the memo belongs to a different withdrawal. Refuse (never mix payments).
+  if (!existing) throw Object.assign(new Error('withdrawal memo collision'), { code: '23505' });
+  return { quote: existing, created: false };
 }
 
 // ─── Classification (pure) ────────────────────────────────────────────────────────

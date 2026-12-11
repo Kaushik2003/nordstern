@@ -71,6 +71,11 @@ describe('the quote is immutable and unique', () => {
     expect(new Set(results.map((r) => r.quote.amountInr)).size).toBe(1);
     expect((await pool.query("SELECT count(*)::int n FROM nordstern.withdrawal_quotes WHERE transaction_id='tc'")).rows[0].n).toBe(1);
   });
+  it('a memo already used by a DIFFERENT withdrawal is refused (never silently reuses another customer\'s quote)', async () => {
+    await Q.lockQuote({ ...terms('92.00', '920.00'), transactionId: 'ta1', memo: 'SAMEMEMO' });
+    await expect(Q.lockQuote({ ...terms('92.00', '920.00'), transactionId: 'ta2', memo: 'SAMEMEMO' })).rejects.toMatchObject({ code: '23505' });
+    expect(await Q.getQuote('ta2')).toBeNull();
+  });
   it('the database itself refuses UPDATE and DELETE of agreed terms', async () => {
     await Q.lockQuote(terms('92.00', '920.00'));
     await expect(pool.query("UPDATE nordstern.withdrawal_quotes SET amount_inr='1.00' WHERE transaction_id='tq1'")).rejects.toThrow(/immutable/);

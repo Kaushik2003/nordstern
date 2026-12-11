@@ -200,3 +200,18 @@ describe('entry framing', () => {
     expect(() => decodeEntries('')).toThrow(AuthError);
   });
 });
+
+describe('flows with a contract-account session', () => {
+  it('deposits: no trustline concept (canReceive is true without touching Horizon); addTrustline refused', async () => {
+    const { ns } = setup(); const cw = contractWallet();
+    const s = await ns.sessions.open({ anchorId: 'acme', wallet: cw.wallet });
+    const asset = { kind: 'stellar', code: 'USDC', issuer: 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5' } as never;
+    expect(await ns.deposits.canReceive(s, asset)).toEqual({ accountExists: true, hasTrustline: true, authorized: true });
+    await expect(ns.deposits.addTrustline(s, asset, { wallet: cw.wallet as never })).rejects.toBeInstanceOf(InvalidParameterError);
+  });
+  it('withdrawals from a contract account are explicitly unsupported (deferred), never half-working', async () => {
+    const { ns } = setup(); const s = await ns.sessions.open({ anchorId: 'acme', wallet: contractWallet().wallet });
+    await expect(ns.withdrawals.start(s, { asset: { kind: 'stellar', code: 'USDC', issuer: 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5' } as never, amount: '1' } as never)).rejects.toBeInstanceOf(InvalidParameterError);
+    await expect(ns.withdrawals.pay(s, { id: 'abc', asset: { kind: 'stellar', code: 'USDC', issuer: 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5' } } as never, {} as never)).rejects.toBeInstanceOf(InvalidParameterError);
+  });
+});

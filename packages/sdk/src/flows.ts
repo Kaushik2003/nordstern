@@ -113,6 +113,8 @@ export class DepositsResource {
   /** Can this account receive `asset` right now? A deposit sits in `pending_trust` until it can. */
   async canReceive(session: Session, asset: IssuedAsset, signal?: AbortSignal): Promise<{ accountExists: boolean; hasTrustline: boolean; authorized: boolean }> {
     await this.api.requireSession(session, signal);
+    // A contract (C…) account holds assets as contract balances: no trustline, nothing to add, nothing to authorise.
+    if (session.authMethod === 'sep45') return { accountExists: true, hasTrustline: true, authorized: true };
     const acct = await this.flows.payments.horizon.loadAccount(session.account, signal);
     const t = acct?.trustline(asset);
     return { accountExists: !!acct, hasTrustline: !!t, authorized: t?.authorized ?? false };
@@ -123,6 +125,7 @@ export class DepositsResource {
    * Needs ~0.5 XLM of free balance for the extra reserve plus the fee.
    */
   async addTrustline(session: Session, asset: IssuedAsset, opts: { wallet: WalletAdapter; signal?: AbortSignal; approve?: (s: TrustlineSummary) => boolean | Promise<boolean> }): Promise<TrustlineResult> {
+    if (session.authMethod === 'sep45') throw new InvalidParameterError('Contract (C…) accounts have no trustlines: nothing to add');
     const { ctx, payments } = this.flows;
     const { resolved } = await this.api.requireSession(session, opts.signal);
     if (asset.kind !== 'stellar') throw new InvalidParameterError('`asset` must be an issued Stellar asset (code + issuer)');
@@ -160,7 +163,10 @@ export class WithdrawalsResource {
   private get api() { return this.flows.api; }
 
   /** Start a SEP-24 withdrawal; the user completes KYC and the payout details in the anchor's interactive page. */
-  start(session: Session, opts: StartOptions): Promise<InteractiveTransaction> { return this.api.start('withdrawal', session, opts); }
+  start(session: Session, opts: StartOptions): Promise<InteractiveTransaction> {
+    if (session.authMethod === 'sep45') return Promise.reject(new InvalidParameterError('Withdrawals from contract (C…) accounts are not supported yet; use a classic wallet'));
+    return this.api.start('withdrawal', session, opts);
+  }
 
   /**
    * Send the on-chain payment for a withdrawal that is `pending_user_transfer_start`.
@@ -175,6 +181,7 @@ export class WithdrawalsResource {
    * `OutcomeUnknownError` with the hash — do NOT pay again; call `recheck()`.
    */
   pay(session: Session, target: PayTarget, opts: PayOptions): Promise<PaymentReceipt> {
+    if (session.authMethod === 'sep45') return Promise.reject(new InvalidParameterError('Withdrawals from contract (C…) accounts are not supported yet; use a classic wallet'));
     if (!target || typeof target.id !== 'string' || !ID.test(target.id)) return Promise.reject(new InvalidParameterError('Invalid transaction id'));
     if (!target.asset || target.asset.kind !== 'stellar') return Promise.reject(new InvalidParameterError('`asset` must be an issued Stellar asset (code + issuer)'));
     if (target.kind && target.kind !== 'withdrawal') return Promise.reject(new InvalidParameterError('Only withdrawals are paid by the user; this is a deposit'));

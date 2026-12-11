@@ -243,6 +243,18 @@ describe('expiry: AP 5.x leaves the CLIENT entry at 0 for the wallet to set (fou
   it('a signed client entry of 0 is rejected (strict post-signing check)', async () => { const [c, s] = mk(); await expect(checkExpiry([withExp(c!, 0), s!], rpc)).rejects.toThrow(/expired/); });
 });
 
+describe('the SIGNED client entry is held to the same expiry window (a wallet or a tampered path cannot widen or zero it)', () => {
+  const setExp = (n: number) => (signed: xdr.SorobanAuthorizationEntry) => { signed.credentials().address().signatureExpirationLedger(n); return signed; };
+  it.each([[0, 'zero (never valid)'], [2_000_000, 'already expired'], [9_000_000, 'implausibly far']])('exp %s (%s) is rejected and nothing is posted', async (n) => {
+    const { ns, posted } = setup(); const cw = contractWallet({ transform: setExp(n) });
+    expect(await reason(ns.sessions.open({ anchorId: 'acme', wallet: cw.wallet }))).toBe('invalid_challenge'); expect(posted).toHaveLength(0);
+  });
+  it('an in-window signed entry still logs in (control)', async () => {
+    const { ns, posted } = setup(); const cw = contractWallet({ transform: setExp(3_000_050) });
+    await ns.sessions.open({ anchorId: 'acme', wallet: cw.wallet }); expect(posted).toHaveLength(1);
+  });
+});
+
 describe('chain checks the spec requires: authorization expiry and footprint', () => {
   it('server entries that expire too soon (or already did) are rejected before the wallet is asked', async () => {
     for (const latest of [3_000_000, 3_000_001, 3_100_000]) {

@@ -1,0 +1,58 @@
+---
+title: Testing & example app
+description: The example Next.js app, the loopback simulator, the integration suite, and the checklist that must pass against a real anchor.
+---
+
+import { Callout } from 'fumadocs-ui/components/callout';
+
+<Callout type="warn" title="Simulator ≠ real anchor">
+  The simulator and the fakes prove the SDK works over real HTTP. They say **nothing** about a real Anchor Platform, real Traefik/CORS or real Horizon. The SDK is not verified until the checklist below passes against a provisioned testnet anchor.
+</Callout>
+
+## Layers of testing
+
+| Layer | Command (in `packages/sdk`) | What it proves |
+|---|---|---|
+| Unit + scenario tests | `npm test` | Hermetic, no network. Validation, attack cases (16 hostile challenges, tampering wallets), payment safety, outcome resolution, recovery |
+| Loopback simulator | `npm run dev:sim` | A dev-only server speaking aggregator `/v1`, SEP-1/10/24 and Horizon, with fault injection. **Loudly labelled as not a real anchor** |
+| Integration suite vs simulator | `npm run test:integration:sim` | The SDK over real sockets: auth, deposit + trustline, withdrawal payment, replay, restart recovery, ownership isolation |
+| Integration suite vs **real testnet** | `npm run test:integration` | The non-interactive half of B6. **Fails loudly if unconfigured**; never silently skips |
+| Interactive helper | `npm run live -- <command>` | The human half of B6 (open the interactive page, pay with the full approval summary, recover) |
+
+The safety-critical tests are **mutation-checked**: the payment hash check, duplicate guard, resolve-by-lookup, destination verification, persist-before-submit and cancellable sleep were each deliberately broken to confirm a test fails.
+
+## Example app
+
+`packages/sdk/examples/nextjs`: a minimal Next.js (App Router) app with Freighter covering anchor discovery, quote comparison, SEP-10, deposit (with on-demand trustline), withdrawal (full approval dialog), live tracking and payment recovery.
+
+```bash
+# terminal 1: the simulator
+cd packages/sdk && npm install && npm run build && npm run dev:sim
+
+# terminal 2: the app
+cd packages/sdk/examples/nextjs && npm install
+cp .env.example .env.local        # point it at the simulator or your testnet aggregator
+npm run dev                        # http://localhost:3100
+```
+
+For a real testnet stack set `NEXT_PUBLIC_NORDSTERN_AGGREGATOR_URL`, install Freighter and switch it to the **Test Network**. For the simulator only, `NEXT_PUBLIC_ENABLE_DEV_WALLET=1` adds a throwaway in-browser key so you can try the flow without an extension. **Never enable it in production.**
+
+Patterns worth copying:
+
+- `lib/wallets.ts`: a Freighter adapter that converts Freighter's `{ error }` returns into exceptions and refuses to sign on the wrong network.
+- `lib/payments-store.ts`: persist-before-send with `onBeforeSubmit` (throws on failure, so nothing is sent).
+- `components/ApprovalDialog.tsx`: shows every summary field in full, with **Cancel** as the default focus.
+- `components/RecoveryPanel.tsx`: settles saved records with `recover()`.
+
+## The B6 checklist
+
+B6 is the real-anchor verification. It lives, in full and ordered, at `packages/sdk/tests/integration/README.md`. In outline, against a **real provisioned testnet anchor**:
+
+1. `npx tsx scripts/probe-anchor.ts https://<anchor>` (in `anchor-template/aggregator-service`): `stellar.toml`, CORS incl. the duplicate-header trap, a SEP-10 round trip, SEP-24 `/info`. All must PASS.
+2. `npx tsx scripts/registry-doctor.ts` (dry run): no stale `sep.` domains, no network mismatches.
+3. `npm run test:integration` with `NORDSTERN_AGGREGATOR_URL` and `NORDSTERN_ANCHOR_ID`: suites 01-03 pass; review the generated `b6-report.json`.
+4. **By hand**, `npm run live -- withdraw-start 10`: finish the anchor's KYC page, watch to `pending_user_transfer_start`, `withdraw-pay`, watch to `completed`.
+5. **By hand**, `deposit-start`, then `trust` if `pending_trust`, watch to `completed`.
+6. Kill the process right after `(recorded <hash>…)` prints and re-run `withdraw-pay`: it must recover the record and refuse to pay twice.
+
+Assumptions only a real anchor can confirm (each with what to do if it fails) are tabulated in that README. The rule for every failure is the same: **investigate and fix the cause. Do not loosen a SEP-10 check or an identity binding to make a live test pass.**

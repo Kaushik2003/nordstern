@@ -2,11 +2,8 @@
 
 TypeScript SDK for **Nordstern-provisioned Stellar anchors**.
 
-> **Status: S1–S6 (discovery, indicative quotes, SEP-10 sessions, SEP-24 deposits/withdrawals, transaction tracking). Private, unpublished.**
-> Next: the example app (E1) and docs (D1) once a live anchor has been verified.
-> **Not yet verified against a live provisioned anchor** (pending); everything below is tested against in-process fakes built with stellar-sdk's own server-side SEP-10 code.
-
-## Usage
+> **Status: feature-complete for the hackathon MVP (S1–S7, example app, docs). Private, unpublished, and NOT yet verified against a live provisioned anchor (B6 pending).**
+> Docs: `apps/docs/content/docs/sdk/` (published with the docs site). Example: `examples/nextjs`. Verification checklist: `tests/integration/README.md`.
 
 ```ts
 import { Nordstern, money, fiatAsset, stellarAsset } from '@nordstern/sdk';

@@ -1,0 +1,221 @@
+---
+title: API reference
+description: Every public export of @nordstern/sdk, with signatures.
+---
+
+import { Callout } from 'fumadocs-ui/components/callout';
+
+<Callout type="info">
+  This page is checked against the package's actual exports by a test (`packages/sdk/tests/docs.test.ts`): adding a public export without documenting it here fails CI.
+</Callout>
+
+## Client
+
+### `new Nordstern(options?: ClientOptions)`
+
+```ts
+interface ClientOptions {
+  network?: NetworkName;           // 'testnet' (default) | 'mainnet'
+  allowMainnet?: boolean;          // must be true for 'mainnet'
+  aggregatorUrl?: string;          // REQUIRED for testnet; defaults to the public gateway for mainnet
+  horizonUrl?: string;             // default: public SDF Horizon for the network
+  baseFeeStroops?: number;         // per operation; default 100, integer 100..100000
+  allowInsecureHttp?: boolean;     // plain http to a non-local host. Never in production
+  fetch?: typeof fetch;            // custom fetch
+  timeoutMs?: number;              // per attempt; default 10000
+  maxRetries?: number;             // safe reads only; default 2 (max 5)
+  sleep?: (ms: number) => Promise<void>;   // test seam
+  now?: () => number;              // test seam
+}
+```
+
+`ns.config` is the frozen `ResolvedConfig`: `{ network, networkPassphrase, aggregatorUrl, horizonUrl, baseFeeStroops }`. Resources: `ns.anchors`, `ns.quotes`, `ns.sessions`, `ns.deposits`, `ns.withdrawals`, `ns.transactions`.
+
+`resolveConfig(options): ResolvedConfig`, `NETWORK_PASSPHRASES`, `DEFAULT_MAINNET_AGGREGATOR_URL`, `DEFAULT_HORIZON_URLS`, `BASE_FEE_STROOPS`, `MAX_FEE_STROOPS`, `networkFromPassphrase(passphrase)`, and the type `NetworkName` (`'testnet' | 'mainnet'`).
+
+## `ns.anchors`
+
+| Method | Returns |
+|---|---|
+| `list(opts?: ListAnchorsOptions)` | `Promise<Anchor[]>`. Filters: `asset` (full identity), `rail`, `region`, `signal` |
+| `get(id, { signal }?)` | `Promise<Anchor>` |
+
+```ts
+interface Anchor {
+  id: string; name: string; homeDomain: string; network: NetworkName; available: boolean;
+  regions: string[]; assets: AnchorAsset[]; rails: string[]; settlementModel: string | null;
+  limits: Limits; stellarTomlUrl: string;
+}
+interface AnchorAsset { code: string; issuer?: string }          // issuer absent = the registry could not attribute one
+interface Limits { min: string | null; max: string | null; source: 'anchor' | 'registry' | 'unknown' }   // asset units; 'unknown' ≠ unlimited
+```
+
+## `ns.quotes`
+
+| Method | Returns |
+|---|---|
+| `compare(req: QuoteRequest, opts?: CompareOptions)` | `Promise<Quote[]>`, best first, expired dropped |
+| `get(id, { signal }?)` | `Promise<Omit<Quote,'rank'> & { expired: boolean }>` |
+
+```ts
+type QuoteRequest =
+  | { side: 'buy';  pay: Money /* fiat */; asset: IssuedAsset; rail: string; region?: string; signal?: AbortSignal }
+  | { side: 'sell'; send: Money /* asset */; fiat: FiatAsset;  rail: string; region?: string; signal?: AbortSignal };
+interface CompareOptions { requireKnownLimits?: boolean }
+interface Quote {
+  id: string; side: 'buy' | 'sell'; anchorId: string; anchorName: string;
+  indicative: true; pay: Money; receive: Money; fee: Money;         // fee is in the asset and already deducted from `receive`
+  rate: { inrPerUnit: string; source: string }; limits: Limits;
+  settlementEstimateMinutes: number; expiresAt: Date; rank: number;
+}
+```
+
+## `ns.sessions`
+
+| Method | Returns |
+|---|---|
+| `open(opts: OpenSessionOptions)` | `Promise<Session>` |
+| `get({ anchorId, account })` | `Session \| undefined` (valid cached session only) |
+| `clear({ anchorId?, account? }?)` | `void` |
+
+```ts
+interface OpenSessionOptions { anchorId: string; wallet: WalletAdapter; signal?: AbortSignal; force?: boolean }
+class Session {
+  readonly authMethod: 'sep10'; anchorId; homeDomain; network; account; expiresAt: Date; isExpired: boolean;
+  authorizationFor(url: string | URL): string;          // 'Bearer …', ONLY for this anchor's host; throws otherwise
+  matches(q: { anchorId?; account?; network? }): boolean;
+}
+interface WalletAdapter {
+  getPublicKey(opts?: { signal?: AbortSignal }): Promise<string>;
+  signTransaction(xdr: string, opts: { networkPassphrase: string; address: string; signal?: AbortSignal }): Promise<string>;
+}
+type AccountKind = 'classic' | 'contract' | 'muxed' | 'invalid';
+classifyAccount(address: string): AccountKind;
+```
+
+## `ns.deposits`
+
+| Method | Returns |
+|---|---|
+| `start(session, { asset, amount?, signal? })` | `Promise<InteractiveTransaction>` |
+| `canReceive(session, asset, signal?)` | `Promise<{ accountExists, hasTrustline, authorized }>` |
+| `addTrustline(session, asset, { wallet, signal?, approve? })` | `Promise<TrustlineResult>` |
+
+```ts
+type Sep24Kind = 'deposit' | 'withdrawal';
+interface InteractiveTransaction {        // frozen
+  id: string; kind: Sep24Kind; url: string; anchorId: string; network: string; account: string; asset: IssuedAsset; requestedAmount?: string;
+}
+type TrustlineResult = { status: 'already_trusted' } | ({ status: 'added' } & PaymentReceipt);
+interface TrustlineSummary { kind: 'trustline'; asset: IssuedAsset; networkFee: Money; reserveXlm: string; network: string }
+```
+
+## `ns.withdrawals`
+
+| Method | Returns |
+|---|---|
+| `start(session, { asset, amount?, signal? })` | `Promise<InteractiveTransaction>` |
+| `pay(session, target: PayTarget, opts: PayOptions)` | `Promise<PaymentReceipt>` |
+| `recheck(session, anchorTransactionId, { signal?, timeoutMs? }?)` | `Promise<PaymentReceipt>` |
+| `recover(session, record: PaymentRecord, { signal?, timeoutMs? }?)` | `Promise<PaymentReceipt>` |
+| `checkPayment(hash, { signal }?)` | `Promise<PaymentCheck>` |
+
+```ts
+interface PayTarget { id: string; asset: IssuedAsset; requestedAmount?: string; kind?: Sep24Kind }   // an InteractiveTransaction works
+interface PayOptions {
+  wallet: WalletAdapter; signal?: AbortSignal;
+  approve?: (summary: PaymentSummary) => boolean | Promise<boolean>;            // required if the amount was chosen interactively
+  allowAmountChange?: boolean;                                                  // default false
+  onBeforeSubmit?: (record: PaymentRecord) => void | Promise<void>;             // persist durably; throw = nothing is sent
+  resolveTimeoutMs?: number;                                                    // default 90000; Infinity = until expiry
+}
+interface PaymentSummary {
+  anchorId; anchorHomeDomain; transactionId;
+  from: string; destination: string; asset: IssuedAsset; amount: string; memo: MemoSpec; networkFee: Money; network: string;
+}
+interface MemoSpec { type: 'text' | 'id' | 'hash'; value: string }
+interface PaymentReceipt { hash: string; ledger: number }
+interface PaymentRecord {
+  v: 1; hash: string; anchorId: string; anchorTransactionId: string; account: string; network: string;
+  maxTimeSec: number; asset: string; amount: string;
+}
+type PaymentCheck = { status: 'confirmed'; receipt: PaymentReceipt } | { status: 'failed_on_chain' } | { status: 'not_found' };
+```
+
+## `ns.transactions`
+
+| Method | Returns |
+|---|---|
+| `get(session, ref: TxRef, opts?: GetOptions)` | `Promise<AnchorTransaction>` |
+| `watch(session, ref, opts?: WatchOptions)` | `AsyncGenerator<AnchorTransaction>` |
+| `waitForTerminal(session, ref, opts?)` | `Promise<AnchorTransaction>` |
+| `waitForStatus(session, ref, statuses, opts?)` | `Promise<AnchorTransaction>` (wanted status **or** terminal) |
+
+```ts
+type TxRef = string | Pick<InteractiveTransaction, 'id' | 'kind' | 'asset'>;
+interface GetOptions { signal?: AbortSignal; asset?: IssuedAsset }
+interface WatchOptions extends GetOptions { intervalMs?: number; timeoutMs?: number; maxConsecutiveErrors?: number; emitUnchanged?: boolean }
+interface AnchorTransaction {
+  id: string; kind: Sep24Kind; status: Sep24Status; phase: Phase; terminal: boolean;
+  startedAt: Date; updatedAt?: Date; completedAt?: Date; userActionRequiredBy?: Date;
+  amountIn?: Money; amountOut?: Money; fee?: Money;
+  stellarTransactionId?: string; externalTransactionId?: string; message?: string; moreInfoUrl?: string; kycVerified?: boolean;
+  withdrawal?: WithdrawalInstructions;
+}
+interface WithdrawalInstructions { anchorAccount: string; memo?: { type: 'text' | 'id' | 'hash'; value: string } }
+type Phase = 'awaiting_payment' | 'payment_received' | 'processing' | 'completing' | 'completed' | 'failed' | 'refunded';
+type Sep24Status = (typeof SEP24_STATUSES)[number];
+```
+
+`SEP24_STATUSES` (all 16 SEP-24 statuses), `TERMINAL_STATUSES` (`ReadonlySet`), `isTerminalStatus(status)`, `phaseOf(status): Phase`.
+
+## Assets
+
+```ts
+type NativeAsset = { kind: 'native' };
+type IssuedAsset = { kind: 'stellar'; code: string; issuer: string };
+type FiatAsset   = { kind: 'fiat'; code: string };
+type AssetId = NativeAsset | IssuedAsset | FiatAsset;
+```
+
+| Export | |
+|---|---|
+| `NATIVE` | The XLM asset |
+| `stellarAsset(code, issuer): IssuedAsset` | Validates code and issuer (strkey) |
+| `fiatAsset(code): FiatAsset` | Rejects codes not in ISO 4217 |
+| `formatAsset(a): string` / `parseAsset(s): AssetId` | `stellar:native`, `stellar:CODE:ISSUER`, `iso4217:XXX` |
+| `assetEquals(a, b): boolean` | Compares full identity |
+| `isValidIssuer(x): boolean` | Ed25519 public key strkey |
+
+## Money
+
+```ts
+interface Money { readonly asset: AssetId; readonly amount: string }
+```
+
+| Export | |
+|---|---|
+| `money(asset, amount, { allowZero? }?): Money` | Enforces the asset's precision |
+| `parseAmount(input, { maxDecimals?, allowZero? }?): string` | Normalised decimal string; rejects numbers |
+| `formatAmount(amount, decimals): string` | Fixed decimals, truncating |
+| `compareAmounts(a, b): -1 \| 0 \| 1` | Exact |
+| `decimalsFor(asset): number` | 7 for Stellar assets, ISO 4217 minor unit for fiat |
+| `fiatDecimals(code): number` | Throws for unknown codes |
+| `isKnownFiat(code): boolean`, `knownFiatCodes(): string[]` | The ISO 4217 table |
+| `STELLAR_DECIMALS` | `7` |
+
+## Errors
+
+See [Errors](/sdk/errors) for meaning and handling.
+
+| Export | |
+|---|---|
+| `NordsternError`, `isNordsternError(e)` | Base class and guard |
+| `NetworkError`, `TimeoutError`, `AbortedError` | Transport |
+| `InvalidResponseError`, `InvalidParameterError` | Validation |
+| `ApiError`, `NotFoundError`, `RateLimitedError`, `ServiceUnavailableError` | HTTP |
+| `NoEligibleAnchorError`, `AmountOutOfLimitsError`, `UnsupportedAssetError`, `NetworkMismatchError` | Request and configuration |
+| `AuthError`, `WalletRejectedError`, `SessionExpiredError` | Authentication |
+| `TransactionStateError`, `PaymentFailedError`, `OutcomeUnknownError`, `DuplicatePaymentError` | Payments |
+| `errorFromResponse(status, body, ctx, retryAfterMs?)` | Maps a server response to a typed error |
+| types `ErrorCode`, `ErrorContext`, `AuthFailureReason` | |

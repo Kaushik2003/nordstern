@@ -1,0 +1,86 @@
+---
+title: Authentication (SEP-10)
+description: How the SDK authenticates a wallet with an anchor, what it validates, the WalletAdapter interface and how tokens are isolated.
+---
+
+import { Callout } from 'fumadocs-ui/components/callout';
+
+```ts
+const session = await ns.sessions.open({ anchorId: 'acme', wallet, signal });
+session.account;        // the G… address
+session.expiresAt;      // Date
+session.isExpired;      // true 30s before the token's real expiry
+```
+
+`open()` returns the cached session while it is valid, shares one wallet prompt between concurrent calls for the same anchor and account, and accepts `{ force: true }` to re-authenticate.
+
+## Wallet adapter
+
+The SDK only needs two methods from a wallet, and never a secret key:
+
+```ts
+interface WalletAdapter {
+  getPublicKey(opts?: { signal?: AbortSignal }): Promise<string>;
+  signTransaction(xdr: string, opts: { networkPassphrase: string; address: string; signal?: AbortSignal }): Promise<string>;
+}
+```
+
+Anything the adapter throws becomes a `WalletRejectedError`. A Freighter adapter (Freighter v6 reports problems in an `error` field rather than throwing, so the adapter must convert them):
+
+```ts
+import { requestAccess, getAddress, getNetworkDetails, signTransaction } from '@stellar/freighter-api';
+
+export const freighter: WalletAdapter = {
+  getPublicKey: async () => {
+    const a = await getAddress();
+    if (a.error || !a.address) throw new Error(a.error?.message ?? 'no address');
+    return a.address;
+  },
+  signTransaction: async (xdr, { networkPassphrase, address }) => {
+    const net = await getNetworkDetails();
+    if (net.networkPassphrase !== networkPassphrase) throw new Error('Switch Freighter to the Test Network');
+    const r = await signTransaction(xdr, { networkPassphrase, address });
+    if (r.error || !r.signedTxXdr) throw new Error(r.error?.message ?? 'not signed');
+    return r.signedTxXdr;
+  },
+};
+```
+
+A complete version lives in `packages/sdk/examples/nextjs/lib/wallets.ts`.
+
+## What the SDK validates before your wallet signs anything
+
+The anchor's challenge is checked with `stellar-sdk`'s own `WebAuth.readChallengeTx` (no hand-written cryptography) **plus** stricter rules of ours. If any fails, **the wallet is never asked to sign**:
+
+| Check | Why |
+|---|---|
+| Server signature valid, **on your network's passphrase** | A challenge for another network fails here |
+| Transaction source = the anchor's published `SIGNING_KEY` (from the anchor's own `stellar.toml`) | Anchor identity |
+| Sequence number 0; no memo | A real transaction can't be hidden in a challenge |
+| Exactly two operations: `<home domain> auth` (source = your account) and `web_auth_domain` (source = server) | No smuggled payments, no `client_domain` |
+| `web_auth_domain` is **required** and equals the auth endpoint's host | Binds the challenge to that server |
+| Challenge is for **your wallet's** account | |
+| Not expired, not valid-from-the-future, lifetime ≤ 1 hour | Replay and clock tricks |
+
+After signing, the SDK re-checks that the returned transaction has the **same hash** as the challenge (so nothing was altered) and carries valid signatures from both the anchor and your account, and only then sends it.
+
+The anchor itself is resolved defensively: the registry entry is network-verified, `stellar.toml` is fetched from that anchor's own domain and must declare **your** network, and `WEB_AUTH_ENDPOINT` / `TRANSFER_SERVER_SEP0024` must be safe (https, or local/opted-in) and **on the anchor's own host**. An anchor cannot redirect the SDK, or your token, elsewhere.
+
+## Tokens
+
+- The bearer token is a true private field. It does not appear in `JSON.stringify`, `Object.keys`, `console.log` or `util.inspect`.
+- The only way to use it is `session.authorizationFor(url)`, which throws unless `url` is on this anchor's own host and the session is still valid.
+- Sessions are cached **per network + anchor + account**. They are never shared across those, and never persisted by the SDK (memory only). Whether to store one is your decision.
+- The SDK sanity-checks the JWT (`sub` is your account, `exp` present and in the future) but treats it as opaque: only the anchor can verify its signature.
+
+## Cancellation and timeouts
+
+Every step honours the `AbortSignal` (HTTP requests, the wallet prompt, retry sleeps). The wallet prompt is abandoned when the challenge is about to expire. If several callers share one prompt, cancelling one does not cancel the others; the prompt is abandoned once every caller has cancelled.
+
+## Contract accounts and SEP-45 (not yet)
+
+`C…` (smart-contract / passkey) accounts authenticate with SEP-45, which the SDK **does not implement**. Passing one throws `InvalidParameterError` explaining that. The hooks for it exist (`classifyAccount()`, `Session.authMethod`, the retained `stellar.toml` fields, an extensible `WalletAdapter`) but are intentionally unused.
+
+<Callout type="warn" title="If a live anchor's challenge is rejected">
+  Investigate the anchor first (its `home_domain`, `web_auth_domain` and signing-key configuration). Do **not** loosen these checks to make an integration pass: each one exists to stop a specific attack.
+</Callout>

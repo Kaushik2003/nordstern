@@ -1,0 +1,42 @@
+---
+title: Limitations
+description: What the SDK does not do yet, what is unverified, and current constraints.
+---
+
+import { Callout } from 'fumadocs-ui/components/callout';
+
+<Callout type="warn" title="Unverified against a live anchor (B6 pending)">
+  Everything below the line "tested" has been exercised against in-process fakes and a loopback simulator only. Real-anchor behaviour (CORS, Anchor Platform response shapes, SEP-10 specifics, Horizon) must be confirmed with the [checklist](/sdk/testing-and-example#the-b6-checklist) before relying on this SDK.
+</Callout>
+
+## Not yet verified
+
+- The interactive URL is on the anchor's own host; `GET /transaction?id=` is served; amounts are strings (the customer app reads object-shaped amounts: one of the two is wrong); SEP-10 `home_domain` / `web_auth_domain` behaviour; CORS on `stellar.toml`, `/auth` and SEP-24.
+
+## Functional
+
+- **Quotes are INR only**; other fiat currencies are refused by the aggregator (`unsupported_currency`). The SDK itself handles any ISO 4217 minor unit; the quote engine does not.
+- **Quotes are indicative**, never binding. SEP-38 firm quotes are not implemented.
+- **Classic accounts only** (`G…`). Contract/passkey accounts (SEP-45, Passkey Kit) are not supported; there is an explicit error. SEP-6, SEP-31, SEP-12 (KYC API) are out of scope: KYC happens in the anchor's interactive page.
+- **Nordstern-provisioned anchors only.** Discovery uses the Nordstern aggregator; arbitrary third-party anchors are not supported.
+- **Horizon is the only chain access.** No Soroban RPC, no contract tokens, no claimable balances.
+- **Withdrawals need a memo.** A payment to a pooled anchor account without one cannot be attributed, so the SDK refuses.
+- **Unknown fiat codes are rejected**, and unknown SEP-24 statuses are rejected, rather than guessed.
+
+## Safety boundaries
+
+- **Duplicate-payment protection is per client instance and in memory**, not global. See [Payments, persistence & recovery](/sdk/payments-and-recovery).
+- **The withdrawal destination is declared by the anchor.** The SDK validates it and shows it for approval but cannot prove it belongs to the anchor (SEP-1 offers no field for it).
+- **An amount chosen inside the interactive page** cannot be compared with anything; `pay()` then requires `approve`.
+- **Sessions live in memory only.** No persistence is provided.
+- **A `watch()` timeout is not a result.** The transaction may still complete.
+
+## Runtime
+
+- Node 18+, modern browsers. **React Native is not claimed.**
+- Bundle size is dominated by `@stellar/stellar-sdk`.
+- The package is private and unpublished.
+
+## Roadmap items deliberately not built yet
+
+Reflector price verification, Passkey Kit / SEP-45 wallets, and the Gaian payment module are planned. The SDK keeps their seams (`WalletAdapter`, `classifyAccount`, `Quote` price metadata, `Session.authMethod`) but contains no speculative abstractions for them.

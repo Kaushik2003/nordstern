@@ -1,0 +1,74 @@
+---
+title: Concepts
+description: Networks, asset identity, money, indicative quotes and sessions.
+---
+
+import { Callout } from 'fumadocs-ui/components/callout';
+
+## Networks
+
+```ts
+new Nordstern({ aggregatorUrl })                                          // testnet (default)
+new Nordstern({ network: 'mainnet', allowMainnet: true })                 // real money: explicit opt-in
+```
+
+- **Testnet is the default**, and `aggregatorUrl` is **required** for it: the SDK does not assume the production gateway serves testnet. Only mainnet has a default gateway.
+- **Mainnet needs `allowMainnet: true`.** Without it the constructor throws.
+- **The network is verified, not trusted.** The aggregator reports its network on every response, every anchor row carries its own, an anchor's `stellar.toml` must declare the same passphrase, Horizon's passphrase is checked before first use, and a SEP-10 challenge is validated *with the configured passphrase*. Any disagreement raises `NetworkMismatchError`.
+- Horizon defaults to the public SDF Horizon for the network; override with `horizonUrl`.
+
+## Assets: code **and** issuer
+
+Two assets with the ticker `USDC` and different issuers are different assets. The SDK never identifies an issued asset by ticker alone.
+
+```ts
+import { stellarAsset, fiatAsset, formatAsset, parseAsset, NATIVE } from '@nordstern/sdk';
+
+const usdc = stellarAsset('USDC', 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5');   // issuer is strkey-validated
+formatAsset(usdc);                  // "stellar:USDC:GBBD…"   (SEP-38 / Anchor Platform style)
+formatAsset(NATIVE);                // "stellar:native"
+formatAsset(fiatAsset('INR'));      // "iso4217:INR"
+parseAsset('stellar:USDC');         // throws: an issued asset without an issuer is rejected, never guessed
+```
+
+An anchor is only used for an asset if its registry entry lists that **code and issuer**; otherwise `UnsupportedAssetError`.
+
+## Money: decimal strings, never numbers
+
+```ts
+import { money, parseAmount, compareAmounts, stellarAsset, fiatAsset } from '@nordstern/sdk';
+
+money(usdc, '10.5');                 // { asset, amount: '10.5' }
+money(usdc, 10.5 as any);            // throws InvalidParameterError: use a decimal string
+parseAmount('100.0000');             // '100'   (trailing zeros carry no value)
+compareAmounts('99.9999999', '100'); // -1
+```
+
+- JavaScript numbers are **rejected**: `0.1 + 0.2 !== 0.3`, and numbers lose precision above 2⁵³.
+- Stellar assets (and XLM) have **7** decimal places and an int64 ceiling.
+- **Fiat precision is the currency's ISO 4217 minor unit** (INR 2, JPY 0, KWD 3). **A code ISO 4217 does not define is rejected**, never assumed to have two decimals. See [`isKnownFiat` / `knownFiatCodes`](/sdk/api-reference#money).
+- Amounts you get back from the SDK are normalised (`'1000.00'` becomes `'1000'`).
+
+## Quotes are indicative
+
+`quotes.compare()` returns prices from the aggregator, re-checked by the SDK, but every `Quote` has `indicative: true`. The anchor sets the actual price in its own interactive flow, and a quote does **not** bind it. Never present one to a user as a guarantee.
+
+What the SDK does verify for you:
+
+- the quote answers the request you made (side, asset **issuer**, amount);
+- `receive`, `fee`, `pay` and `rate` add up (a hidden fee or inflated amount is rejected);
+- expired quotes are dropped;
+- ranking is computed **in the SDK** by what you receive *after* fees, for buy and sell alike (ties: known limits first, then lower fee). An anchor with unknown limits is not demoted on price; `limits.source === 'unknown'` tells you nothing was declared (it does **not** mean unlimited), and `requireKnownLimits` filters them out.
+
+| `side` | You give | You get | `amount` is… |
+|---|---|---|---|
+| `buy` | fiat (`pay`) | the asset | fiat |
+| `sell` | the asset (`send`) | fiat | asset units |
+
+<Callout type="info" title="Currency support">
+  Quotes are **INR only** today. The aggregator's engine prices against INR rates and rounds fiat to two decimals, so it refuses other currencies (`unsupported_currency`) rather than mis-pricing them.
+</Callout>
+
+## Sessions
+
+A `Session` is an authenticated link between **one wallet account**, **one anchor** and **one network**. Its token is a private field: never serialised, never printed, and released only for URLs on that anchor's own host. See [Authentication](/sdk/authentication).

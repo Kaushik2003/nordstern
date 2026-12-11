@@ -1,0 +1,57 @@
+---
+title: Security
+description: What the SDK enforces, what it cannot, the threat model and guidance for key, token and URL handling.
+---
+
+import { Callout } from 'fumadocs-ui/components/callout';
+
+## Who enforces what
+
+Client-side validation is a convenience and a defence in depth, **not a security boundary**. Authority sits with the anchor, the aggregator and the Stellar network.
+
+| Concern | The SDK | The backend / network |
+|---|---|---|
+| Private keys | Never sees one. Wallets sign | |
+| Transaction contents | Builds payments itself, re-verifies, re-verifies what the wallet returns | Stellar validates signatures and rules |
+| KYC | Cannot and does not bypass | The anchor enforces it in its interactive flow |
+| Prices | Checks quote arithmetic; labels quotes indicative | The anchor decides the price |
+| Rate limiting, auth on writes, SSRF, network separation | | Aggregator (`POST /anchors` needs a service secret; registration URLs validated; DNS pinning; network columns) |
+| Webhook/PSP secrets, Gaian/Fystack credentials | **Never present in the SDK** | Backend only |
+
+## Threat model (MVP)
+
+| Threat | Mitigation in the SDK |
+|---|---|
+| **A malicious/compromised anchor** serving a hostile SEP-10 challenge to trick a wallet into signing a payment | Full challenge validation; wallet never asked unless it passes |
+| …serving a **different receiving account or memo** mid-flow | Instructions re-fetched and compared before signing; full `approve` summary; local build + re-verification |
+| …asking for a **different asset (same ticker, other issuer)** | Asset identity includes the issuer everywhere; mismatch rejected |
+| …returning an **interactive URL on another host** (phishing) | URL must be on the anchor's own host, https, no credentials |
+| …advertising **auth/transfer endpoints elsewhere** to harvest tokens | Endpoints must be safe **and on the anchor's own host** |
+| A **malicious wallet / extension** returning a different transaction | Same-hash + signature check before submit |
+| A **compromised registry** row pointing at the wrong `stellar.toml` | `stellarTomlUrl` must be exactly `<homeDomain>/.well-known/stellar.toml` |
+| **Wrong network** (testnet app talking to mainnet, or vice versa) | Network verified on every response; mainnet opt-in |
+| **Tampered or buggy quotes** | Must match the request; arithmetic cross-checked |
+| **Token theft by misuse** | Private field; only released to the anchor's host; scoped per network/anchor/account |
+| **Duplicate or lost payments** | Guard + never-retry + resolve-by-hash + persist-before-send + recover (within the limits on the [payments page](/sdk/payments-and-recovery)) |
+| **Hostile response data in logs/errors** | Errors name field paths, never values; sanitised context |
+
+## What your application must do
+
+- **Never put a secret key in browser code.** Use a wallet. (The example app has an opt-in dev wallet for the simulator only.)
+- **Treat the interactive URL as a secret**: it may embed a short-lived token. Don't log it, store it, or send it to analytics.
+- **Persist payment records durably** and run `recover()` on start-up (see [Payments](/sdk/payments-and-recovery)).
+- **Show the full approval summary**: destination, amount, issuer, memo, fee, network.
+- **Don't store the session token** unless you must; the SDK keeps it in memory only. If you need persistence, that is a decision about your threat model, not the SDK's default.
+- **Keep CSP/CORS tight**: the SDK sends only `Content-Type`, `Authorization` and `Idempotency-Key` headers.
+- **Never loosen a failing check to make an integration pass.** Investigate the anchor.
+
+## Input and output hygiene
+
+- All server responses are schema-validated (zod) at runtime; unknown or oversized answers are rejected (response cap 1 MiB).
+- Redirects are refused on every request.
+- Timeouts and `AbortSignal` apply to every request; timeouts are per attempt.
+- Base URLs must be https (plain http only for localhost, or by explicit opt-in) and may not contain credentials.
+
+## Reporting
+
+Security issues in this SDK or the Nordstern platform: please report privately to the maintainers rather than opening a public issue.

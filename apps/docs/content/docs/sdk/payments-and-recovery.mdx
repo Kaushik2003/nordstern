@@ -1,0 +1,120 @@
+---
+title: Payments, persistence & recovery
+description: How a withdrawal payment can end, what your app must persist, how to recover after a crash, and exactly what is and is not protected against double payment.
+---
+
+import { Callout } from 'fumadocs-ui/components/callout';
+
+A withdrawal sends real value on Stellar. The dangerous moment is *after* the transaction has been sent and *before* you know what happened: a dropped connection, a Horizon timeout, a crashed tab. Paying again in that window can pay twice. This page is how the SDK, and your app, avoid that.
+
+<Callout type="error" title="The SDK does NOT provide cross-instance duplicate-payment protection">
+  Its duplicate guard lives **in the memory of one `Nordstern` instance**. Two browser tabs, two devices, two server processes, or one process after a restart do **not** know about each other. Your application must serialise payments per anchor transaction and persist the payment record, as described below.
+</Callout>
+
+## The three outcomes
+
+`pay()` ends in exactly one of these. There is no fourth, silent one.
+
+| Outcome | You get | What it means | Safe to pay again? |
+|---|---|---|---|
+| **Confirmed** | a `PaymentReceipt { hash, ledger }` | The payment is in a ledger | **No** (it happened) |
+| **Definitely failed** | `PaymentFailedError` (`reason`) | It did not happen and, if it had been sent, can no longer be applied (rejected, failed on-chain, expired unapplied, never signed, declined, not recorded…) | Yes, a new attempt is allowed |
+| **Unknown** | `OutcomeUnknownError` with `hash` | The SDK could not settle it | **NO.** Resolve it first |
+
+"Failed" is concluded **only** when it is certain: Horizon rejected it with a structured result, the transaction was included but failed, or its validity window (5 minutes plus a grace period for Horizon's lag) has passed with no trace of it. **Running out of time is never treated as failure.**
+
+## What happens when a submit goes wrong
+
+1. The SDK computes the transaction hash *before* sending, so it always knows what to look for.
+2. A submit is **never retried** by the HTTP layer, and never re-sent by `pay()`.
+3. If the response is lost (timeout, dropped connection, 5xx, rate limit, even your own `AbortSignal`), the SDK **looks the hash up** on Horizon until it finds it, or until `resolveTimeoutMs` (default 90s) elapses, whichever is first. It then returns *unknown* rather than blocking a UI for the full five minutes.
+4. A structured `tx_bad_seq` rejection is also what a *repeat* of an already-applied transaction returns, so the SDK checks the hash before calling it a failure.
+
+## What your app must do
+
+### 1. Serialise payments per anchor transaction
+
+Before calling `pay()`, take your own lock keyed by the anchor transaction id: a unique database constraint, a row lock, a single-writer queue. Whatever guarantees "one payment attempt per anchor transaction at a time" across *all* your tabs, devices and servers.
+
+### 2. Persist the record *before* money can move
+
+`onBeforeSubmit` is called after the wallet signed and the SDK verified the result, immediately **before** the transaction is sent:
+
+```ts
+await ns.withdrawals.pay(session, wd, {
+  wallet, approve,
+  onBeforeSubmit: async (record: PaymentRecord) => {
+    await db.payments.insert(record);     // durable storage, not memory
+  },
+});
+```
+
+**It fails closed:** if `onBeforeSubmit` throws, the SDK sends **nothing** and throws `PaymentFailedError` (`reason: 'not_recorded'`). An unrecorded payment that is lost in a crash is exactly the double-pay scenario this prevents.
+
+`PaymentRecord` is plain JSON:
+
+```ts
+{ v: 1, hash, anchorId, anchorTransactionId, account, network,
+  maxTimeSec,                    // unix seconds after which the tx can no longer be applied
+  asset, amount }                // "stellar:CODE:ISSUER", decimal string
+```
+
+A suitable table:
+
+```sql
+CREATE TABLE payments (
+  anchor_transaction_id text PRIMARY KEY,      -- the uniqueness rule that serialises payments
+  hash                  text NOT NULL UNIQUE,
+  record                jsonb NOT NULL,
+  state                 text NOT NULL DEFAULT 'pending',   -- pending | confirmed | failed
+  created_at            timestamptz NOT NULL DEFAULT now()
+);
+```
+
+### 3. Settle unresolved payments **before** paying again, including after a restart
+
+On start-up, and whenever you hit `OutcomeUnknownError` or `DuplicatePaymentError`:
+
+```ts
+for (const rec of await db.payments.pending()) {
+  const s = await ns.sessions.open({ anchorId: rec.anchorId, wallet });    // same account that paid
+  try {
+    const receipt = await ns.withdrawals.recover(s, rec);                  // never submits anything
+    await db.payments.markConfirmed(rec.hash, receipt);                    // it happened: do not pay again
+  } catch (e) {
+    if (e instanceof PaymentFailedError) await db.payments.markFailed(rec.hash);   // definitely did not happen: a new attempt is allowed
+    else if (e instanceof OutcomeUnknownError) { /* still unsettled: keep it pending, try again later, do NOT pay */ }
+    else throw e;
+  }
+}
+```
+
+`recover()` validates that the record belongs to this network, anchor and account, settles it, and **re-arms the duplicate guard** for that transaction on this instance (a still-unknown payment blocks `pay()` with `DuplicatePaymentError`). It accepts `timeoutMs` to bound one attempt.
+
+Related calls:
+
+| Call | Use |
+|---|---|
+| `withdrawals.recover(session, record)` | After a restart, from a persisted record |
+| `withdrawals.recheck(session, anchorTransactionId)` | Same instance, after an `OutcomeUnknownError` |
+| `withdrawals.checkPayment(hash)` | One-shot lookup of a saved hash. `not_found` is **not** proof of failure |
+
+## What *is* protected, precisely
+
+| Scenario | Protected? |
+|---|---|
+| Same instance: `pay()` called twice, or concurrently, for one transaction | **Yes.** Joins the in-flight call or replays the confirmed receipt |
+| Same instance: earlier outcome unknown, `pay()` called again | **Yes.** `DuplicatePaymentError`, the wallet is not even asked |
+| A submit whose response was lost | **Yes.** Resolved by hash; never re-sent |
+| The app cannot persist the record | **Yes.** Nothing is sent |
+| The anchor's own status gate (`pending_user_transfer_start`) | Partly: a real anchor moves on once it sees the payment, so a late second attempt is usually refused. Don't rely on it |
+| **Another tab / device / server / a restarted process** | **No.** Use your lock + persisted record + `recover()` |
+| **A user who signs twice in a wallet extension outside the SDK** | **No** |
+
+## Checklist
+
+- [ ] A unique constraint (or equivalent) per anchor transaction id
+- [ ] `onBeforeSubmit` writes durable storage and throws on failure
+- [ ] Start-up job calls `recover()` for every pending record
+- [ ] `OutcomeUnknownError` shows "do not pay again" to the user and keeps the record pending
+- [ ] You never show a "retry payment" button for an unknown outcome

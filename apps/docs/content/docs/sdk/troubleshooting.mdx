@@ -1,0 +1,28 @@
+---
+title: Troubleshooting
+description: Common errors and what to do about them.
+---
+
+| Symptom | Likely cause | What to do |
+|---|---|---|
+| `InvalidParameterError: \`aggregatorUrl\` is required for testnet` | The SDK doesn't assume where a testnet aggregator is | Pass `aggregatorUrl` |
+| `NetworkMismatchError` on the first call | The aggregator (or Horizon) serves a different network than the client | Point at a testnet aggregator, or configure mainnet deliberately with `allowMainnet: true` |
+| `InvalidParameterError: Base URL must use https` | Plain http to a non-local host | Use https. For a dev stack only: `allowInsecureHttp: true` |
+| `InvalidResponseError … (invalid: anchors.0.stellarTomlUrl)` | The registry's `domain` isn't the anchor's real host (e.g. a stale `sep.<domain>` row) | Run `registry-doctor` in the aggregator; re-register the anchor |
+| `AuthError: anchor_misconfigured` (endpoint "not on its own home domain") | The anchor's `stellar.toml` advertises `WEB_AUTH_ENDPOINT` / `TRANSFER_SERVER_SEP0024` on another host | Fix the anchor's provisioning. **Do not** relax the check |
+| `AuthError: invalid_challenge` | The anchor's challenge failed validation (message names the reason: `home_domain`, `web_auth_domain`, signature, operations, time bounds) | Compare against what the anchor actually returns; fix the anchor config. **Do not** weaken validation |
+| `AuthError: challenge_expired` | Slow wallet prompt, or large clock skew | Retry; check the device clock |
+| `WalletRejectedError` | User declined, wallet locked, wrong network in the wallet | Ask the user to unlock/switch to the Test Network and retry |
+| `InvalidResponseError: The anchor returned an unsafe interactive URL` | The interactive URL isn't on the anchor's own host, or isn't https | Check the anchor's interactive base URL configuration |
+| `UnsupportedAssetError` | The registry doesn't list that asset **code and issuer** for the anchor | Use the asset from `anchors.list()`; re-register the anchor with its `assetIssuer` |
+| `TransactionStateError` (`pending_anchor`, `incomplete`, …) | The withdrawal isn't ready to be paid | `waitForStatus(…, ['pending_user_transfer_start'])` first |
+| `PaymentFailedError: no_trustline` / `insufficient_balance` / `insufficient_xlm` | The account can't make the payment | Add the trustline, fund the account; nothing was sent |
+| `PaymentFailedError: amount_mismatch` | The anchor expects a different amount than requested | Review; pass `allowAmountChange: true` only if the user agrees to the new amount |
+| `PaymentFailedError: not_recorded` | `onBeforeSubmit` threw | Fix your storage; nothing was sent |
+| `OutcomeUnknownError` | Result of the submit could not be settled | **Do not pay again.** `recover()` with the saved record, or `checkPayment(hash)` |
+| `DuplicatePaymentError` | An earlier attempt for this transaction is unresolved | Resolve it first (`recheck` / `recover`) |
+| `TimeoutError` from `watch()` | You stopped waiting; the transaction isn't final | Watch again later |
+| `SessionExpiredError` | Token expired or rejected | `sessions.open({ force: true })` |
+| `amount_out_of_limits` / `no_eligible_anchor` | Amount outside every anchor's limits, or no anchor for that asset/rail | Adjust the amount; see `details` for each anchor's limits |
+| `InvalidParameterError: Unknown fiat currency code` | Not an ISO 4217 code | Use a real code. (Quotes additionally support INR only today) |
+| Webpack "Critical dependency" for `sodium-native` | stellar-base's optional native probe | Harmless; see [Installation](/sdk/installation#nextjs-and-other-bundlers) |

@@ -43,8 +43,8 @@ The quote engine (`quote.ts`) calculates transaction quotes and stores them in `
 2. It calculates fees using the formula: `fee = fixed_amount + (transaction_amount * percentage)`.
 3. It resolves the FX rate.
 
-<Callout type="warn" title="Fallback FX rate">
-  The legacy `/quote` uses the constant **`FX_RATE_INR_USDC = 88.50`**. The `/v1` quote engine takes the rate from **each anchor's own** `GET /api/quote` (what that anchor will actually price with) and falls back to this constant only if the anchor is unreachable, flagging it as `aggregator-default`.
+<Callout type="info" title="No fallback FX rate">
+  The aggregator has **no default INR rate**. Both `/v1/quotes` and the legacy `/quote` take the rate from **each anchor's own** `GET /api/quote` (what that anchor will actually price with). An anchor that cannot supply one is left out and listed in the response's `unavailable` array; if no eligible anchor can be priced the call fails with `503 rate_unavailable`. Quotes are indicative either way.
 </Callout>
 
 ---

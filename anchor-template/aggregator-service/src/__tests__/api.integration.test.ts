@@ -64,7 +64,7 @@ describe('legacy API — response shapes unchanged (regression)', () => {
       body: JSON.stringify({ amount: 1000, currency: 'INR', asset: 'USDC', rail: 'UPI' }) }));
     expect(Object.keys(q).sort()).toEqual(['anchorId', 'destAsset', 'estimatedFees', 'expiresAt', 'fiatAmount', 'fiatCurrency', 'fxRate', 'id', 'paymentRail', 'reasoning', 'settlementEstMins']);
     expect(typeof q.fiatAmount).toBe('number');
-    expect(q.fxRate).toBe(88.5); // legacy static default, deliberately untouched
+    expect([90, 91]).toContain(q.fxRate); // now the CHOSEN ANCHOR's own rate: there is no static default any more
     const got = await j(await fetch(`${srv.url}/quote/${q.id}`));
     expect(got.expires_at).toBeTruthy();           // legacy GET stays snake_case
     expect(got.anchor_id).toBe(q.anchorId);
@@ -176,14 +176,42 @@ describe('/v1 — public API', () => {
     expect(r.status).toBe(404);
     expect((await j(r)).error.code).toBe('no_eligible_anchor');
   });
-  it('falls back to the aggregator default rate (flagged) when an anchor is unreachable', async () => {
+  const quoteReq = (asset: string) => fetch(`${srv.url}/v1/quotes`, { method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ side: 'buy', amount: '885', fiat: 'INR', asset: { code: asset }, rail: 'UPI' }) });
+  const registerAs = async (id: string, fa: { port: number }, asset: string) => {
+    await register({ id, name: id, domain: `localhost:${fa.port}`, api_url: `http://127.0.0.1:${fa.port}`,
+      capabilities: { supportedAssets: [asset], supportedRails: ['UPI'], settlementModel: 'instant' }, fee_config: {} });
+    await makeRoutable(id);
+  };
+  it('NO fallback rate: when every eligible anchor is unreachable the answer is an explicit 503 rate_unavailable (never a made-up quote)', async () => {
     const dead = await fakeAnchor(); const port = dead.port; await dead.close();
-    await register({ id: 'dead', name: 'Dead', domain: `localhost:${port}`, api_url: `http://127.0.0.1:${port}`,
-      capabilities: { supportedAssets: ['DEADX'], supportedRails: ['UPI'] }, fee_config: {} });
-    await makeRoutable('dead');
-    const { quotes } = await j(await fetch(`${srv.url}/v1/quotes`, { method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ side: 'buy', amount: '885', fiat: 'INR', asset: { code: 'DEADX' }, rail: 'UPI' }) }));
-    expect(quotes[0].rate).toEqual({ inrPerUnit: '88.5', source: 'aggregator-default' });
+    await registerAs('dead', { port }, 'DEADX');
+    const r = await quoteReq('DEADX');
+    expect(r.status).toBe(503);
+    const body = await j(r);
+    expect(body.error.code).toBe('rate_unavailable');
+    expect(body.error.details).toEqual([{ anchorId: 'dead', anchorName: 'dead', reason: 'rate_unavailable' }]);
+  });
+  it('an anchor that cannot price (down / garbage / zero) is excluded AND reported; others still quote', async () => {
+    const live = await fakeAnchor({ rate: '80.00' });
+    const down = await fakeAnchor({ quote: 'down' }), garbage = await fakeAnchor({ quote: 'garbage' }), zero = await fakeAnchor({ quote: 'zero' });
+    await registerAs('mixlive', live, 'MIXX'); await registerAs('mixdown', down, 'MIXX'); await registerAs('mixgarbage', garbage, 'MIXX'); await registerAs('mixzero', zero, 'MIXX');
+    const body = await j(await quoteReq('MIXX'));
+    expect(body.quotes.map((q: any) => q.anchorId)).toEqual(['mixlive']);
+    expect(body.quotes[0].rate).toEqual({ inrPerUnit: '80', source: 'anchor:test-rate' });
+    expect(body.unavailable.map((u: any) => u.anchorId).sort()).toEqual(['mixdown', 'mixgarbage', 'mixzero']);
+    expect(body.unavailable.every((u: any) => u.reason === 'rate_unavailable')).toBe(true);
+    for (const f of [live, down, garbage, zero]) await f.close();
+  });
+  it('successful responses always carry `unavailable` (empty when everything priced)', async () => {
+    const body = await j(await quoteReq('USDC'));
+    expect(body.unavailable).toEqual([]);
+  });
+  it('regression: the aggregator source contains no hardcoded INR rate', async () => {
+    const { readFileSync, readdirSync } = await import('node:fs'); const { fileURLToPath } = await import('node:url');
+    const root = fileURLToPath(new URL('..', import.meta.url));
+    const hits = readdirSync(root).filter((f) => f.endsWith('.ts')).filter((f) => /\b88\.5\b|aggregator-default|FX_RATE_INR_USDC/.test(readFileSync(`${root}/${f}`, 'utf8')));
+    expect(hits).toEqual([]);
   });
   it.each([
     [{ side: 'hold', amount: '1', fiat: 'INR', asset: { code: 'USDC' }, rail: 'UPI' }],

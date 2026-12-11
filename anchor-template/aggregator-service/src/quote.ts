@@ -1,6 +1,10 @@
 import { pool } from './db.js';
-import { calculateBestRoute } from './routing.js';
-import { QUOTE_TTL_SECONDS, FX_RATE_INR_USDC } from './config.js';
+import { rankRoutes } from './routing.js';
+import { QUOTE_TTL_SECONDS } from './config.js';
+import { anchorRate } from './quoteV1.js';
+
+/** The anchor's pricing is unavailable. There is no aggregator default rate. */
+export class RateUnavailableError extends Error {}
 
 export interface Quote {
   id: string;
@@ -24,16 +28,24 @@ export async function createQuote(
   userRegion?: string
 ): Promise<Quote> {
   // 1. Calculate optimal route using Routing Engine
-  // Convert INR amount to token equivalent for limit evaluation
-  const tokenAmt = fiatAmount / FX_RATE_INR_USDC;
-  
-  const route = await calculateBestRoute(tokenAmt, fiatCurrency, destAsset, paymentRail, userRegion);
+  // The INR→token conversion needs a rate, and the only legitimate source is an anchor's OWN rate endpoint (no constant).
+  const [first] = await rankRoutes(1e-7, fiatCurrency, destAsset, paymentRail, userRegion);
+  const firstRate = await anchorRate(first);
+  if (!firstRate.ok) throw new RateUnavailableError(`rate unavailable from anchor ${first.anchorId}`);
+  const tokenAmt = fiatAmount / Number(firstRate.rate.toString());
+
+  const [best] = await rankRoutes(tokenAmt, fiatCurrency, destAsset, paymentRail, userRegion);
+  const routeRate = best.anchorId === first.anchorId ? firstRate : await anchorRate(best);
+  // Legacy response shape: drop the internal fee-schedule fields.
+  const { feeFixed: _f, feePercent: _p, registryLimits: _l, ...route } = best;
+  if (!routeRate.ok) throw new RateUnavailableError(`rate unavailable from anchor ${route.anchorId}`);
+  const anchorFxRate = Number(routeRate.rate.toString());   // the chosen anchor's own rate
 
   // 2. Compute quote parameters
   const expiresAt = new Date(Date.now() + QUOTE_TTL_SECONDS * 1000);
   
   // Calculate total fees in fiat (INR)
-  const estimatedFeesInFiat = route.fees * FX_RATE_INR_USDC;
+  const estimatedFeesInFiat = route.fees * anchorFxRate;
 
   const client = await pool.connect();
   try {
@@ -44,7 +56,7 @@ export async function createQuote(
       `INSERT INTO aggregator.quotes (fiat_amount, fiat_currency, dest_asset, payment_rail, fx_rate, estimated_fees, settlement_est_mins, anchor_id, expires_at)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
        RETURNING *`,
-      [fiatAmount, fiatCurrency, destAsset, paymentRail, FX_RATE_INR_USDC, estimatedFeesInFiat, route.settlementMins, route.anchorId, expiresAt]
+      [fiatAmount, fiatCurrency, destAsset, paymentRail, anchorFxRate, estimatedFeesInFiat, route.settlementMins, route.anchorId, expiresAt]
     );
 
     const quoteId = quoteRes.rows[0].id;
@@ -68,7 +80,7 @@ export async function createQuote(
       fiatCurrency,
       destAsset,
       paymentRail,
-      fxRate: FX_RATE_INR_USDC,
+      fxRate: anchorFxRate,
       estimatedFees: estimatedFeesInFiat,
       settlementEstMins: route.settlementMins,
       anchorId: route.anchorId,

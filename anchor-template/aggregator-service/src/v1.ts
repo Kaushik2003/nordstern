@@ -107,10 +107,12 @@ v1Router.post('/v1/quotes', wrap(async (req, res) => {
     fail(res, 400, 'invalid_request', parsed); return;
   }
   try {
-    const quotes = await createQuotesV1(parsed);
-    res.json({ network: NETWORK, quotes });
+    const { quotes, unavailable } = await createQuotesV1(parsed);
+    // `unavailable` is additive: anchors that were eligible but could not be priced right now (never silently dropped).
+    res.json({ network: NETWORK, quotes, unavailable });
   } catch (err) {
     if (err instanceof QuoteError) {
+      if (err.code === 'rate_unavailable') { res.status(503).json({ error: { code: err.code, message: err.message, details: err.details } }); return; }
       if (err.code === 'amount_out_of_limits') { res.status(422).json({ error: { code: err.code, message: err.message, details: err.details } }); return; }
       fail(res, 404, err.code, 'No anchor supports that asset, rail or region'); return;
     }

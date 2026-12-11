@@ -3,7 +3,8 @@ export const DATABASE_URL = process.env.DATABASE_URL ?? 'postgres://anchor:ancho
 export const QUOTE_TTL_SECONDS = Number(process.env.QUOTE_TTL_SECONDS ?? 300); // 5 mins
 export const HEALTH_CHECK_INTERVAL_MS = Number(process.env.HEALTH_CHECK_INTERVAL_MS ?? 15000); // 15 seconds
 export const FEE_REFRESH_INTERVAL_MS = Number(process.env.FEE_REFRESH_INTERVAL_MS ?? 60000); // 60 seconds
-export const FX_RATE_INR_USDC = Number(process.env.FX_RATE_INR_USDC ?? 88.50);
+// NOTE: there is deliberately NO default INR/USDC rate here. Every quote is priced from the anchor's OWN rate endpoint;
+// when an anchor can't supply one it is reported as unavailable, never priced with an invented number.
 
 // ─── Network ────────────────────────────────────────────────────────────────────
 // The network THIS aggregator serves. Same env var + values the control-plane and

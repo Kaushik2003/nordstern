@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { pool } from './db.js';
-import { createQuote, getQuote } from './quote.js';
+import { createQuote, getQuote, RateUnavailableError } from './quote.js';
 import { calculateBestRoute } from './routing.js';
 import { NETWORK, NETWORK_PASSPHRASES } from './config.js';
 import {
@@ -39,6 +39,7 @@ sdkRouter.post('/quote', async (req, res) => {
     );
     res.json(quote);
   } catch (err) {
+    if (err instanceof RateUnavailableError) { res.status(503).json({ error: err.message, code: 'rate_unavailable' }); return; }
     res.status(500).json({ error: (err as Error).message });
   }
 });

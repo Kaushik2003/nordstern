@@ -1,7 +1,7 @@
 import BigNumber from 'bignumber.js';
 import { pool } from './db.js';
 import { rankRoutes, type RankedRoute } from './routing.js';
-import { FX_RATE_INR_USDC, QUOTE_TTL_SECONDS } from './config.js';
+import { QUOTE_TTL_SECONDS } from './config.js';
 import { safeFetch } from './security.js';
 
 // ─── /v1 quotes ─────────────────────────────────────────────────────────────────
@@ -9,7 +9,7 @@ import { safeFetch } from './security.js';
 //   • all money is decimal-string maths (bignumber.js) — never JS floats
 //   • buy AND sell, issuer-qualified assets, ranked list (not just the single best route)
 //   • rate comes from each anchor's OWN rate endpoint (what that anchor will actually use),
-//     falling back to the aggregator default only when the anchor can't be reached
+//     and an anchor that can't supply one is REPORTED as unavailable (never priced with a default)
 //   • every quote is INDICATIVE (binding: false) — the anchor's SEP-24 interactive page is
 //     the source of truth for the final price. Never present these as guaranteed.
 
@@ -46,7 +46,7 @@ export interface QuoteV1 {
 export interface Limits { min: string | null; max: string | null; source: 'anchor' | 'registry' | 'unknown' }
 
 export class QuoteError extends Error {
-  constructor(public code: 'no_eligible_anchor' | 'amount_out_of_limits', message: string, public details?: unknown) { super(message); }
+  constructor(public code: 'no_eligible_anchor' | 'amount_out_of_limits' | 'rate_unavailable', message: string, public details?: unknown) { super(message); }
 }
 
 const num = (v: unknown): BigNumber | null => {
@@ -100,22 +100,28 @@ export function computeSell(asset: BigNumber, inrPerUnit: BigNumber, fixed: BigN
 }
 
 // ── Anchor's own rate ───────────────────────────────────────────────────────────
-// The anchor business-server exposes the rate it prices with at GET /api/quote
-// (walletApi.ts) → { inrPerUnit: "88.52", source }. Unreachable/garbage → aggregator default.
-async function anchorRate(r: RankedRoute): Promise<{ rate: BigNumber; source: string; limits: Limits }> {
+// The anchor business-server exposes the rate it prices with at GET /api/quote (walletApi.ts) →
+// { inrPerUnit: "88.52", source }. There is NO aggregator-side default: unreachable / garbage / non-positive means the
+// anchor's price is UNAVAILABLE and it is reported as such (a quote built from an invented rate would be worse than none).
+export type AnchorRate =
+  | { ok: true; rate: BigNumber; source: string; limits: Limits }
+  | { ok: false; reason: 'unreachable' | 'invalid_response' };
+
+export async function anchorRate(r: RankedRoute): Promise<AnchorRate> {
+  let body: { inrPerUnit?: unknown; source?: unknown; minAmount?: unknown; maxAmount?: unknown; stale?: unknown };
   try {
     const res = await safeFetch(`${r.apiUrl}/api/quote`, { headers: { Accept: 'application/json' } }, { anchorId: r.anchorId, timeoutMs: 3000 });
-    if (res.ok) {
-      const body = (await res.json()) as { inrPerUnit?: unknown; source?: unknown; minAmount?: unknown; maxAmount?: unknown };
-      const rate = new BigNumber(String(body.inrPerUnit));
-      if (rate.isFinite() && rate.gt(0)) {
-        return { rate, source: `anchor:${String(body.source ?? 'rate').slice(0, 40)}`,
-          limits: resolveLimits({ min: body.minAmount, max: body.maxAmount }, r.registryLimits) };
-      }
-    }
-  } catch { /* fall through to default */ }
-  return { rate: new BigNumber(FX_RATE_INR_USDC), source: 'aggregator-default', limits: resolveLimits(null, r.registryLimits) };
+    if (!res.ok) return { ok: false, reason: 'unreachable' };
+    body = (await res.json()) as typeof body;
+  } catch { return { ok: false, reason: 'unreachable' }; }
+  const rate = new BigNumber(String(body.inrPerUnit));
+  if (!rate.isFinite() || rate.lte(0)) return { ok: false, reason: 'invalid_response' };
+  return { ok: true, rate, source: `anchor:${String(body.source ?? 'rate').slice(0, 40)}`,
+    limits: resolveLimits({ min: body.minAmount, max: body.maxAmount }, r.registryLimits) };
 }
+
+/** An anchor that was a candidate but could not be priced right now. */
+export interface UnavailableAnchor { anchorId: string; anchorName: string; reason: 'rate_unavailable' }
 
 export interface QuoteRequest {
   side: Side;
@@ -133,13 +139,35 @@ const assetLeg = (asset: { code: string; issuer?: string }, a: BigNumber): Leg =
   amount: a.toFixed(ASSET_DP),
 });
 
-export async function createQuotesV1(req: QuoteRequest): Promise<QuoteV1[]> {
-  const amount = new BigNumber(req.amount);
-  // Eligibility/limits need the amount in ASSET units; estimate with the default rate for buys.
-  const assetEstimate = req.side === 'buy' ? amount.dividedBy(FX_RATE_INR_USDC).toNumber() : amount.toNumber();
-  const routes = (await rankRoutes(assetEstimate, req.fiat, req.asset.code, req.rail, req.region, req.asset.issuer)).slice(0, MAX_QUOTES);
+const PROBE_AMOUNT = 1e-7;   // "any anchor at all": used only to enumerate candidates before their own rates are known
+const MAX_PROBED = 10;
 
-  const rated = await Promise.all(routes.map(async (r) => ({ r, ...(await anchorRate(r)) })));
+export async function createQuotesV1(req: QuoteRequest): Promise<{ quotes: QuoteV1[]; unavailable: UnavailableAnchor[] }> {
+  const amount = new BigNumber(req.amount);
+  const cache = new Map<string, AnchorRate>();
+  const rateOf = async (r: RankedRoute) => { let v = cache.get(r.anchorId); if (!v) { v = await anchorRate(r); cache.set(r.anchorId, v); } return v; };
+
+  // Eligibility/liquidity needs the amount in ASSET units. For a sell that IS the amount. For a buy it depends on each
+  // anchor's own rate, so enumerate candidates first, price them, then re-rank with an estimate derived from REAL anchor
+  // rates (the cheapest rate gives the largest asset amount: the conservative figure for the capacity check).
+  let routes: RankedRoute[];
+  if (req.side === 'sell') {
+    routes = (await rankRoutes(amount.toNumber(), req.fiat, req.asset.code, req.rail, req.region, req.asset.issuer)).slice(0, MAX_QUOTES);
+  } else {
+    const probe = (await rankRoutes(PROBE_AMOUNT, req.fiat, req.asset.code, req.rail, req.region, req.asset.issuer)).slice(0, MAX_PROBED);
+    const priced = (await Promise.all(probe.map(async (r) => ({ r, v: await rateOf(r) })))).flatMap((x) => (x.v.ok ? [x.v.rate] : []));
+    if (priced.length === 0) {
+      throw new QuoteError('rate_unavailable', 'No eligible anchor could supply a rate right now',
+        probe.map((r) => ({ anchorId: r.anchorId, anchorName: r.name, reason: 'rate_unavailable' })));
+    }
+    const estimate = amount.dividedBy(BigNumber.min(...priced)).toNumber();
+    routes = (await rankRoutes(estimate, req.fiat, req.asset.code, req.rail, req.region, req.asset.issuer)).slice(0, MAX_QUOTES);
+  }
+
+  const all = await Promise.all(routes.map(async (r) => ({ r, v: await rateOf(r) })));
+  const unavailable: UnavailableAnchor[] = all.filter((x) => !x.v.ok).map((x) => ({ anchorId: x.r.anchorId, anchorName: x.r.name, reason: 'rate_unavailable' }));
+  const rated = all.flatMap((x) => (x.v.ok ? [{ r: x.r, rate: x.v.rate, source: x.v.source, limits: x.v.limits }] : []));
+  if (rated.length === 0) throw new QuoteError('rate_unavailable', 'No eligible anchor could supply a rate right now', unavailable);
   const expiresAt = new Date(Date.now() + QUOTE_TTL_SECONDS * 1000);
 
   const built: Array<{ route: RankedRoute; math: QuoteMath; rate: BigNumber; source: string; limits: Limits }> = [];
@@ -205,7 +233,7 @@ export async function createQuotesV1(req: QuoteRequest): Promise<QuoteV1[]> {
       });
     }
     await client.query('COMMIT');
-    return out;
+    return { quotes: out, unavailable };
   } catch (err) {
     await client.query('ROLLBACK');
     throw err;
@@ -235,7 +263,7 @@ export function quoteRowToV1(row: Record<string, any>): (Omit<QuoteV1, 'rank' | 
     pay: side === 'buy' ? fiat : assetAmt,
     receive: side === 'buy' ? assetAmt : fiat,
     fee: assetLeg(asset, new BigNumber(row.fee_asset)),
-    rate: { inrPerUnit: new BigNumber(row.fx_rate).toFixed(), source: row.rate_source ?? 'aggregator-default' },
+    rate: { inrPerUnit: new BigNumber(row.fx_rate).toFixed(), source: row.rate_source ?? 'unknown' },
     limits: { min: row.limit_min != null ? new BigNumber(row.limit_min).toFixed() : null, max: row.limit_max != null ? new BigNumber(row.limit_max).toFixed() : null, source: row.limit_source ?? 'unknown' },
     settlementEstimateMinutes: Number(row.settlement_est_mins),
     expiresAt: expiresAt.toISOString(),

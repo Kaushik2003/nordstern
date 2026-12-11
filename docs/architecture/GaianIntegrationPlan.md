@@ -1,6 +1,6 @@
 # Gaian international QR payments: research and integration plan (for approval)
 
-Status: **PLAN ONLY, no integration code written.** Source: Gaian API v2 documentation read 2026-12-11 (30 pages, `developer.gaian.network`);
+Status: **G0 done (see GaianG0Findings.md); G1-G3 implemented (provider, validator, durable orders) and tested; G4-G7 pending review.** Source: Gaian API v2 documentation read 2026-12-11 (30 pages, `developer.gaian.network`);
 no live endpoint was called (no credentials yet). Anything the docs do not state is marked **NOT STATED**. Items to prove against the
 sandbox are in "G0 spike".
 

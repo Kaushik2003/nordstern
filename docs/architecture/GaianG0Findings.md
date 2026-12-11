@@ -30,10 +30,28 @@ Run with `anchor-template/business-server/scripts/gaian-g0` against `https://san
 7. **Idempotency.** Re-placing an order for a consumed quote -> `409 CONFLICT "order already submitted for this quote"`: the 409 does **not** include the existing `orderId`. Recovery therefore = `GET /users/{id}/orders` (returns `orderId`, status, `fiatAmount`, `expiresAt`; the quoteId is not in the list) and match by amount/time.
 8. **Status / verify.** `GET /orders/{id}` -> `1 awaiting_deposit`. `POST /orders/{id}/verify {transactionHash: "00..0"}` -> HTTP 200, `status 0 pending`, message "tx not found" (as documented).
 
-## Still unverified (needs a testnet USDC payment, no real money)
-- The payment path itself: sign + submit the XDR from a funded testnet account holding testnet USDC, `verify`, then the `completed` (10) transition and timing.
-- What the sandbox does on under/over-payment, wrong memo, late payment, and `ORDER_EXPIRED`; refund behaviour; webhook delivery and retry cadence.
-- Whether `sourceAsset: XLM` (path payment) works on testnet.
+## Payment spike (testnet USDC, throwaway wallet; verified live 2026-12-12)
+Every submission was guarded (testnet passphrase + Horizon, the testnet USDC issuer, a single payment to the order's deposit address, <= 5 USDC) and printed network/issuer/destination/amount first.
+
+| Scenario | Result |
+|---|---|
+| Correct payment | `verify` -> `1 verified` ("verified and dispatched"), order `processing` within ~1 s, `completed` ~10 s later. Settlement amount shown on the final order is rounded to 6 dp (`2.131370`) although the order said 7 dp (`2.1313699`). |
+| Wrong memo | `verify` -> `2 failed` ("memo does not match expected order memo"); order terminal `failed`. **The USDC is not returned**: payer balance unchanged hours later; there is no refund endpoint. |
+| Underpayment (90%) | `verify` -> `2 failed` ("amount 19182329 < expected 21313699"); order `failed`; funds not returned. The check is exact (`<`), overpayment untested. |
+| Late payment (correct memo + amount, ~190 s after `expiresAt`, tx built without the order's time bounds) | **Verified and completed.** The order still read `awaiting_deposit` after expiry (no auto-expiry observed within 3 min); Gaian does not enforce `expiresAt` itself: only the transaction's own time bounds do. `ORDER_EXPIRED` was not observed. |
+| Re-verify a completed order, 5 concurrent | all `409`; order stays `completed`. |
+| Verify order B with order A's already-used hash | `verify` -> `2 failed` (memo mismatch) and **order B became terminal `failed`**: a failed verify is terminal, so never verify speculatively. |
+| Order list | items carry `orderId, status, fiatAmount, fiatCurrency, cryptoAmount, expiresAt, createdAt, payment, cryptoTransfer` (no quote id, no memo). `expiresAt` = the quote's expiry **rounded to the nearest second**. Two same-amount quotes issued 1.5 s apart had different rounded expiries. |
+| Quote / order lifetime | observed **~180 s** (docs say 120 s); the order's `expiresAt` equals the quote's. An expired quote: `404 Quote not found`. Never hardcode it: use `expiresAt`. |
+| Velocity | the 5th order inside 60 s: `429 ERR_USER_RATE_LIMIT_EXCEEDED` ("at most 4 per 60 seconds. Try again in N seconds"); not executed. |
+
+## Webhooks (bounded investigation; partly unverified)
+- Management API works: `POST /api/v2/webhook-endpoints {url, eventTypes}` returns `id` + `secret`; `.../test` delivers a signed sample synchronously. A real `order.status.updated` ping arrived through an ngrok tunnel with a **valid** signature (`X-Gaian-Signature: sha256=hex(HMAC_SHA256(secret, "{X-Gaian-Timestamp}.{rawBody}"))`), `Content-Type: application/json`, `X-Gaian-Event`, `X-Gaian-Delivery`, ~0-1 s clock skew; payload keys `orderId,status,fiatAmount,fiatCurrency,cryptoAmount,cryptoCurrency,exchangeRate,createdAt,updatedAt` (no `statusLabel` in the sample).
+- **Not verified:** deliveries for real orders. Across two runs (endpoint subscribed to `order.status.updated`, then `*`), orders went `processing` -> `completed` and Gaian's own delivery log for the endpoint stayed **empty** for several minutes. Retry cadence and failure behaviour therefore remain unobserved. Decision: webhooks are optional notifications; polling + reconciliation complete every lifecycle.
+
+## Still unverified
+- Overpayment behaviour; `ORDER_EXPIRED`; whether Gaian ever refunds a failed payment (none observed); webhook deliveries for real orders and retry cadence.
+- Whether `sourceAsset: XLM` (path payment) works on testnet (not used: classic USDC only).
 
 ## Implications for the plan
 - G1: signing client must send `X-Request-ID`, no-body for empty objects, accurate clock, padded base64url. Nothing may rely on Gaian replay protection.

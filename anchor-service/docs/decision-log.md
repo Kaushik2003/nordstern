@@ -95,3 +95,13 @@
 - **Reset support:** vendored sha256-pinned WASM + `ensure.mjs`; SEP-45 advertised only if the web-auth contract is live.
 - **Open:** shared wallet origin (recommend a dedicated `wallet.` origin + popup); contract-account withdrawals need a muxed-address memo redesign.
 
+
+## DL-015 — International QR payments (Gaian): separate capability, testnet-only, durable order state
+- **Decision:** "Pay abroad by QR" is its own capability (`business-server/src/qrpay`, tables `qr_payers`/`qr_payments`/`qr_payment_events`), not part of the INR anchor flow. Classic (G...) wallets only. Fenced to Stellar testnet + the provider sandbox (`assertTestnetOnly`); there is no flag for mainnet or the production host.
+- **Provider seam:** `QrPayProvider` with a labelled mock (shaped like the live sandbox, with failure injection) and `GaianProvider` (server-side HMAC; credentials from env, redacted everywhere). Direct sandbox KYC only; DIDIT reuse is NOT assumed (needs Gaian partner approval).
+- **Validation:** the provider-built XDR is hostile input: exact network-bound source, single USDC payment (pinned issuer), exact deposit address, exact 7-dp amount, exact text memo, fee cap, time bounds <= the provider's `expiresAt` with signing time left; re-validated on the signed XDR before submission and against the ledger before `verify`.
+- **Expiry:** always the provider's `expiresAt` (observed ~180 s, not the documented 120 s); orders without enough time left are refused.
+- **Ordering rules:** claim before the provider call (one claim per customer+quote); an ambiguous `placeOrder` is never retried and is recovered by reading the order list (rounded expiry + amount + currency + time window; one match adopted for tracking but not payable, none after the quote expired = not created, several = operator review); tx hash persisted before submission and ambiguity resolved by hash lookup, not resubmission; `verify` only after the ledger shows the exact payment (a failed verify is terminal at the provider).
+- **Funds sent but not settled:** operator review with explicit "may not be recoverable, no refund promised" wording; Gaian has no refund API and none was observed.
+- **Webhooks:** optional. Polling/reconciliation complete every lifecycle; real-order webhook deliveries were not observed in the sandbox.
+- **Open:** G4-G7 (customer app, SDK, console, docs/CI hardening); production KYC and platform terms with Gaian; the sandbox's real-order webhooks.

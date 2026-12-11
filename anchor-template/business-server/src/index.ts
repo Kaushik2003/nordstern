@@ -1,5 +1,6 @@
 import { createApp } from './app.js';
 import { startWithdrawalPoller } from './poller.js';
+import { startQrPayWorker } from './qrpay/routes.js';
 import { reconcileDepositReleases, startReleaseReconciler } from './releases.js';
 import { startKycReconciler } from './adapters/kyc/didit.js';
 import { runMigrations } from './migrate.js';
@@ -33,6 +34,7 @@ startReleaseReconciler();
 // DIDIT webhooks can't reach per-anchor subdomains (one DIDIT account, many anchors) — poll
 // PROCESSING sessions so KYC resolves without the callback. No-op unless the provider is DIDIT.
 if (PROVIDERS.kyc === 'didit') startKycReconciler();
+startQrPayWorker();   // international QR payments reconciliation (no-op unless QRPAY_ENABLED=true; testnet only)
 startPolicyRefresh();   // operator-configurable guard thresholds (anchor_settings), refreshed every 30s
 warmPriceGuard();   // fire-and-forget: primes the independent reference so the first new order doesn't pay the cold start
 

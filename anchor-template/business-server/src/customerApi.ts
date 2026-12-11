@@ -10,6 +10,7 @@ import { getQuote as getWithdrawalQuote, isExpired, type WithdrawalQuote } from 
 import { inrFor } from './pricing.js';
 import { requireCustomerSession, fetchCustomerWallets } from './customerSession.js';
 import { propagateKycToPlatform } from './kycPropagate.js';
+import { qrpayCustomerRouter } from './qrpay/routes.js';
 
 // ─── Customer-facing API (ns_customer session) ──────────────────────────────────
 // Tenant-isolated to THIS anchor. History is scoped to the authenticated customer's
@@ -18,6 +19,8 @@ import { propagateKycToPlatform } from './kycPropagate.js';
 
 export const customerApiRouter = Router();
 customerApiRouter.use('/customer', requireCustomerSession);
+// International QR payments: a separate capability (404 unless QRPAY_ENABLED=true, testnet only).
+customerApiRouter.use('/customer/pay', qrpayCustomerRouter);
 
 // SEP-24 status → friendly customer phase. Only real statuses.
 function phase(status: string): string {

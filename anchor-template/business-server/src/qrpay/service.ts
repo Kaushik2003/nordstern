@@ -40,6 +40,8 @@ function defaultDeps(): QrDeps {
   return { provider, horizon: horizonHttp(c.horizonUrl), now: () => Date.now() };
 }
 const D = (): QrDeps => (deps ??= defaultDeps());
+/** The configured provider (for read-only parse calls from the HTTP layer). */
+export const _provider = (): QrPayProvider => D().provider;
 
 const ctxFor = (payer: string, minRemainingSec?: number): ValidationContext => {
   const c = qrpayConfig(); assertTestnetOnly(c);
@@ -342,6 +344,29 @@ async function sweepAwaiting(r: PaymentRow): Promise<void> {
 }
 
 const LEASE_MS = 60_000;
+export let lastReconcile: { at: number; examined: number } | null = null;
+async function stepOne(r: PaymentRow): Promise<void> {
+  try {
+    switch (r.state) {
+      case 'order_requested': if (D().now() - r.claimed_at.getTime() > 30_000 && (await transition(r.id, 'order_requested', 'order_unknown', { last_error: 'claim_stale' }, 'order_unknown', 'no response recorded: treated as ambiguous'))) await recoverOrder(r.id); break;
+      case 'order_unknown': await recoverOrder(r.id); break;
+      case 'awaiting_payment': await sweepAwaiting(r); break;
+      case 'submitting': if (D().now() - r.updated_at.getTime() > 60_000) { await transition(r.id, 'submitting', 'submit_unknown', { last_error: 'crash_during_submit' }, 'submit_unknown', 'found mid-submission'); } break;
+      case 'submitted': case 'submit_unknown': await confirmChain(r); break;
+      case 'onchain_confirmed': await verifyWithProvider(r); break;
+      case 'verifying': await resolveVerifying(r); break;
+      case 'processing': await pollProvider(r); break;
+    }
+  } catch (e) { log.warn('qrpay: reconcile step failed', { payment: r.id, state: r.state, err: short((e as Error).message) }); }
+  finally { await pool.query('UPDATE nordstern.qr_payments SET lease_until = NULL WHERE id = $1', [r.id]).catch(() => {}); }
+}
+/** Advance ONE payment now (the customer's "refresh"): same lease + conditional steps as the background pass, so it is safe next to it. */
+export async function reconcileOne(customerId: string | null, id: string): Promise<PaymentRow | null> {
+  const now = D().now();
+  const { rows } = await pool.query(`UPDATE nordstern.qr_payments SET lease_until = $2 WHERE id = $1 AND ($4::text IS NULL OR customer_id = $4) AND state NOT IN ('completed','failed_unpaid','expired_unpaid','rejected','resolved','needs_review') AND (lease_until IS NULL OR lease_until < $3) RETURNING *`, [id, new Date(now + LEASE_MS), new Date(now), customerId]);
+  if (rows[0]) await stepOne(rows[0] as PaymentRow);
+  return load(id);
+}
 /**
  * Safe across several server instances and restarts: each pass LEASES a batch of open payments (FOR UPDATE SKIP LOCKED + lease_until), so two workers
  * never act on the same row at once; a crashed worker's lease simply expires. Every step below is additionally a conditional UPDATE, so even a
@@ -353,21 +378,8 @@ export async function reconcileQrPayments(limit = 50): Promise<{ examined: numbe
     `UPDATE nordstern.qr_payments SET lease_until = $2 WHERE id IN (
        SELECT id FROM nordstern.qr_payments WHERE state NOT IN ('completed','failed_unpaid','expired_unpaid','rejected','resolved','needs_review') AND (lease_until IS NULL OR lease_until < $1)
        ORDER BY updated_at ASC LIMIT $3 FOR UPDATE SKIP LOCKED) RETURNING *`, [new Date(now), new Date(now + LEASE_MS), limit]);
-  for (const r of rows as PaymentRow[]) {
-    try {
-      switch (r.state) {
-        case 'order_requested': if (D().now() - r.claimed_at.getTime() > 30_000 && (await transition(r.id, 'order_requested', 'order_unknown', { last_error: 'claim_stale' }, 'order_unknown', 'no response recorded: treated as ambiguous'))) await recoverOrder(r.id); break;
-        case 'order_unknown': await recoverOrder(r.id); break;
-        case 'awaiting_payment': await sweepAwaiting(r); break;
-        case 'submitting': if (D().now() - r.updated_at.getTime() > 60_000) { await transition(r.id, 'submitting', 'submit_unknown', { last_error: 'crash_during_submit' }, 'submit_unknown', 'found mid-submission'); } break;
-        case 'submitted': case 'submit_unknown': await confirmChain(r); break;
-        case 'onchain_confirmed': await verifyWithProvider(r); break;
-        case 'verifying': await resolveVerifying(r); break;
-        case 'processing': await pollProvider(r); break;
-      }
-    } catch (e) { log.warn('qrpay: reconcile step failed', { payment: r.id, state: r.state, err: short((e as Error).message) }); }
-    finally { await pool.query('UPDATE nordstern.qr_payments SET lease_until = NULL WHERE id = $1', [r.id]).catch(() => {}); }
-  }
+  for (const r of rows as PaymentRow[]) await stepOne(r);
+  lastReconcile = { at: D().now(), examined: rows.length };
   return { examined: rows.length };
 }
 
@@ -435,3 +447,21 @@ export async function listForCustomer(customerId: string): Promise<CustomerPayme
   return (await pool.query('SELECT * FROM nordstern.qr_payments WHERE customer_id = $1 ORDER BY created_at DESC LIMIT 50', [customerId])).rows.map(viewOf);
 }
 export const _test = { load, isTerminal };
+
+// ─── operator monitoring (read-only helpers) ────────────────────────────────────────────────────────────────────────────────
+const REDACT = ['unsigned_xdr', 'signed_xdr', 'qr_hash'];
+const redactRow = (r: PaymentRow) => { const o: Record<string, unknown> = { ...r }; for (const k of REDACT) delete o[k]; return o; };
+export async function adminList(o: { state?: string; limit?: number } = {}): Promise<Record<string, unknown>[]> {
+  const { rows } = await pool.query(`SELECT * FROM nordstern.qr_payments WHERE ($1::text IS NULL OR state = $1) ORDER BY created_at DESC LIMIT $2`, [o.state ?? null, Math.min(o.limit ?? 100, 500)]);
+  return rows.map(redactRow);
+}
+export async function adminDetail(id: string): Promise<{ payment: Record<string, unknown>; events: unknown[] } | null> {
+  const r = await load(id); if (!r) return null;
+  return { payment: redactRow(r), events: (await pool.query('SELECT at, kind, from_state, to_state, detail FROM nordstern.qr_payment_events WHERE payment_id = $1 ORDER BY id', [id])).rows };
+}
+export async function adminHealth(): Promise<Record<string, unknown>> {
+  const counts = Object.fromEntries((await pool.query('SELECT state, count(*)::int n FROM nordstern.qr_payments GROUP BY state')).rows.map((r) => [r.state, r.n]));
+  const now = new Date(D().now());
+  const stuck = (await pool.query(`SELECT count(*)::int n, COALESCE(EXTRACT(EPOCH FROM ($1::timestamptz - min(updated_at))), 0)::int AS oldest FROM nordstern.qr_payments WHERE state NOT IN ('completed','failed_unpaid','expired_unpaid','rejected','resolved','needs_review') AND updated_at < $1::timestamptz - interval '10 minutes'`, [now])).rows[0];
+  return { provider: D().provider.name, network: 'testnet', counts, review: counts.needs_review ?? 0, stuckOver10Min: stuck.n, oldestStuckSec: stuck.oldest, lastReconcile: lastReconcile ? { at: new Date(lastReconcile.at).toISOString(), examined: lastReconcile.examined } : null };
+}

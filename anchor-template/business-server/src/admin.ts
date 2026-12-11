@@ -13,6 +13,7 @@ import { listUnmatchedInbound } from './treasuryLedger.js';
 import { listPriceAudit, priceAuditSummary } from './priceAudit.js';
 import { BOUNDS, CONFIG_REASONS, ConfigError, currentPolicy, defaultPolicy, savePolicy } from './priceGuardConfig.js';
 import { guardApplies, priceGuard, quoteWithAssessment } from './pricing.js';
+import { qrpayAdminRouter } from './qrpay/routes.js';
 
 // ─── Admin API (operator dashboard) ────────────────────────────────────────────
 // Read-only, live data for the Next.js dashboard: treasury float, transaction
@@ -21,6 +22,7 @@ import { guardApplies, priceGuard, quoteWithAssessment } from './pricing.js';
 // real auth/API-keys are a Phase E/F concern.
 
 export const adminRouter = Router();
+adminRouter.use('/qrpay', qrpayAdminRouter);
 
 const num = (v: any) => Number(v ?? 0);
 

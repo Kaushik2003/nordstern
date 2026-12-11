@@ -19,7 +19,7 @@ export async function startTestDb(): Promise<TestDb> {
 export interface FakeAnchor { port: number; close: () => Promise<void>; hits: string[] }
 
 /** A stand-in anchor: business-server rate/health endpoints + a stellar.toml. */
-export async function fakeAnchor(o: { rate?: string; passphrase?: string; limits?: { min: number; max: number }; quote?: 'down' | 'garbage' | 'zero' } = {}): Promise<FakeAnchor> {
+export async function fakeAnchor(o: { rate?: string; passphrase?: string; limits?: { min: number; max: number }; quote?: 'down' | 'garbage' | 'zero'; meta?: Record<string, unknown> } = {}): Promise<FakeAnchor> {
   const hits: string[] = [];
   const server = http.createServer((req, res) => {
     hits.push(`${req.method} ${req.url}`);
@@ -27,7 +27,7 @@ export async function fakeAnchor(o: { rate?: string; passphrase?: string; limits
     if (req.url === '/api/quote' && o.quote === 'down') { res.statusCode = 503; return void res.end(); }
     if (req.url === '/api/quote' && o.quote === 'garbage') return json({ inrPerUnit: 'abc', source: 'x' });
     if (req.url === '/api/quote' && o.quote === 'zero') return json({ inrPerUnit: '0', source: 'x' });
-    if (req.url === '/api/quote') return json({ inrPerUnit: o.rate ?? '90.00', source: 'test-rate', ...(o.limits ? { minAmount: o.limits.min, maxAmount: o.limits.max } : {}) });
+    if (req.url === '/api/quote') return json({ inrPerUnit: o.rate ?? '90.00', source: 'test-rate', ...(o.meta ?? {}), ...(o.limits ? { minAmount: o.limits.min, maxAmount: o.limits.max } : {}) });
     if (req.url === '/health' || req.url === '/admin/summary') return json({ status: 'ok' });
     if (req.url === '/.well-known/stellar.toml') {
       res.setHeader('content-type', 'text/plain');

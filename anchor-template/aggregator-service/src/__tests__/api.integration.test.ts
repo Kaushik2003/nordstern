@@ -203,6 +203,46 @@ describe('/v1 — public API', () => {
     expect(body.unavailable.every((u: any) => u.reason === 'rate_unavailable')).toBe(true);
     for (const f of [live, down, garbage, zero]) await f.close();
   });
+  const REF = { source: 'reflector', role: 'reference_only', referenceNetwork: 'mainnet', anchorNetwork: 'testnet', inrPerUsdc: '92.727511', asOf: '2026-12-11T10:00:00Z', ageSeconds: 90, inrUsd: 'x' };
+  const GUARD = { status: 'warn', mode: 'advisory', blocked: false, deviationBps: 120, depegBps: 4, reasons: [{ code: 'deviation_warn', message: 'free text' }] };
+  it('relays VALIDATED reference + guard on each quote (and on GET by id) without ever pricing from them', async () => {
+    const a = await fakeAnchor({ rate: '70.00', meta: { reference: REF, guard: GUARD } });
+    await registerAs('metaok', a, 'METAX');
+    const { quotes } = await j(await quoteReq('METAX'));
+    expect(quotes[0].rate).toEqual({ inrPerUnit: '70', source: 'anchor:test-rate',
+      reference: { source: 'reflector', role: 'reference_only', referenceNetwork: 'mainnet', anchorNetwork: 'testnet', inrPerUsdc: '92.727511', asOf: '2026-12-11T10:00:00.000Z', ageSeconds: 90 },
+      guard: { status: 'warn', mode: 'advisory', blocked: false, deviationBps: 120, depegBps: 4, reasons: ['deviation_warn'] } });
+    expect(quotes[0].receive.amount).toBe('12.6428571');                          // 885 / 70: priced from the ANCHOR's rate, not the 92.72 reference
+    const got = await j(await fetch(`${srv.url}/v1/quotes/${quotes[0].id}`));
+    expect(got.rate).toEqual(quotes[0].rate);                                    // persisted
+    await a.close();
+  });
+  it('malformed advisory metadata is dropped, the quote is still served', async () => {
+    const a = await fakeAnchor({ rate: '70.00', meta: { reference: { ...REF, role: 'executable' }, guard: { ...GUARD, status: 'great' } } });
+    await registerAs('metabad', a, 'METAY');
+    const { quotes } = await j(await quoteReq('METAY'));
+    expect(quotes[0].rate).toEqual({ inrPerUnit: '70', source: 'anchor:test-rate' });
+    await a.close();
+  });
+  it('an anchor whose guard is BLOCKING (enforce) is excluded and reported as price_check_pause; others still quote', async () => {
+    const live = await fakeAnchor({ rate: '70.00' });
+    const paused = await fakeAnchor({ rate: '60.00', meta: { guard: { status: 'block', mode: 'enforce', blocked: true, deviationBps: 900, depegBps: 1, reasons: [{ code: 'deviation_block', message: 'm' }] } } });
+    await registerAs('pauselive', live, 'METAZ'); await registerAs('pausepaused', paused, 'METAZ');
+    const body = await j(await quoteReq('METAZ'));
+    expect(body.quotes.map((q: any) => q.anchorId)).toEqual(['pauselive']);
+    expect(body.unavailable).toEqual([{ anchorId: 'pausepaused', anchorName: 'pausepaused', reason: 'price_check_pause' }]);
+    await live.close(); await paused.close();
+  });
+  it('if EVERY eligible anchor is paused: 503 rate_unavailable with reason price_check_pause (advisory-mode blocks never exclude)', async () => {
+    const paused = await fakeAnchor({ meta: { guard: { status: 'block', mode: 'enforce', blocked: true, deviationBps: 900, depegBps: 1, reasons: [] } } });
+    const advisory = await fakeAnchor({ meta: { guard: { status: 'block', mode: 'advisory', blocked: false, deviationBps: 900, depegBps: 1, reasons: [] } } });
+    await registerAs('allpaused', paused, 'METAP'); await registerAs('advonly', advisory, 'METAQ');
+    const r = await quoteReq('METAP'); expect(r.status).toBe(503);
+    expect((await j(r)).error.details).toEqual([{ anchorId: 'allpaused', anchorName: 'allpaused', reason: 'price_check_pause' }]);
+    const ok = await j(await quoteReq('METAQ'));
+    expect(ok.quotes).toHaveLength(1); expect(ok.quotes[0].rate.guard).toMatchObject({ status: 'block', blocked: false });
+    await paused.close(); await advisory.close();
+  });
   it('successful responses always carry `unavailable` (empty when everything priced)', async () => {
     const body = await j(await quoteReq('USDC'));
     expect(body.unavailable).toEqual([]);

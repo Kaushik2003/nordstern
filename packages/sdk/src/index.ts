@@ -3,6 +3,7 @@
 export * from './errors.js';
 export * from './assets.js';
 export * from './money.js';
+export { isKnownFiat, knownFiatCodes } from './currency.js';
 export * from './config.js';
 export { Nordstern } from './client.js';
 export type { Anchor, AnchorAsset, Limits, ListAnchorsOptions } from './anchors.js';
@@ -14,7 +15,7 @@ export { classifyAccount } from './sep10.js';
 export type { AccountKind } from './sep10.js';
 export type { InteractiveTransaction, Sep24Kind } from './sep24.js';
 export type { PayOptions, PayTarget, PaymentCheck, PaymentSummary, TrustlineResult, TrustlineSummary } from './flows.js';
-export type { PaymentReceipt, MemoSpec } from './payments.js';
+export type { PaymentReceipt, PaymentRecord, MemoSpec } from './payments.js';
 export type { AnchorTransaction, Sep24Status, WithdrawalInstructions } from './transactionModel.js';
 export { SEP24_STATUSES, TERMINAL_STATUSES, isTerminalStatus } from './transactionModel.js';
 export type { GetOptions, WatchOptions, TxRef } from './transactions.js';

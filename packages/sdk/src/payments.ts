@@ -15,6 +15,25 @@ export const RESOLVE_GRACE_MS = 30_000;     // Horizon ingestion lag allowance a
 export const RESOLVE_INTERVAL_MS = 2_000;
 
 export interface PaymentReceipt { hash: string; ledger: number }
+
+/**
+ * What an app must durably store to recover an uncertain payment after a crash or restart. JSON-safe.
+ * It is handed to `onBeforeSubmit` BEFORE the transaction is sent.
+ */
+export interface PaymentRecord {
+  v: 1;
+  /** Stellar transaction hash (hex). */
+  hash: string;
+  anchorId: string;
+  anchorTransactionId: string;
+  account: string;
+  network: string;
+  /** Unix seconds after which the transaction can no longer be applied. */
+  maxTimeSec: number;
+  /** Canonical asset id (`stellar:CODE:ISSUER`) and decimal amount, for display/audit. */
+  asset: string;
+  amount: string;
+}
 export interface MemoSpec { type: 'text' | 'id' | 'hash'; value: string }
 
 // ─── Building (locally, with stellar-sdk) ──────────────────────────────────────
@@ -135,7 +154,7 @@ export class Payments {
    * comes back, then submit. After the signed XDR leaves this function's hands the outcome is only
    * ever "confirmed", "definitely failed" or "unknown (with the hash)" — never a silent guess.
    */
-  async signAndSubmit(tx: Transaction, source: string, wallet: WalletAdapter, signal?: AbortSignal): Promise<PaymentReceipt> {
+  async signAndSubmit(tx: Transaction, source: string, wallet: WalletAdapter, signal?: AbortSignal, beforeSubmit?: () => void | Promise<void>): Promise<PaymentReceipt> {
     const { config, now } = this.ctx;
     const maxTime = Number(tx.timeBounds!.maxTime);
     const hash = tx.hash().toString('hex');
@@ -152,6 +171,13 @@ export class Payments {
       throw new WalletRejectedError(undefined, { cause: e });
     }
     const verified = verifySigned(tx, signedXdr, source, config.networkPassphrase);
+    // The point of no return is the NEXT line. If the app cannot durably record this payment first, do not send it:
+    // an unrecorded payment that gets lost in a crash is exactly the double-pay scenario this exists to prevent.
+    if (beforeSubmit) {
+      try { await beforeSubmit(); } catch (cause) {
+        throw new PaymentFailedError('not_recorded', 'Refusing to submit: the application could not record the payment first. Nothing was sent.', { hash, cause });
+      }
+    }
     return this.submit(verified, hash, maxTime, signal);
   }
 

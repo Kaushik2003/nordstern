@@ -1,4 +1,5 @@
 import { StrKey } from '@stellar/stellar-sdk';
+import { isKnownFiat } from './currency.js';
 import { InvalidParameterError } from './errors.js';
 
 /**
@@ -32,6 +33,8 @@ export function stellarAsset(code: string, issuer: string): IssuedAsset {
 
 export function fiatAsset(code: string): FiatAsset {
   if (!FIAT_CODE.test(code)) throw new InvalidParameterError(`Invalid fiat code "${code}" (3 uppercase letters, ISO 4217)`);
+  // Unknown currencies are refused outright: their precision (and meaning) cannot be assumed.
+  if (!isKnownFiat(code)) throw new InvalidParameterError(`Unknown fiat currency code "${code}" (not an ISO 4217 currency)`);
   return Object.freeze({ kind: 'fiat', code });
 }
 

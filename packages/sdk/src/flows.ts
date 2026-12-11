@@ -8,7 +8,7 @@ import {
 } from './errors.js';
 import { type Money, money, parseAmount } from './money.js';
 import {
-  type LedgerEntry, type MemoSpec, type PaymentReceipt, PaymentLedger, Payments, buildPaymentTx, buildTrustlineTx, verifyPaymentTx, verifyTrustlineTx,
+  type LedgerEntry, type MemoSpec, type PaymentReceipt, type PaymentRecord, PaymentLedger, Payments, buildPaymentTx, buildTrustlineTx, verifyPaymentTx, verifyTrustlineTx,
 } from './payments.js';
 import type { InteractiveTransaction, Sep24Api, StartOptions } from './sep24.js';
 import type { Session } from './sessions.js';
@@ -20,10 +20,14 @@ export interface PaymentSummary {
   anchorId: string;
   anchorHomeDomain: string;
   transactionId: string;
+  /** The account that will pay (and sign). */
+  from: string;
   /** The anchor's receiving account. */
   destination: string;
+  /** Includes the ISSUER: show it, a same-ticker asset from another issuer is a different asset. */
   asset: IssuedAsset;
   amount: string;
+  /** Show type AND value: the anchor credits the payment by memo. */
   memo: MemoSpec;
   networkFee: Money;
   network: string;
@@ -48,6 +52,12 @@ export interface PayOptions {
   approve?: (summary: PaymentSummary) => boolean | Promise<boolean>;
   /** Accept an `amount_in` different from `requestedAmount`. Off by default: a changed amount is refused. */
   allowAmountChange?: boolean;
+  /**
+   * Called after the wallet has signed and the result was verified, immediately BEFORE the transaction is sent.
+   * PERSIST the record durably here (database, not memory). If this throws, nothing is sent. After a crash or
+   * restart, pass the stored record to `withdrawals.recover()` before ever paying that transaction again.
+   */
+  onBeforeSubmit?: (record: PaymentRecord) => void | Promise<void>;
 }
 
 export interface TrustlineSummary { kind: 'trustline'; asset: IssuedAsset; networkFee: Money; reserveXlm: string; network: string }
@@ -186,6 +196,27 @@ export class WithdrawalsResource {
     }
   }
 
+  /**
+   * After a crash/restart: settle a payment recorded via `onBeforeSubmit` BEFORE doing anything else with that
+   * transaction. Resolves to the receipt if it happened; throws `PaymentFailedError` if it definitively did not
+   * (then paying again is allowed) or `OutcomeUnknownError` if it still cannot be established (do not pay).
+   * It also re-arms this instance's duplicate guard for that transaction. Never submits anything.
+   */
+  async recover(session: Session, record: PaymentRecord, opts: { signal?: AbortSignal } = {}): Promise<PaymentReceipt> {
+    const { ctx, ledger } = this.flows;
+    const r = record as Partial<PaymentRecord> | undefined;
+    if (!r || r.v !== 1 || typeof r.hash !== 'string' || !/^[0-9a-f]{64}$/.test(r.hash) || typeof r.anchorTransactionId !== 'string' || !ID.test(r.anchorTransactionId)
+      || !Number.isInteger(r.maxTimeSec) || (r.maxTimeSec as number) <= 0) throw new InvalidParameterError('Invalid payment record');
+    if (r.network !== ctx.config.network || r.anchorId !== session.anchorId || r.account !== session.account) {
+      throw new InvalidParameterError('This payment record belongs to a different network, anchor or account than the session');
+    }
+    const key = `pay|${ctx.config.network}|${session.anchorId}|${session.account}|${r.anchorTransactionId}`;
+    const existing = ledger.get(key);
+    if (existing?.state === 'confirmed' && existing.receipt) return existing.receipt;
+    if (!existing || existing.state === 'failed') ledger.set(key, { state: 'unknown', hash: r.hash, maxTimeSec: r.maxTimeSec });
+    return this.recheck(session, r.anchorTransactionId, opts);
+  }
+
   /** One-shot lookup of a Stellar transaction hash you saved (e.g. across a restart). `not_found` is NOT proof it didn't happen. */
   async checkPayment(hash: string, opts: { signal?: AbortSignal } = {}): Promise<PaymentCheck> {
     if (!/^[0-9a-f]{64}$/.test(hash)) throw new InvalidParameterError('Invalid transaction hash');
@@ -220,7 +251,7 @@ export class WithdrawalsResource {
 
     // 3. The user sees exactly what will be signed, and can say no.
     const summary: PaymentSummary = {
-      anchorId: session.anchorId, anchorHomeDomain: session.homeDomain, transactionId: target.id, destination: first.destination,
+      anchorId: session.anchorId, anchorHomeDomain: session.homeDomain, transactionId: target.id, from: session.account, destination: first.destination,
       asset: target.asset, amount: first.amount, memo: first.memo, networkFee: this.flows.feeMoney(), network: ctx.config.network,
     };
     if (opts.approve && !(await opts.approve(summary))) throw new PaymentFailedError('declined', 'Declined by the user; nothing was sent');
@@ -243,7 +274,11 @@ export class WithdrawalsResource {
     entry.maxTimeSec = Number(tx.timeBounds!.maxTime);
 
     // 6. Sign (wallet) → verify what it returned → submit → resolve.
-    return payments.signAndSubmit(tx, session.account, opts.wallet, signal);
+    const record: PaymentRecord = {
+      v: 1, hash: entry.hash, anchorId: session.anchorId, anchorTransactionId: target.id, account: session.account, network: ctx.config.network,
+      maxTimeSec: entry.maxTimeSec, asset: formatAsset(target.asset), amount: first.amount,
+    };
+    return payments.signAndSubmit(tx, session.account, opts.wallet, signal, opts.onBeforeSubmit ? () => opts.onBeforeSubmit!(record) : undefined);
   }
 
   /** Validate an anchor transaction as "ready to be paid by this user for this asset". */

@@ -1,8 +1,9 @@
 import { Keypair, TransactionBuilder } from '@stellar/stellar-sdk';
+import { vi } from 'vitest';
 import { Nordstern, type Session, type WalletAdapter } from '../src/index.js';
 import { stellarAsset } from '../src/index.js';
 import { ISSUER, json } from './_fixtures.js';
-import { HOME, TESTNET, anchorWorld, keypairWallet } from './_sep10.js';
+import { HOME, TESTNET, anchorWorld, craftChallenge, keypairWallet } from './_sep10.js';
 
 export const HORIZON_HOST = 'horizon-testnet.stellar.org';
 export const USDC = stellarAsset('USDC', ISSUER);
@@ -66,7 +67,7 @@ export function horizonHandler(c: Chain) {
   };
 }
 
-export interface SepKnobs { sleep?: (ms: number) => Promise<void>; faults?: string[]; maxRetries?: number; tx?: Record<string, unknown>; interactiveUrl?: string; interactiveId?: string; startStatus?: number; txOverrides?: Array<Record<string, unknown>>; txForId?: string }
+export interface SepKnobs { /** Also fake Date.now (stellar-sdk reads the real clock): needed when the test advances time by minutes. Caller must vi.useRealTimers(). */ fakeDate?: boolean; sleep?: (ms: number) => Promise<void>; faults?: string[]; maxRetries?: number; tx?: Record<string, unknown>; interactiveUrl?: string; interactiveId?: string; startStatus?: number; txOverrides?: Array<Record<string, unknown>>; txForId?: string }
 
 export function withdrawalTx(o: Record<string, unknown> = {}) {
   return {
@@ -83,13 +84,19 @@ export function depositTx(o: Record<string, unknown> = {}) {
 export async function sepWorld(k: SepKnobs = {}) {
   const user = Keypair.random();
   const clock = { t: Date.now(), sleeps: [] as number[] };
+  if (k.fakeDate) { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(clock.t); }
   const chain: Chain = {
     passphrase: TESTNET, accounts: new Map(), applied: new Map(), submits: [], lookups: 0, submitMode: 'ok', lookupFailures: 0, ledger: 1000,
   };
   chain.accounts.set(user.publicKey(), acct({ sequence: '500', subentry_count: 1, native: '10.0000000', usdc: '100.0000000' }));
   chain.accounts.set(ANCHOR_ACCOUNT, acct({ sequence: '9', subentry_count: 1, native: '10.0000000', usdc: '0.0000000' }));
 
-  const base = anchorWorld({ tomlExtra: `TRANSFER_SERVER_SEP0024="https://${HOME}/sep24"\n` });
+  // Challenges are issued against the SAME controllable clock the client uses, so a "restart" after a long wait still authenticates.
+  const server = Keypair.random();
+  const base = anchorWorld({
+    server, tomlExtra: `TRANSFER_SERVER_SEP0024="https://${HOME}/sep24"\n`,
+    challenge: (account) => { const t = Math.floor(clock.t / 1000); return craftChallenge({ server, client: account, minTime: t - 1, maxTime: t + 300 }); },
+  });
   const state = { faults: [...(k.faults ?? [])], tx: k.tx ?? withdrawalTx(), seq: [...(k.txOverrides ?? [])], log: [] as string[], authHeaders: [] as Array<string | undefined>, startBodies: [] as any[], txFetches: 0, served: 0, interactiveUrl: k.interactiveUrl ?? INTERACTIVE_URL };
   const horizon = horizonHandler(chain);
   const handler = async (url: URL, init: RequestInit): Promise<Response> => {
@@ -124,13 +131,16 @@ export async function sepWorld(k: SepKnobs = {}) {
   };
   const calls: Array<{ url: URL; init: RequestInit }> = [];
   const fetchImpl = (async (u: string, init: RequestInit) => { const url = new URL(u); calls.push({ url, init }); return handler(url, init); }) as unknown as typeof fetch;
-  const ns = new Nordstern({
+  const make = () => new Nordstern({
     aggregatorUrl: 'https://agg.example.com', fetch: fetchImpl, now: () => clock.t, maxRetries: k.maxRetries ?? 0,
-    sleep: k.sleep ?? (async (ms) => { clock.sleeps.push(ms); clock.t += ms; }),
+    sleep: k.sleep ?? (async (ms) => { clock.sleeps.push(ms); clock.t += ms; if (k.fakeDate) vi.setSystemTime(clock.t); }),
   });
+  const ns = make();
   const w = keypairWallet(user);
   const session: Session = await ns.sessions.open({ anchorId: 'acme', wallet: w.wallet });
   w.calls.sign = 0;   // the SEP-10 signature above is not a payment: count only what happens from here
-  return { ns, user, w, wallet: w.wallet as WalletAdapter, session, chain, clock, state, calls, base };
+  /** A brand-new client instance (as after an app restart): no memory of anything the first one did. */
+  const restart = async () => { const ns2 = make(); return { ns: ns2, session: await ns2.sessions.open({ anchorId: 'acme', wallet: w.wallet }) }; };
+  return { ns, user, w, wallet: w.wallet as WalletAdapter, session, chain, clock, state, calls, base, restart };
 }
 export const submitsOnly = (chain: Chain) => chain.submits.length;

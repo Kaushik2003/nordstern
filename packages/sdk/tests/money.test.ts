@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { compareAmounts, fiatAsset, fiatDecimals, formatAmount, InvalidParameterError, money, NATIVE, parseAmount, stellarAsset } from '../src/index.js';
+import { compareAmounts, fiatAsset, fiatDecimals, isKnownFiat, knownFiatCodes, formatAmount, InvalidParameterError, money, NATIVE, parseAmount, stellarAsset } from '../src/index.js';
 
 const USDC = stellarAsset('USDC', 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5');
 
@@ -67,5 +67,26 @@ describe('amounts are decimal strings, never floats', () => {
     expect(money(fiatAsset('INR'), '100.5000').amount).toBe('100.5');
     expect(money(USDC, '1.2345670').amount).toBe('1.234567');
     expect(() => money(fiatAsset('INR'), '100.0010')).toThrow(/more than 2/);   // a real digit is still rejected
+  });
+
+  describe('unknown currencies are rejected, never assumed to have 2 decimals', () => {
+    it('refuses codes ISO 4217 does not define', () => {
+      for (const code of ['ZZZ', 'ABC', 'XXX', 'XTS', 'XAU', 'XAG', 'BTC', 'USDC', 'EU', 'usd', '', 'US1']) {
+        expect(() => fiatAsset(code), code).toThrow(InvalidParameterError);
+        expect(() => fiatDecimals(code), code).toThrow(InvalidParameterError);
+      }
+      expect(isKnownFiat('ZZZ')).toBe(false);
+    });
+    it('the table is sane: well-formed, unique, and correct for well-known currencies', () => {
+      const codes = knownFiatCodes();
+      expect(codes.length).toBeGreaterThan(150);
+      expect(codes.every((c) => /^[A-Z]{3}$/.test(c))).toBe(true);
+      expect(new Set(codes).size).toBe(codes.length);
+      const dp = (c: string) => fiatDecimals(c);
+      expect([dp('INR'), dp('USD'), dp('EUR'), dp('GBP'), dp('AED'), dp('NGN'), dp('PHP'), dp('BRL'), dp('MXN'), dp('KES')]).toEqual(Array(10).fill(2));
+      expect([dp('JPY'), dp('KRW'), dp('VND'), dp('CLP'), dp('ISK'), dp('UGX'), dp('XOF'), dp('XAF')]).toEqual(Array(8).fill(0));
+      expect([dp('KWD'), dp('BHD'), dp('OMR'), dp('JOD'), dp('TND'), dp('IQD'), dp('LYD')]).toEqual(Array(7).fill(3));
+      expect([dp('CLF'), dp('UYW')]).toEqual([4, 4]);
+    });
   });
 });

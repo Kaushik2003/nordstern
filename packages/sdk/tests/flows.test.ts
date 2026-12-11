@@ -99,9 +99,14 @@ expect(seen!.timeBounds!.minTime).toBe('0');
     await x.ns.withdrawals.pay(x.session, target(), { wallet: x.wallet, approve });
     expect(approve).toHaveBeenCalledOnce();
     expect(approve.mock.calls[0]![0]).toMatchObject({
-      anchorId: 'acme', anchorHomeDomain: HOME, transactionId: 'tx1', destination: ANCHOR_ACCOUNT, asset: USDC, amount: '10',
+      anchorId: 'acme', anchorHomeDomain: HOME, transactionId: 'tx1', from: x.user.publicKey(), destination: ANCHOR_ACCOUNT, asset: USDC, amount: '10',
       memo: { type: 'id', value: '12345' }, network: 'testnet', networkFee: { amount: '0.00001' },
     });
+    // The summary carries EVERYTHING a user must verify: who pays, who gets paid, how much, which asset AND issuer, which memo, the fee, the network.
+    const s = approve.mock.calls[0]![0];
+    expect(s.asset).toEqual({ kind: 'stellar', code: 'USDC', issuer: ISSUER });
+    expect(s.networkFee.asset).toEqual({ kind: 'native' });
+    expect(Object.keys(s).sort()).toEqual(['amount', 'anchorHomeDomain', 'anchorId', 'asset', 'destination', 'from', 'memo', 'network', 'networkFee', 'transactionId']);
   });
   it('supports text and hash memos, and a custom (bounded) fee', async () => {
     for (const [type, value] of [['text', 'order-77'], ['hash', Buffer.alloc(32, 7).toString('base64')]] as const) {

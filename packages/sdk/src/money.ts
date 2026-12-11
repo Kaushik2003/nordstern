@@ -14,22 +14,8 @@ export const STELLAR_DECIMALS = 7;
 /** int64 stroop ceiling: 922,337,203,685.4775807 */
 const MAX_INTEGER_DIGITS = 12;
 
-/**
- * Fiat precision is the currency's ISO 4217 MINOR UNIT, not a constant: JPY has 0 decimals, KWD 3.
- * Only the exceptions to the common 2 are listed. A code not in this list is assumed to have 2 —
- * check it against ISO 4217 before enabling a new currency end-to-end.
- * (The aggregator's quote engine is still INR-only and rounds fiat to 2dp; see README "Limitations".)
- */
-const FIAT_MINOR_UNITS: Readonly<Record<string, number>> = Object.freeze({
-  // 0 decimals
-  BIF: 0, CLP: 0, DJF: 0, GNF: 0, ISK: 0, JPY: 0, KMF: 0, KRW: 0, PYG: 0, RWF: 0, UGX: 0, UYI: 0, VND: 0, VUV: 0, XAF: 0, XOF: 0, XPF: 0,
-  // 3 decimals
-  BHD: 3, IQD: 3, JOD: 3, KWD: 3, LYD: 3, OMR: 3, TND: 3,
-  // 4 decimals
-  CLF: 4, UYW: 4,
-});
-export const FIAT_DEFAULT_DECIMALS = 2;
-export const fiatDecimals = (code: string): number => FIAT_MINOR_UNITS[code] ?? FIAT_DEFAULT_DECIMALS;
+export { fiatDecimals } from './currency.js';
+import { fiatDecimals } from './currency.js';
 
 export const decimalsFor = (asset: AssetId): number => (asset.kind === 'fiat' ? fiatDecimals(asset.code) : STELLAR_DECIMALS);
 

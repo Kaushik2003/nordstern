@@ -61,10 +61,14 @@ const responseSchema = z.object({ network: z.enum(['testnet', 'mainnet']), quote
 
 type WireLeg = z.output<typeof wireLeg>;
 const legToMoney = (l: WireLeg): Money => {
-  const asset = l.asset.kind === 'fiat' ? fiatAsset(l.asset.code)
-    : l.asset.issuer ? stellarAsset(l.asset.code, l.asset.issuer)
-      : (() => { throw new InvalidResponseError('Quote asset is missing its issuer'); })(); // identity is never guessed
-  return money(asset, l.amount, { allowZero: true });
+  try {
+    const asset = l.asset.kind === 'fiat' ? fiatAsset(l.asset.code)
+      : l.asset.issuer ? stellarAsset(l.asset.code, l.asset.issuer)
+        : (() => { throw new Error('missing issuer'); })(); // identity is never guessed
+    return money(asset, l.amount, { allowZero: true });
+  } catch (cause) {
+    throw new InvalidResponseError('Quote contains an unknown or malformed asset or amount', { cause });   // a bad ANSWER, not a bad request
+  }
 };
 
 // ─── Pure logic (exported for tests) ───────────────────────────────────────────

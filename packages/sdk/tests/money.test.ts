@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { compareAmounts, fiatAsset, formatAmount, InvalidParameterError, money, NATIVE, parseAmount, stellarAsset } from '../src/index.js';
+import { compareAmounts, fiatAsset, fiatDecimals, formatAmount, InvalidParameterError, money, NATIVE, parseAmount, stellarAsset } from '../src/index.js';
 
 const USDC = stellarAsset('USDC', 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5');
 
@@ -45,5 +45,27 @@ describe('amounts are decimal strings, never floats', () => {
   });
   it('Money objects are frozen', () => {
     expect(Object.isFrozen(money(USDC, '1'))).toBe(true);
+  });
+
+  describe('fiat precision follows ISO 4217 minor units (not a hardcoded 2)', () => {
+    it('knows the common exceptions and defaults to 2', () => {
+      expect([fiatDecimals('INR'), fiatDecimals('USD'), fiatDecimals('EUR')]).toEqual([2, 2, 2]);
+      expect([fiatDecimals('JPY'), fiatDecimals('KRW'), fiatDecimals('VND')]).toEqual([0, 0, 0]);
+      expect([fiatDecimals('KWD'), fiatDecimals('BHD'), fiatDecimals('TND')]).toEqual([3, 3, 3]);
+      expect(fiatDecimals('CLF')).toBe(4);
+    });
+    it('enforces them in money()', () => {
+      expect(money(fiatAsset('JPY'), '1500').amount).toBe('1500');
+      expect(() => money(fiatAsset('JPY'), '1500.5')).toThrow(/more than 0/);
+      expect(money(fiatAsset('KWD'), '1.234').amount).toBe('1.234');
+      expect(() => money(fiatAsset('KWD'), '1.2345')).toThrow(/more than 3/);
+      expect(() => money(fiatAsset('INR'), '1.234')).toThrow(/more than 2/);
+    });
+  });
+  it('trailing zeros carry no value and do not count against precision ("100.0000" is exactly 100)', () => {
+    expect(money(fiatAsset('INR'), '100.0000').amount).toBe('100');
+    expect(money(fiatAsset('INR'), '100.5000').amount).toBe('100.5');
+    expect(money(USDC, '1.2345670').amount).toBe('1.234567');
+    expect(() => money(fiatAsset('INR'), '100.0010')).toThrow(/more than 2/);   // a real digit is still rejected
   });
 });

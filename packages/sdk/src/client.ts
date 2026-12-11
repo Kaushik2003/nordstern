@@ -1,8 +1,13 @@
 import { AnchorsResource } from './anchors.js';
+import { AnchorDirectory } from './directory.js';
 import { type ClientOptions, type ResolvedConfig, resolveConfig } from './config.js';
 import type { ClientContext } from './context.js';
 import { HttpClient } from './http.js';
+import { createFlows, type DepositsResource, type WithdrawalsResource } from './flows.js';
+import { HorizonClient } from './horizon.js';
+import { Payments } from './payments.js';
 import { QuotesResource } from './quotes.js';
+import { Sep24Api } from './sep24.js';
 import { SessionsResource } from './sessions.js';
 
 /**
@@ -20,21 +25,28 @@ export class Nordstern {
   readonly anchors: AnchorsResource;
   readonly quotes: QuotesResource;
   readonly sessions: SessionsResource;
+  readonly deposits: DepositsResource;
+  readonly withdrawals: WithdrawalsResource;
 
   constructor(options: ClientOptions = {}) {
     this.config = Object.freeze(resolveConfig(options));
     const httpFor = (baseUrl: string) => new HttpClient({
-      baseUrl, fetch: options.fetch, timeoutMs: options.timeoutMs, maxRetries: options.maxRetries, allowInsecureHttp: options.allowInsecureHttp,
+      baseUrl, fetch: options.fetch, timeoutMs: options.timeoutMs, maxRetries: options.maxRetries, allowInsecureHttp: options.allowInsecureHttp, sleep: options.sleep,
     });
     const ctx: ClientContext = {
       config: this.config,
       now: options.now ?? Date.now,
+      sleep: options.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))),
       http: httpFor(this.config.aggregatorUrl),
       httpFor,
       allowInsecureHttp: options.allowInsecureHttp === true,
     };
     this.anchors = new AnchorsResource(ctx);
     this.quotes = new QuotesResource(ctx);
-    this.sessions = new SessionsResource(ctx, this.anchors);
+    const directory = new AnchorDirectory(ctx, this.anchors);
+    this.sessions = new SessionsResource(ctx, directory);
+    const flows = createFlows(ctx, new Sep24Api(ctx, directory), new Payments(ctx, new HorizonClient(ctx)));
+    this.deposits = flows.deposits;
+    this.withdrawals = flows.withdrawals;
   }
 }

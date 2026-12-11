@@ -31,6 +31,10 @@ export interface RequestOptions {
   retry?: 'safe' | 'never';
   /** Sent as `Idempotency-Key` (allowed by the gateway's CORS policy). */
   idempotencyKey?: string;
+  /** application/x-www-form-urlencoded body (a CORS-safelisted type; used for Horizon). Mutually exclusive with `body`. */
+  form?: Record<string, string>;
+  /** Sent as `Authorization`. Never logged and never included in errors. */
+  authorization?: string;
   /** Response format. Default 'json'. */
   as?: 'json' | 'text';
 }
@@ -110,12 +114,15 @@ export class HttpClient {
     try {
       const headers: Record<string, string> = { Accept: 'application/json' };
       if (o.body !== undefined) headers['Content-Type'] = 'application/json';
+      if (o.form !== undefined) headers['Content-Type'] = 'application/x-www-form-urlencoded';
+      if (o.authorization) headers['Authorization'] = o.authorization;
       if (o.idempotencyKey) headers['Idempotency-Key'] = o.idempotencyKey;
       let res: Response;
       try {
         res = await this.fetchImpl(url, {
           method, headers, redirect: 'error', signal: ctrl.signal,
           ...(o.body !== undefined ? { body: JSON.stringify(o.body) } : {}),
+          ...(o.form !== undefined ? { body: new URLSearchParams(o.form).toString() } : {}),
         });
       } catch (cause) {
         if (o.signal?.aborted) throw new AbortedError(undefined, { cause, context: ctx });

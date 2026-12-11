@@ -10,7 +10,8 @@ export type ErrorCode =
   | 'network_error' | 'timeout' | 'aborted' | 'invalid_response' | 'invalid_parameter'
   | 'api_error' | 'not_found' | 'rate_limited' | 'service_unavailable'
   | 'no_eligible_anchor' | 'amount_out_of_limits' | 'network_mismatch'
-  | 'auth_error' | 'wallet_rejected' | 'session_expired';
+  | 'auth_error' | 'wallet_rejected' | 'session_expired'
+  | 'unsupported_asset' | 'invalid_state' | 'payment_failed' | 'outcome_unknown' | 'duplicate_payment';
 
 export interface ErrorContext { method?: string; path?: string; status?: number; apiCode?: string; details?: unknown }
 
@@ -90,6 +91,33 @@ export class SessionExpiredError extends NordsternError {
   constructor(message = 'The session has expired: authenticate again', opts: { context?: ErrorContext } = {}) { super('session_expired', message, opts); }
 }
 
+/** The anchor does not offer this asset (code + issuer). */
+export class UnsupportedAssetError extends NordsternError {
+  constructor(message: string, opts: { context?: ErrorContext } = {}) { super('unsupported_asset', message, opts); }
+}
+/** The transaction is not in a state that allows this action (e.g. paying a withdrawal that is not awaiting payment). */
+export class TransactionStateError extends NordsternError {
+  constructor(public readonly status: string, message: string, opts: { context?: ErrorContext } = {}) { super('invalid_state', message, opts); }
+}
+/** The Stellar transaction DEFINITELY did not succeed (rejected, failed on-chain, or expired unapplied). Safe to start over. */
+export class PaymentFailedError extends NordsternError {
+  constructor(public readonly reason: string, message: string, opts: { hash?: string; cause?: unknown; context?: ErrorContext } = {}) {
+    super('payment_failed', message, opts); this.hash = opts.hash;
+  }
+  readonly hash?: string;
+}
+/**
+ * We cannot tell whether the payment happened. DO NOT pay again. `hash` identifies the Stellar
+ * transaction: resolve it with `withdrawals.recheck()` (or look it up on any explorer) first.
+ */
+export class OutcomeUnknownError extends NordsternError {
+  constructor(public readonly hash: string, message: string, opts: { cause?: unknown; context?: ErrorContext } = {}) { super('outcome_unknown', message, opts); }
+}
+/** A payment for this anchor transaction is already in flight, done, or unresolved. */
+export class DuplicatePaymentError extends NordsternError {
+  constructor(public readonly hash: string | undefined, message: string) { super('duplicate_payment', message); }
+}
+
 /** The API, an anchor or a challenge is on a different Stellar network than this client is configured for. */
 export class NetworkMismatchError extends NordsternError {
   constructor(public readonly expected: string, public readonly actual: string, opts: { what?: string; context?: ErrorContext } = {}) {
@@ -103,7 +131,8 @@ export const isNordsternError = (e: unknown): e is NordsternError => e instanceo
 export function errorFromResponse(
   status: number, body: unknown, ctx: { method: string; path: string }, retryAfterMs?: number,
 ): NordsternError {
-  const raw = (body as { error?: unknown } | null)?.error;
+  const b = body as { error?: unknown; title?: unknown; extras?: { result_codes?: unknown } } | null;
+  const raw = b?.error ?? (typeof b?.title === 'string' ? { message: b.title.slice(0, 200), details: b.extras?.result_codes } : undefined);
   // Aggregator: {error:{code,message,details}}. SEP servers: {error:"text"}.
   const e = (typeof raw === 'string' ? { message: raw.slice(0, 200) } : raw) as { code?: unknown; message?: unknown; details?: unknown } | undefined;
   const apiCode = typeof e?.code === 'string' ? e.code : undefined;

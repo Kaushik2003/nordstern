@@ -12,3 +12,8 @@ export { Session } from './sessions.js';
 export type { OpenSessionOptions } from './sessions.js';
 export { classifyAccount } from './sep10.js';
 export type { AccountKind } from './sep10.js';
+export type { InteractiveTransaction, Sep24Kind } from './sep24.js';
+export type { PayOptions, PayTarget, PaymentCheck, PaymentSummary, TrustlineResult, TrustlineSummary } from './flows.js';
+export type { PaymentReceipt, MemoSpec } from './payments.js';
+export type { AnchorTransaction, Sep24Status, WithdrawalInstructions } from './transactionModel.js';
+export { SEP24_STATUSES, TERMINAL_STATUSES, isTerminalStatus } from './transactionModel.js';

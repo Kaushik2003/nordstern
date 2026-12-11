@@ -1,13 +1,11 @@
 import { z } from 'zod';
-import { type Anchor } from './anchors.js';
+import type { AnchorDirectory } from './directory.js';
 import { raceAbort } from './abort.js';
 import { type ClientContext, parseWire } from './context.js';
 import {
   AbortedError, ApiError, AuthError, InvalidParameterError, NetworkMismatchError, NordsternError, SessionExpiredError, WalletRejectedError,
 } from './errors.js';
-import { validateBaseUrl } from './http.js';
 import { classifyAccount, validateChallenge, validateSignedChallenge } from './sep10.js';
-import { parseStellarToml } from './toml.js';
 import { type NetworkName, networkFromPassphrase } from './config.js';
 import type { WalletAdapter } from './wallet.js';
 
@@ -95,7 +93,7 @@ interface Shared { promise: Promise<Session>; ctrl: AbortController; waiters: nu
 export class SessionsResource {
   readonly #sessions = new Map<string, Session>();
   readonly #inflight = new Map<string, Shared>();
-  constructor(private readonly ctx: ClientContext, private readonly anchors: { get(id: string, o?: { signal?: AbortSignal }): Promise<Anchor> }) {}
+  constructor(private readonly ctx: ClientContext, private readonly directory: AnchorDirectory) {}
 
   /** Cache key: network + anchor + account. Tokens never cross any of the three. */
   private static key(network: string, anchorId: string, account: string) { return `${network}|${anchorId}|${account}`; }
@@ -156,23 +154,11 @@ export class SessionsResource {
 
   private async authenticate(anchorId: string, account: string, wallet: WalletAdapter, signal: AbortSignal): Promise<Session> {
     const { config, now } = this.ctx;
-    // 1. Anchor identity comes from the registry (network-verified), then everything is bound to its home domain.
-    const anchor = await this.anchors.get(anchorId, { signal });
-    const homeDomain = anchor.homeDomain;
-
-    // 2. stellar.toml from the anchor's own domain: network, signing key, auth endpoint.
-    const tomlUrl = new URL(anchor.stellarTomlUrl);
-    const toml = parseStellarToml(await this.ctx.httpFor(`${tomlUrl.protocol}//${tomlUrl.host}`).get<string>(tomlUrl.pathname, { as: 'text', signal }));
-    if (toml.networkPassphrase !== config.networkPassphrase) {
-      throw new NetworkMismatchError(config.network, networkFromPassphrase(toml.networkPassphrase) ?? 'an unknown network', { what: `Anchor "${anchorId}" (stellar.toml)` });
-    }
-    if (!toml.signingKey || !toml.webAuthEndpoint) throw new AuthError('anchor_misconfigured', 'The anchor\'s stellar.toml has no SIGNING_KEY / WEB_AUTH_ENDPOINT');
-    let endpoint: URL;
-    try { endpoint = new URL(validateBaseUrl(toml.webAuthEndpoint, this.ctx.allowInsecureHttp)); } catch (cause) {
-      throw new AuthError('anchor_misconfigured', 'The anchor\'s WEB_AUTH_ENDPOINT is not a safe URL', { cause });
-    }
-    // The auth server must be the anchor itself (the challenge's web_auth_domain is checked against this host too).
-    if (endpoint.host !== homeDomain) throw new AuthError('anchor_misconfigured', 'The anchor\'s WEB_AUTH_ENDPOINT is not on its own home domain');
+    // 1+2. Anchor identity (network-verified registry) + its stellar.toml, all bound to its home domain.
+    const resolved = await this.directory.resolve(anchorId, signal);
+    const homeDomain = resolved.anchor.homeDomain;
+    const { signingKey, webAuthEndpoint: endpoint } = resolved;
+    if (!signingKey || !endpoint) throw new AuthError('anchor_misconfigured', 'The anchor\'s stellar.toml has no SIGNING_KEY / WEB_AUTH_ENDPOINT');
     const auth = this.ctx.httpFor(endpoint.toString());
 
     // 3. Challenge: fetch → full validation → wallet signs → re-validate → exchange for a token.
@@ -181,7 +167,7 @@ export class SessionsResource {
       throw new NetworkMismatchError(config.network, networkFromPassphrase(rawChallenge.network_passphrase) ?? 'an unknown network', { what: 'The anchor\'s challenge' });
     }
     const challenge = validateChallenge({
-      challengeXdr: rawChallenge.transaction, serverSigningKey: toml.signingKey, networkPassphrase: config.networkPassphrase,
+      challengeXdr: rawChallenge.transaction, serverSigningKey: signingKey, networkPassphrase: config.networkPassphrase,
       homeDomain, webAuthDomain: endpoint.host, clientAccount: account, now: now(),
     });
 
@@ -199,7 +185,7 @@ export class SessionsResource {
       throw new WalletRejectedError(undefined, { cause: e });
     }
     if (typeof signedXdr !== 'string') throw new AuthError('tampered_signature', 'The wallet returned an unexpected value');
-    const verifiedXdr = validateSignedChallenge(challenge, signedXdr, account, toml.signingKey, config.networkPassphrase);
+    const verifiedXdr = validateSignedChallenge(challenge, signedXdr, account, signingKey, config.networkPassphrase);
     if (Number(challenge.timeBounds!.maxTime) * 1000 <= now()) throw new AuthError('challenge_expired', 'The challenge expired before it could be submitted');
 
     let tokenRes: z.output<typeof tokenSchema>;

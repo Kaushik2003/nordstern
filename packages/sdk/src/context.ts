@@ -8,6 +8,7 @@ export interface ClientContext {
   http: HttpClient;
   config: ResolvedConfig;
   now: () => number;
+  sleep: (ms: number) => Promise<void>;
   /** A client for ANOTHER origin (an anchor's SEP endpoints) with the same safety policy as `http`. */
   httpFor: (baseUrl: string) => HttpClient;
   allowInsecureHttp: boolean;

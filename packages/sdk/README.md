@@ -2,8 +2,8 @@
 
 TypeScript SDK for **Nordstern-provisioned Stellar anchors**.
 
-> **Status: S1–S4 (discovery, indicative quotes, SEP-10 sessions). Private, unpublished.**
-> SEP-24 deposit/withdrawal sessions and transaction tracking land in S5–S6.
+> **Status: S1–S5 (discovery, indicative quotes, SEP-10 sessions, SEP-24 deposits/withdrawals). Private, unpublished.**
+> Transaction tracking (`transactions.get/watch`) lands in S6.
 > **Not yet verified against a live provisioned anchor** (pending); everything below is tested against in-process fakes built with stellar-sdk's own server-side SEP-10 code.
 
 ## Usage
@@ -24,6 +24,20 @@ const quotes = await ns.quotes.compare({ side: 'buy', pay: money(fiatAsset('INR'
 const session = await ns.sessions.open({ anchorId: quotes[0]!.anchorId, wallet /* a WalletAdapter */ });
 ```
 
+```ts
+// SEP-24 withdrawal: the anchor's interactive page does KYC and payout details — the SDK never bypasses or automates it.
+const w = await ns.withdrawals.start(session, { asset: usdc, amount: '10' });
+openPopup(w.url);                       // your UI; treat the URL as a secret (it may embed a token)
+
+// …once the anchor reports `pending_user_transfer_start`, send the on-chain payment.
+// The SDK builds the transaction itself (the anchor never supplies XDR), verifies it, and the wallet only signs.
+try {
+  const receipt = await ns.withdrawals.pay(session, w, { wallet, approve: (s) => confirmInUi(s) });
+} catch (e) {
+  if (e instanceof OutcomeUnknownError) { /* DO NOT pay again. Persist e.hash; resolve with ns.withdrawals.recheck(...) / checkPayment(hash) */ }
+}
+```
+
 ## What exists today
 
 | Module | What it gives you |
@@ -35,6 +49,8 @@ const session = await ns.sessions.open({ anchorId: quotes[0]!.anchorId, wallet /
 | `Nordstern` | `anchors.list/get`, `quotes.compare/get`, `sessions.open/get/clear`. Every response is runtime-validated (zod) and the reported **network is verified** (`NetworkMismatchError`). |
 | `quotes` | Always **indicative** (`binding:false` enforced). Answer must match the question (side, issuer-qualified asset, amount); arithmetic is cross-checked; ranking is client-side, direction-aware; unknown limits are surfaced, never "unlimited". |
 | `sessions` | SEP-10 via stellar-sdk `WebAuth` (+ extra checks: exact operation set, required `web_auth_domain`, bounded time bounds, client binding). Tokens are private to a `Session`, scoped per network+anchor+account, and released only to the anchor's own host. Contract (`C…`) accounts → clear "needs SEP-45" error; not implemented. |
+| `deposits` / `withdrawals` | SEP-24 interactive start (URL, anchor identity, asset **issuer** and ownership validated); `withdrawals.pay` builds the payment locally with stellar-sdk, **re-verifies** destination/asset/amount/memo/fee/source/expiry/sequence, shows a `PaymentSummary`, re-checks the anchor's instructions, then has the wallet sign and **re-verifies what comes back**. `deposits.canReceive/addTrustline` handle `pending_trust`. |
+| payment safety | Idempotent per anchor transaction (repeat calls join, replay the receipt, or are refused while unresolved). An uncertain submit is **never retried**: it is resolved by looking the hash up, and if that cannot be settled you get `OutcomeUnknownError` (with the hash). Cancelling after submission starts also yields `OutcomeUnknownError`, never a clean "cancelled". |
 | `http` *(internal)* | https-only, no redirects, timeouts + `AbortSignal`, retries **only safe reads**, never writes; capped response size. |
 
 ## Principles (apply to everything added later)
@@ -52,3 +68,13 @@ npm run typecheck && npm test && npm run build
 ```
 
 Targets Node ≥ 18 and modern browsers (ESM + CJS). React Native is **not** claimed until tested.
+
+## Limitations (read before relying on this)
+
+- **Not verified against a live provisioned anchor yet.** Interactive-URL host, `GET /transaction?id=`, string amounts (SEP-24 3.8.0) and SEP-10 specifics are tested only against in-process fakes. Discrepancies must be investigated, not worked around by loosening checks.
+- **Fiat precision.** Amounts use the currency's ISO 4217 minor unit (`fiatDecimals`: JPY 0, KWD 3, default 2; the exceptions table is hand-maintained, so check a new currency against ISO 4217). **But the aggregator's quote engine is INR-only** and rounds fiat to 2 decimals, so `/v1` quotes refuse any other currency (`unsupported_currency`). Multi-currency quoting needs per-currency rates and per-currency rounding server-side first.
+- **Payment ledger is in-memory.** Duplicate protection is per client instance/process. Across restarts, the anchor's own status gate (`pending_user_transfer_start`) and the Stellar transaction hash are the backstop — persist `OutcomeUnknownError.hash` in your app.
+- **Withdrawal destination is anchor-declared.** SEP-1 has no field to pin the anchor's receiving account, so the SDK validates it (valid, not your own account, can hold the asset, memo present) and shows it for approval, but cannot independently prove it belongs to the anchor. Always use `approve` to show it to the user.
+- **Amount chosen inside the interactive flow** cannot be compared with anything; `pay` then *requires* `approve`.
+- **Horizon** is the only chain access (public SDF Horizon by default, configurable); its network passphrase is verified before use. Soroban/RPC and contract tokens are not supported.
+- **Classic accounts only.** `C…` (contract/passkey) accounts get an explicit "needs SEP-45" error; SEP-45, Passkey Kit and Gaian are intentionally not implemented, but `classifyAccount`, `Session.authMethod`, the retained `stellar.toml` fields and the minimal `WalletAdapter` are the seams they will use.

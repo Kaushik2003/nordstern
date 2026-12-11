@@ -15,6 +15,15 @@ export const NETWORK_PASSPHRASES: Record<NetworkName, string> = {
  */
 export const DEFAULT_MAINNET_AGGREGATOR_URL = 'https://api.nordstern.live/aggregator';
 
+export const DEFAULT_HORIZON_URLS: Record<NetworkName, string> = {
+  testnet: 'https://horizon-testnet.stellar.org',
+  mainnet: 'https://horizon.stellar.org',
+};
+/** Stellar's minimum fee per operation, in stroops. */
+export const BASE_FEE_STROOPS = 100;
+/** Hard ceiling on what the SDK will ever pay per operation (0.01 XLM). */
+export const MAX_FEE_STROOPS = 100_000;
+
 export const networkFromPassphrase = (p: string | undefined): NetworkName | undefined =>
   p === NETWORK_PASSPHRASES.testnet ? 'testnet' : p === NETWORK_PASSPHRASES.mainnet ? 'mainnet' : undefined;
 
@@ -33,6 +42,12 @@ export interface ClientOptions {
   timeoutMs?: number;
   /** Max automatic retries for SAFE (read) requests. Default 2. Writes are never retried. */
   maxRetries?: number;
+  /** Horizon base URL (defaults to the public SDF Horizon for the network). Its network passphrase is verified before use. */
+  horizonUrl?: string;
+  /** Fee per operation, in stroops, for transactions the SDK builds. Default 100; capped at 100000. */
+  baseFeeStroops?: number;
+  /** Sleep (test seam). */
+  sleep?: (ms: number) => Promise<void>;
   /** Clock (ms since epoch). Test seam for expiry/time-bound logic; leave unset in production. */
   now?: () => number;
 }
@@ -41,6 +56,8 @@ export interface ResolvedConfig {
   network: NetworkName;
   networkPassphrase: string;
   aggregatorUrl: string;
+  horizonUrl: string;
+  baseFeeStroops: number;
 }
 
 export function resolveConfig(opts: ClientOptions = {}): ResolvedConfig {
@@ -55,5 +72,9 @@ export function resolveConfig(opts: ClientOptions = {}): ResolvedConfig {
   if (!aggregatorUrl) {
     throw new InvalidParameterError('`aggregatorUrl` is required for testnet: point it at a Nordstern aggregator that serves testnet (the production gateway is not assumed to)');
   }
-  return { network, networkPassphrase: NETWORK_PASSPHRASES[network], aggregatorUrl };
+  const baseFeeStroops = opts.baseFeeStroops ?? BASE_FEE_STROOPS;
+  if (!Number.isInteger(baseFeeStroops) || baseFeeStroops < BASE_FEE_STROOPS || baseFeeStroops > MAX_FEE_STROOPS) {
+    throw new InvalidParameterError(`baseFeeStroops must be an integer between ${BASE_FEE_STROOPS} and ${MAX_FEE_STROOPS}`);
+  }
+  return { network, networkPassphrase: NETWORK_PASSPHRASES[network], aggregatorUrl, horizonUrl: opts.horizonUrl ?? DEFAULT_HORIZON_URLS[network], baseFeeStroops };
 }

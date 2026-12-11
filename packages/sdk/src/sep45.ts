@@ -1,4 +1,4 @@
-import { Address, Keypair, StrKey, hash, xdr } from '@stellar/stellar-sdk';
+import { Account, Address, Keypair, Operation, StrKey, TransactionBuilder, hash, xdr } from '@stellar/stellar-sdk';
 import { AuthError } from './errors.js';
 
 // ─── SEP-45 (web authentication for CONTRACT accounts) ───────────────────────────────────────────────
@@ -139,4 +139,44 @@ export function validateSigned(original: xdr.SorobanAuthorizationEntry, signedB6
   if (!signed.rootInvocation().toXDR().equals(original.rootInvocation().toXDR())) throw bad2('invocation changed');
   if (b.signature().switch().name === 'scvVoid') throw bad2('not signed');
   return signed;
+}
+
+
+// ─── Chain-dependent checks the spec requires of the client (expiry + footprint) ────────────────────────
+/** Minimal JSON-RPC caller for a Soroban RPC endpoint (injected so tests need no network). */
+export type SorobanRpc = (method: string, params: unknown) => Promise<any>;
+/** Server entries must expire in the near future: already-expired is useless, absurdly far away is a replay window. */
+export const MIN_LEDGERS_AHEAD = 3, MAX_LEDGERS_AHEAD = 17_280;       // ~15 s … ~24 h at 5 s/ledger
+
+/** Every entry's signatureExpirationLedger must lie in (latest, latest + 24 h]. */
+export async function checkExpiry(entries: xdr.SorobanAuthorizationEntry[], rpc: SorobanRpc): Promise<void> {
+  const latest = Number((await rpc('getLatestLedger', {}))?.sequence);
+  if (!Number.isInteger(latest) || latest <= 0) throw bad('could not read the latest ledger to check the challenge expiry');
+  for (const e of entries) {
+    const exp = e.credentials().address().signatureExpirationLedger();
+    if (exp < latest + MIN_LEDGERS_AHEAD) throw bad('an entry\'s signature has expired or is about to');
+    if (exp > latest + MAX_LEDGERS_AHEAD) throw bad('an entry\'s signature validity is implausibly long');
+  }
+}
+
+/**
+ * SEP-45 §Client: simulate the verification and require the read-write footprint to touch ONLY replay-protection nonce
+ * entries. A challenge that would write anything else (a token balance, wallet state…) is rejected, so that signing it can
+ * never authorise more than "log in". Fail-closed: if the footprint cannot be established the challenge is rejected.
+ * Call with the (signed) entries as they will be posted, so the account's own `__check_auth` is exercised too.
+ */
+export async function checkFootprint(entries: xdr.SorobanAuthorizationEntry[], x: Sep45Expect, rpc: SorobanRpc): Promise<void> {
+  const fn = entries[0]!.rootInvocation().function().contractFn();
+  const func = xdr.HostFunction.hostFunctionTypeInvokeContract(fn);
+  const tx = new TransactionBuilder(new Account(x.serverSigningKey, '0'), { fee: '100', networkPassphrase: x.networkPassphrase })
+    .addOperation(Operation.invokeHostFunction({ func, auth: entries })).setTimeout(30).build();
+  const sim = await rpc('simulateTransaction', { transaction: tx.toXDR() });
+  if (!sim || sim.error) throw bad(`the verification does not simulate successfully (${String(sim?.error ?? 'no result').slice(0, 80)})`);
+  let keys: xdr.LedgerKey[];
+  try { keys = xdr.SorobanTransactionData.fromXDR(String(sim.transactionData), 'base64').resources().footprint().readWrite(); }
+  catch (c) { throw bad('could not read the simulated footprint', c); }
+  for (const k of keys) {
+    const isNonce = k.switch().name === 'contractData' && k.contractData().key().switch().name === 'scvLedgerKeyNonce';
+    if (!isNonce) throw bad('the verification would write state other than replay-protection nonces');
+  }
 }

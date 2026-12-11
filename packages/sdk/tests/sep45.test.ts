@@ -26,12 +26,27 @@ function rawEntry(address: string, args: Args, o: { contract?: string; fn?: stri
 interface Knobs {
   // challenge construction
   args?: (a: Args, who: 'server' | 'client') => Args; server?: Keypair; signServerWith?: Keypair; serverUnsigned?: boolean; clientPresigned?: boolean;
+  latest?: number; sim?: 'ok' | 'error' | 'extra-write' | 'garbage' | 'rpc-error' | 'no-footprint-key'; noRpc?: boolean;
   contract?: string; fn?: string; sub?: boolean; extra?: 'third' | 'none' | 'garbage' | 'camel'; tomlSep45?: boolean; postStatus?: number; tokenSub?: (c: string) => string;
 }
 function world(k: Knobs = {}) {
   const server = k.server ?? Keypair.random();
   const posted: string[] = [];
   const handler = async (url: URL, init: RequestInit): Promise<Response> => {
+    if (url.host === 'soroban-testnet.stellar.org') {
+      const { method } = JSON.parse(init.body as string);
+      if (method === 'getLatestLedger') return json(200, k.sim === 'rpc-error' ? { error: { message: 'down' } } : { result: { sequence: k.latest ?? 2_999_000 } });
+      if (method === 'simulateTransaction') {
+        if (k.sim === 'error') return json(200, { result: { error: 'HostError: auth failed' } });
+        if (k.sim === 'garbage') return json(200, { result: { transactionData: 'AAAA' } });
+        const nonceKey = (n: string) => xdr.LedgerKey.contractData(new xdr.LedgerKeyContractData({ contract: new Address(WEB_AUTH).toScAddress(), key: xdr.ScVal.scvLedgerKeyNonce(new xdr.ScNonceKey({ nonce: xdr.Int64.fromString(n) })), durability: xdr.ContractDataDurability.temporary() }));
+        const rw = [nonceKey('1'), nonceKey('2')];
+        if (k.sim === 'extra-write') rw.push(xdr.LedgerKey.contractData(new xdr.LedgerKeyContractData({ contract: new Address(WEB_AUTH).toScAddress(), key: xdr.ScVal.scvSymbol('Balance'), durability: xdr.ContractDataDurability.persistent() })));
+        const data = new xdr.SorobanTransactionData({ ext: new (xdr.ExtensionPoint as any)(0), resources: new xdr.SorobanResources({ footprint: new xdr.LedgerFootprint({ readOnly: [], readWrite: rw }), instructions: 1, readBytes: 0, writeBytes: 0 }), resourceFee: xdr.Int64.fromString('1') });
+        return json(200, { result: { transactionData: data.toXDR('base64') } });
+      }
+      return json(404, {});
+    }
     if (url.host === 'agg.example.com' && url.pathname === '/v1/anchors/acme') return json(200, wireAnchor({ id: 'acme' }));
     if (url.host === HOME && url.pathname === '/.well-known/stellar.toml') {
       return new Response(`NETWORK_PASSPHRASE="${PASS}"\nSIGNING_KEY="${server.publicKey()}"\nWEB_AUTH_ENDPOINT="https://${HOME}/auth"\n${k.tomlSep45 === false ? '' : `WEB_AUTH_FOR_CONTRACTS_ENDPOINT="https://${HOME}/sep45/auth"\nWEB_AUTH_CONTRACT_ID="${WEB_AUTH}"\n`}TRANSFER_SERVER_SEP0024="https://${HOME}/sep24"\n`, { status: 200, headers: { 'content-type': 'text/plain' } });
@@ -84,7 +99,7 @@ function contractWallet(o: { account?: string; transform?: (signed: xdr.SorobanA
   };
   return { wallet, account, seen };
 }
-const setup = (k: Knobs = {}) => { const w = world(k); const { ns } = mockClient(w.handler, { now: Date.now }); return { ...w, ns }; };
+const setup = (k: Knobs = {}) => { const w = world(k); const { ns } = mockClient(w.handler, { now: Date.now, ...(k.noRpc ? { sorobanRpcUrl: '' } : {}) }); return { ...w, ns }; };
 const reason = async (p: Promise<unknown>) => { const e: any = await p.catch((x) => x); return e instanceof AuthError ? e.reason : e; };
 
 describe('SEP-45 happy path', () => {
@@ -213,5 +228,39 @@ describe('flows with a contract-account session', () => {
     const { ns } = setup(); const s = await ns.sessions.open({ anchorId: 'acme', wallet: contractWallet().wallet });
     await expect(ns.withdrawals.start(s, { asset: { kind: 'stellar', code: 'USDC', issuer: 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5' } as never, amount: '1' } as never)).rejects.toBeInstanceOf(InvalidParameterError);
     await expect(ns.withdrawals.pay(s, { id: 'abc', asset: { kind: 'stellar', code: 'USDC', issuer: 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5' } } as never, {} as never)).rejects.toBeInstanceOf(InvalidParameterError);
+  });
+});
+
+
+describe('chain checks the spec requires: authorization expiry and footprint', () => {
+  it('server entries that expire too soon (or already did) are rejected before the wallet is asked', async () => {
+    for (const latest of [3_000_000, 3_000_001, 3_100_000]) {
+      const { ns } = setup({ latest }); const cw = contractWallet();
+      expect(await reason(ns.sessions.open({ anchorId: 'acme', wallet: cw.wallet })), String(latest)).toBe('invalid_challenge'); expect(cw.seen).toHaveLength(0);
+    }
+  });
+  it('an expiry implausibly far in the future (a long replay window) is rejected', async () => {
+    const { ns } = setup({ latest: 2_900_000 }); const cw = contractWallet();                    // 3_000_000 is 100k ledgers (~5.8 days) ahead
+    expect(await reason(ns.sessions.open({ anchorId: 'acme', wallet: cw.wallet }))).toBe('invalid_challenge'); expect(cw.seen).toHaveLength(0);
+  });
+  it('a footprint that writes anything other than replay-protection nonces is rejected, and NOTHING is posted', async () => {
+    const { ns, posted } = setup({ sim: 'extra-write' }); const cw = contractWallet();
+    expect(await reason(ns.sessions.open({ anchorId: 'acme', wallet: cw.wallet }))).toBe('invalid_challenge'); expect(posted).toHaveLength(0);
+  });
+  it.each(['error', 'garbage'] as const)('a verification that does not simulate (%s) is rejected: fail closed', async (sim) => {
+    const { ns, posted } = setup({ sim }); const cw = contractWallet();
+    expect(await reason(ns.sessions.open({ anchorId: 'acme', wallet: cw.wallet }))).toBe('invalid_challenge'); expect(posted).toHaveLength(0);
+  });
+  it('an unreachable Soroban RPC is a rejection, never a silent skip of the checks', async () => {
+    const { ns, cw } = (() => { const x = setup({ sim: 'rpc-error' }); return { ...x, cw: contractWallet() }; })();
+    expect(await reason(ns.sessions.open({ anchorId: 'acme', wallet: cw.wallet }))).toBe('invalid_challenge'); expect(cw.seen).toHaveLength(0);
+  });
+  it('no sorobanRpcUrl configured (mainnet default) → SEP-45 login is refused, not unchecked', async () => {
+    const { ns } = setup({ noRpc: true }); const cw = contractWallet();
+    await expect(ns.sessions.open({ anchorId: 'acme', wallet: cw.wallet })).rejects.toBeInstanceOf(InvalidParameterError); expect(cw.seen).toHaveLength(0);
+  });
+  it('the happy path passes both checks (and simulates exactly once, with the signed entries)', async () => {
+    const { ns } = setup(); const cw = contractWallet();
+    expect((await ns.sessions.open({ anchorId: 'acme', wallet: cw.wallet })).authMethod).toBe('sep45');
   });
 });

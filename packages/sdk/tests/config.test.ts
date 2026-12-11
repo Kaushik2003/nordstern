@@ -6,7 +6,7 @@ describe('client config', () => {
     expect(() => resolveConfig()).toThrow(/aggregatorUrl.*required for testnet/);
     expect(resolveConfig({ aggregatorUrl: 'https://agg.example.com' })).toEqual({
       network: 'testnet', networkPassphrase: NETWORK_PASSPHRASES.testnet, aggregatorUrl: 'https://agg.example.com',
-      horizonUrl: 'https://horizon-testnet.stellar.org', baseFeeStroops: 100 });
+      horizonUrl: 'https://horizon-testnet.stellar.org', sorobanRpcUrl: 'https://soroban-testnet.stellar.org', baseFeeStroops: 100 });
   });
   it('mainnet requires an explicit opt-in (real money), then defaults to the public gateway', () => {
     expect(() => resolveConfig({ network: 'mainnet' })).toThrow(/allowMainnet/);

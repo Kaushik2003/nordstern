@@ -44,6 +44,8 @@ export interface ClientOptions {
   maxRetries?: number;
   /** Horizon base URL (defaults to the public SDF Horizon for the network). Its network passphrase is verified before use. */
   horizonUrl?: string;
+  /** Soroban RPC URL, used ONLY by SEP-45 (contract-account login) to check the challenge's expiry ledger and simulate its footprint. Defaults to the public SDF testnet RPC; required on mainnet. */
+  sorobanRpcUrl?: string;
   /** Fee per operation, in stroops, for transactions the SDK builds. Default 100; capped at 100000. */
   baseFeeStroops?: number;
   /** Sleep (test seam). */
@@ -57,6 +59,7 @@ export interface ResolvedConfig {
   networkPassphrase: string;
   aggregatorUrl: string;
   horizonUrl: string;
+  sorobanRpcUrl?: string;
   baseFeeStroops: number;
 }
 
@@ -76,5 +79,5 @@ export function resolveConfig(opts: ClientOptions = {}): ResolvedConfig {
   if (!Number.isInteger(baseFeeStroops) || baseFeeStroops < BASE_FEE_STROOPS || baseFeeStroops > MAX_FEE_STROOPS) {
     throw new InvalidParameterError(`baseFeeStroops must be an integer between ${BASE_FEE_STROOPS} and ${MAX_FEE_STROOPS}`);
   }
-  return { network, networkPassphrase: NETWORK_PASSPHRASES[network], aggregatorUrl, horizonUrl: opts.horizonUrl ?? DEFAULT_HORIZON_URLS[network], baseFeeStroops };
+  return { network, networkPassphrase: NETWORK_PASSPHRASES[network], aggregatorUrl, horizonUrl: opts.horizonUrl ?? DEFAULT_HORIZON_URLS[network], sorobanRpcUrl: opts.sorobanRpcUrl ?? (network === 'testnet' ? 'https://soroban-testnet.stellar.org' : undefined), baseFeeStroops };
 }

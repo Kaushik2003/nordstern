@@ -224,6 +224,16 @@ export class SessionsResource {
     }
     const challenge = sep45.validateChallenge(raw.authorization_entries, expect);
     const mine = challenge.entries[challenge.clientIndex]!;
+    // Spec-required chain checks need a Soroban RPC. Never skipped silently: without one, SEP-45 login is refused.
+    if (!config.sorobanRpcUrl) throw new InvalidParameterError('SEP-45 login needs `sorobanRpcUrl` in the client options (to check the challenge expiry and simulate its footprint)');
+    const rpcHttp = this.ctx.httpFor(config.sorobanRpcUrl);
+    let rpcId = 0;
+    const call: sep45.SorobanRpc = async (method, params) => {
+      const r = await rpcHttp.post<{ result?: unknown; error?: unknown }>('', { body: { jsonrpc: '2.0', id: ++rpcId, method, params }, signal });
+      if (!r || r.error || r.result === undefined) throw new AuthError('invalid_challenge', `The Soroban RPC could not answer ${method}`);
+      return r.result;
+    };
+    await sep45.checkExpiry(challenge.entries, call);
 
     let signedB64: string;
     try {
@@ -235,6 +245,7 @@ export class SessionsResource {
     if (typeof signedB64 !== 'string') throw new AuthError('tampered_signature', 'The wallet returned an unexpected value');
     const signed = sep45.validateSigned(mine, signedB64, expect);
     const entries = challenge.entries.map((e, i) => (i === challenge.clientIndex ? signed : e));
+    await sep45.checkFootprint(entries, expect, call);        // simulated WITH the signature, before anything is posted
 
     let tokenRes: z.output<typeof tokenSchema>;
     try {

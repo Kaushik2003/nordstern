@@ -19,6 +19,7 @@ interface ClientOptions {
   allowMainnet?: boolean;          // must be true for 'mainnet'
   aggregatorUrl?: string;          // REQUIRED for testnet; defaults to the public gateway for mainnet
   horizonUrl?: string;             // default: public SDF Horizon for the network
+  sorobanRpcUrl?: string;          // SEP-45 only (expiry + footprint checks); default: public SDF testnet RPC, required on mainnet
   baseFeeStroops?: number;         // per operation; default 100, integer 100..100000
   allowInsecureHttp?: boolean;     // plain http to a non-local host. Never in production
   fetch?: typeof fetch;            // custom fetch
@@ -29,7 +30,7 @@ interface ClientOptions {
 }
 ```
 
-`ns.config` is the frozen `ResolvedConfig`: `{ network, networkPassphrase, aggregatorUrl, horizonUrl, baseFeeStroops }`. Resources: `ns.anchors`, `ns.quotes`, `ns.sessions`, `ns.deposits`, `ns.withdrawals`, `ns.transactions`.
+`ns.config` is the frozen `ResolvedConfig`: `{ network, networkPassphrase, aggregatorUrl, horizonUrl, sorobanRpcUrl?, baseFeeStroops }`. Resources: `ns.anchors`, `ns.quotes`, `ns.sessions`, `ns.deposits`, `ns.withdrawals`, `ns.transactions`.
 
 `resolveConfig(options): ResolvedConfig`, `NETWORK_PASSPHRASES`, `DEFAULT_MAINNET_AGGREGATOR_URL`, `DEFAULT_HORIZON_URLS`, `BASE_FEE_STROOPS`, `MAX_FEE_STROOPS`, `networkFromPassphrase(passphrase)`, and the type `NetworkName` (`'testnet' | 'mainnet'`).
 

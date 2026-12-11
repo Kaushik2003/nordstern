@@ -1,11 +1,11 @@
-import { RateProvider, RateQuote } from './RateProvider.js';
+import { RateProvider, RateQuote, serveStaleOrThrow } from './RateProvider.js';
 
 // ─── Live FX via CoinGecko (XLM + USDC in USD & INR) ─────────────────────────────
 // One free, keyless call returns everything the anchor needs for the three demo
 // currencies: XLM/USD, XLM/INR, USD/INR (from USDC), and the USDC→INR settlement rate.
 // This is the DEFAULT — real prices only. There is no mock or hardcoded fallback: on a
-// transient fetch failure we serve the last GOOD live value (still real, just seconds old);
-// only if we have never once fetched do we surface an error to the caller.
+// transient fetch failure we serve the last GOOD live value for a BOUNDED time past its TTL
+// (RATE_MAX_STALE_MS, flagged stale); beyond that the rate is unavailable and the caller must handle it.
 
 const URL = process.env.COINGECKO_URL
   ?? 'https://api.coingecko.com/api/v3/simple/price?ids=stellar,usd-coin&vs_currencies=usd,inr';
@@ -25,9 +25,8 @@ export class CoinGeckoRateProvider implements RateProvider {
       this.last = snap;
       return this.shape(snap, false);
     } catch (err) {
-      // No mock fallback: reuse the last real value if we have one; otherwise fail loudly.
-      if (this.last) return this.shape(this.last, true);
-      throw new Error(`live rate unavailable and no cached value yet: ${(err as Error).message}`);
+      // No constant fallback: the last REAL value for a bounded time (flagged stale), otherwise RateUnavailableError.
+      return serveStaleOrThrow(this.last, now, TTL_MS, err, (s) => this.shape(s, false));
     }
   }
 

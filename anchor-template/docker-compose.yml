@@ -78,7 +78,7 @@ services:
       DEPOSIT_PROVIDER: ${DEPOSIT_PROVIDER:-mock}
       PAYOUT_PROVIDER: ${PAYOUT_PROVIDER:-mock}
       # Vendor config (used only when the matching provider is selected).
-      RATE_INR_USD: ${RATE_INR_USD:-88.50}
+      RATE_INR_USD: ${RATE_INR_USD:-}
       FX_URL: ${FX_URL:-https://open.er-api.com/v6/latest/USD}
       # CoinMarketCap USDC→INR (active when FEE_PROVIDER=cmc). Key is a server-side secret.
       CMC_API_KEY: ${CMC_API_KEY:-}

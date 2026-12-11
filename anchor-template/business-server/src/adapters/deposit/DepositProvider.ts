@@ -49,12 +49,16 @@ export interface DepositProvider {
   createOrder?(args: {
     transactionId: string;
     usdcAmount: string;
-    inrAmount: string;      // freshly quoted; only used when minting a NEW order
-    inrPerUsdc: string;
-    rateSource: string;
+    inrAmount?: string;     // freshly quoted; REQUIRED only when minting a NEW order (ignored on reuse)
+    inrPerUsdc?: string;
+    rateSource?: string;
     account: string;
     destination: string;
   }): Promise<DepositOrder>;
+
+  // Would `createOrder` mint a NEW order (vs reuse an existing locked one)? Lets the caller fetch and
+  // guard a price ONLY when one is actually needed, so existing orders never depend on the rate feed.
+  wouldMintOrder?(args: { transactionId: string; usdcAmount: string }): Promise<boolean>;
 
   // Atomically claim a `paid` payment for release (paid → releasing). Returns the
   // locked amounts to settle with, or null if it can't be claimed (not paid yet, or

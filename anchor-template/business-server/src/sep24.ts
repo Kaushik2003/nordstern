@@ -7,6 +7,8 @@ import { rate, deposit } from './adapters/index.js';
 import { kyc } from './adapters/index.js';
 import { verifyCheckout } from './adapters/deposit/razorpay.js';
 import { pool } from './db.js';
+import { inrFor, priceNewOrder } from './pricing.js';
+import { log } from './logger.js';
 
 // ─── SEP-24 interactive ────────────────────────────────────────────────────────
 // The Anchor Platform opens this URL in the wallet's webview.
@@ -499,9 +501,13 @@ sep24Router.get('/interactive', async (req, res) => {
     return;
   }
 
-  // Deposit — compute INR to pay from the FX rate.
-  const q = await rate.quote();
-  const inrAmount = (Number(usdcAmount) * Number(q.inrPerUsdc)).toFixed(2);
+  // Deposit. A price is needed ONLY to mint a NEW order: an existing locked order is reused verbatim and must
+  // never depend on the rate feed or the price guard (so an outage can't touch a payment already in progress).
+  const unavailable = (headline: string, detail: string) => {
+    res.status(503).type('html').send(page('Pricing unavailable', `
+      <div class="center"><div class="ring err"><svg viewBox="0 0 24 24" fill="none" stroke="#ff5a5a" stroke-width="2.2" stroke-linecap="round"><path d="M12 8v5M12 16.5v.5"/><circle cx="12" cy="12" r="9"/></svg></div>
+      <h2>${headline}</h2><p class="note" style="text-align:center">${detail} Nothing has been charged.</p></div>`));
+  };
 
   // ── Razorpay collection (real, verified) ───────────────────────────────────
   // Fail fast on a missing trustline BEFORE we let the user pay (so nobody is
@@ -524,11 +530,27 @@ sep24Router.get('/interactive', async (req, res) => {
         <div class="card"><div class="label">Your address</div><div class="value">${destination}</div></div>`));
       return;
     }
+    let pricing: { inrAmount?: string; inrPerUsdc?: string; rateSource?: string } = {};
+    if (!deposit.wouldMintOrder || await deposit.wouldMintOrder({ transactionId: transaction_id, usdcAmount })) {
+      const priced = await priceNewOrder(usdcAmount);
+      if (priced.kind === 'unavailable') {
+        log.warn('deposit order not created: pricing unavailable', { transactionId: transaction_id, reason: priced.message });
+        unavailable('Pricing is temporarily unavailable', 'Please try again in a few minutes.');
+        return;
+      }
+      if (priced.kind === 'blocked') {
+        const v = priced.assessment.verdict;
+        log.warn('deposit order refused by price guard (enforce mode)', { transactionId: transaction_id, deviationBps: v.deviationBps, depegBps: v.depegBps, reasons: v.reasons.map((r) => r.code) });
+        unavailable('Deposits are paused for a price check', 'The exchange rate could not be verified against an independent source. Please try again later.');
+        return;
+      }
+      pricing = { inrAmount: priced.inrAmount, inrPerUsdc: priced.inrPerUsdc, rateSource: priced.rateSource };
+    }
     let order;
     try {
       order = await deposit.createOrder({
         transactionId: transaction_id, usdcAmount,
-        inrAmount, inrPerUsdc: String(q.inrPerUsdc), rateSource: q.source,
+        ...pricing,
         account, destination,
       });
     } catch (err) {
@@ -557,7 +579,15 @@ sep24Router.get('/interactive', async (req, res) => {
     return;
   }
 
-  // ── mock / upi fiat-in instructions (sandbox, unverified) ──────────────────
+  // ── mock / upi fiat-in instructions (sandbox, unverified; no locked order, so no price guard) ──────────────────
+  let q;
+  try { q = await rate.quote(); } catch (err) {
+    log.warn('sandbox deposit page: pricing unavailable', { transactionId: transaction_id, reason: (err as Error).message });
+    unavailable('Pricing is temporarily unavailable', 'Please try again in a few minutes.');
+    return;
+  }
+  const inrAmount = inrFor(usdcAmount, q.inrPerUsdc);
+  if (inrAmount === null) { res.status(400).send('<h3>invalid amount</h3>'); return; }
   const instr = await deposit.instructions({ transactionId: transaction_id, inrAmount, usdcAmount, memo });
 
   res.type('html').send(page(`Deposit ${ASSET_CODE}`, `

@@ -73,7 +73,8 @@ adminRouter.get('/summary', async (_req, res) => {
     const [balances, records, q] = await Promise.all([
       getTreasuryBalances(),
       listTransactions({ sep: '24', order: 'desc' }),
-      rate.quote(),
+      // The console must still load when the rate feed is down (there is no constant fallback any more).
+      rate.quote().catch((err: Error) => ({ source: 'unavailable', unavailable: true, error: err.message, asOf: new Date().toISOString() })),
     ]);
     const txs = records.map(normalize);
     const completed = (t: any) => t.status === 'completed';

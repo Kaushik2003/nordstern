@@ -4,8 +4,9 @@ import { reconcileDepositReleases, startReleaseReconciler } from './releases.js'
 import { startKycReconciler } from './adapters/kyc/didit.js';
 import { runMigrations } from './migrate.js';
 import { assertMainnetBootConfig } from './bootGuard.js';
+import { warmPriceGuard } from './pricing.js';
 import {
-  PORT, ASSET_CODE, ASSET_ISSUER_PUBLIC, TREASURY_PUBLIC, PLATFORM_API_URL, IS_MAINNET, PROVIDERS,
+  PORT, ASSET_CODE, ASSET_ISSUER_PUBLIC, TREASURY_PUBLIC, PLATFORM_API_URL, IS_MAINNET, PROVIDERS, PRICE_GUARD,
 } from './config.js';
 
 // M0 boot guard: on mainnet, refuse to start unless every required production value is
@@ -31,6 +32,7 @@ startReleaseReconciler();
 // DIDIT webhooks can't reach per-anchor subdomains (one DIDIT account, many anchors) — poll
 // PROCESSING sessions so KYC resolves without the callback. No-op unless the provider is DIDIT.
 if (PROVIDERS.kyc === 'didit') startKycReconciler();
+warmPriceGuard();   // fire-and-forget: primes the independent reference so the first new order doesn't pay the cold start
 
 app.listen(PORT, () => {
   console.log(`\nNordStern Anchor — business-server on :${PORT}`);
@@ -38,5 +40,6 @@ app.listen(PORT, () => {
   console.log(`  Asset:     ${ASSET_CODE}:${ASSET_ISSUER_PUBLIC || '(issuer not set)'}`);
   console.log(`  Treasury:  ${TREASURY_PUBLIC || '(not set)'}`);
   console.log(`  Platform:  ${PLATFORM_API_URL}`);
+  console.log(`  Price guard: ${PRICE_GUARD.mode} (read-only Reflector reference; never an executable price)`);
   console.log(`  Flows: SEP-24 deposit (USDC transfer) + withdrawal (poller payout)\n`);
 });

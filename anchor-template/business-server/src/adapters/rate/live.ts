@@ -1,13 +1,12 @@
-import { RateProvider, RateQuote } from './RateProvider.js';
+import { RateProvider, RateQuote, serveStaleOrThrow } from './RateProvider.js';
 
 // ─── Live FX rate (INR per USDC) ───────────────────────────────────────────────
 // USDC ≈ USD, so we use a public USD→INR feed as the USDC→INR rate. No API key.
-// Cached briefly; degrades to the configured fallback (never fails the flow).
+// Cached briefly; on refresh failure serves the last REAL value for a bounded time, else throws RateUnavailableError.
 // Selected via FEE_PROVIDER=live. A spread for the anchor's margin is a Phase E
 // pricing concern (kept out of the raw quote here).
 
 const FX_URL   = process.env.FX_URL ?? 'https://open.er-api.com/v6/latest/USD';
-const FALLBACK = process.env.RATE_INR_USD ?? '88.50';
 const TTL_MS   = 60_000;
 
 export class LiveRateProvider implements RateProvider {
@@ -27,8 +26,7 @@ export class LiveRateProvider implements RateProvider {
       this.cached = { rate, at: now };
       return { inrPerUsdc: rate, source: 'live', asOf: new Date(now).toISOString() };
     } catch (err) {
-      // Degrade to the configured fallback rather than break the money flow.
-      return { inrPerUsdc: FALLBACK, source: `fallback (${(err as Error).message})`, asOf: new Date(now).toISOString() };
+      return serveStaleOrThrow(this.cached, now, TTL_MS, err, (c) => ({ inrPerUsdc: c.rate, source: 'live', asOf: new Date(c.at).toISOString() }));
     }
   }
 }

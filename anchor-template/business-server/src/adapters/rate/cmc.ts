@@ -1,17 +1,17 @@
-import { RateProvider, RateQuote } from './RateProvider.js';
+import { RateProvider, RateQuote, serveStaleOrThrow } from './RateProvider.js';
 
 // ─── CoinMarketCap FX rate (INR per USDC) ──────────────────────────────────────
 // Quotes USDC directly against INR via CMC's quotes/latest endpoint, so the rate
 // reflects the actual USDC market price rather than a generic USD→INR feed.
-// Cached briefly; degrades to the configured fallback (never fails the flow).
+// Cached; on refresh failure serves the last REAL value for a bounded time, else throws RateUnavailableError.
 // Selected via FEE_PROVIDER=cmc. NOTE: fiat `convert` (INR) requires a paid CMC
-// tier — on the free plan the call errors and we fall back to RATE_INR_USD.
+// tier — on the free plan the call errors; there is NO constant fallback: a bounded last-good value
+// (flagged stale) is served, then the rate is reported unavailable.
 // A spread for the anchor's margin is a Phase E pricing concern (not applied here).
 
 const CMC_URL   = process.env.CMC_URL ?? 'https://pro-api.coinmarketcap.com/v2/cryptocurrency/quotes/latest';
 const CMC_KEY   = process.env.CMC_API_KEY ?? '';
 const CMC_ID    = process.env.CMC_USDC_ID ?? '3408';  // Circle USD Coin
-const FALLBACK  = process.env.RATE_INR_USD ?? '88.50';
 // Cache window — long by design to conserve paid CMC credits. All callers share
 // this one cache, so total CMC calls are capped to ~1 per TTL regardless of quote
 // volume. INR/USDC barely moves, so a stale-by-an-hour rate is fine. Override via
@@ -43,8 +43,7 @@ export class CmcRateProvider implements RateProvider {
       this.cached = { rate, at: now };
       return { inrPerUsdc: rate, source: 'cmc', asOf: new Date(now).toISOString() };
     } catch (err) {
-      // Degrade to the configured fallback rather than break the money flow.
-      return { inrPerUsdc: FALLBACK, source: `fallback (${(err as Error).message})`, asOf: new Date(now).toISOString() };
+      return serveStaleOrThrow(this.cached, now, TTL_MS, err, (c) => ({ inrPerUsdc: c.rate, source: 'cmc', asOf: new Date(c.at).toISOString() }));
     }
   }
 }

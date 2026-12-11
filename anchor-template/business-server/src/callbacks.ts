@@ -43,8 +43,11 @@ callbacksRouter.get('/rate', async (req, res) => {
   const sellAsset = q.sell_asset;
   const buyAsset = q.buy_asset;
 
-  // FX price expressed as INR per 1 USDC (USDC ≈ USD).
-  const { inrPerUsdc } = await rate.quote();
+  // FX price expressed as INR per 1 USDC (USDC ≈ USD). If the anchor's own feed is down there is no rate to
+  // give (there is no constant fallback): answer 503 instead of leaving the request hanging.
+  let inrPerUsdc: string;
+  try { ({ inrPerUsdc } = await rate.quote()); }
+  catch (err) { res.status(503).json({ error: `rate unavailable: ${(err as Error).message}` }); return; }
   const fx = Number(inrPerUsdc);
 
   // price is "sell units per 1 buy unit".

@@ -5,7 +5,7 @@ import { ASSET_CODE, ASSET_ISSUER_PUBLIC, TREASURY_PUBLIC, IS_MAINNET, assetId, 
 import { rate } from './adapters/index.js';
 import { pool } from './db.js';
 import { releaseDeposit } from './sep24.js';
-import { listDepositReviews, redriveRelease } from './releases.js';
+import { listDepositReviews, redriveRelease, refundDeposit, RefundError } from './releases.js';
 import crypto from 'crypto';
 import { writeAudit } from './audit.js';
 import { listOpenReviews, listOpenExcess, resolveReview, resolveExcess, ReviewError, REVIEW_REASONS, type Actor } from './withdrawalQuotes.js';
@@ -570,14 +570,20 @@ adminRouter.post('/transactions/:id/retry', async (req, res) => {
   }
 });
 
+// REFUND of a DEPOSIT's fiat. Must never coexist with an on-chain delivery: refundDeposit proves (under the same lock the release takes,
+// consulting the chain) that nothing was or can be delivered, then tombstones the release so the reconciler / retry / re-drive can never
+// send it afterwards. Owner/admin only, with a reason and a note; audited. The operator then returns the fiat via the payment provider.
 adminRouter.post('/transactions/:id/refund', async (req, res) => {
   const { id } = req.params;
-  const { actor, reason } = req.body;
+  const { reason, note } = (req.body ?? {}) as { reason?: string; note?: string };
+  const actor = actorOf(req);
   try {
-    await patchTransaction(id, { status: 'error', message: reason || 'Refunded by operator' });
-    await writeAuditLog('transaction.refunded', `Refunded transaction ${id} (reason: ${reason || 'Operator intervention'})`, actor || 'admin');
-    res.json({ success: true });
+    const r = await refundDeposit(String(id), { actor, reason: String(reason ?? ''), note: String(note ?? '') });
+    await patchTransaction(String(id), { status: 'error', message: `Refunded by the operator: ${String(reason).slice(0, 80)}` }).catch(() => {});
+    await writeAuditLog('transaction.refunded', `Refunded transaction ${id} (reason: ${reason})`, actor.id);
+    res.json({ success: true, alreadyRefunded: r.alreadyRefunded });
   } catch (err) {
+    if (err instanceof RefundError) { res.status({ forbidden: 403, invalid: 400, delivered: 409, in_flight: 409, unverifiable: 503 }[err.code]).json({ error: err.message, code: err.code }); return; }
     res.status(500).json({ error: (err as Error).message });
   }
 });

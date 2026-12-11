@@ -54,26 +54,38 @@ const MAX_ATTEMPTS = 5;     // stop auto-re-driving a persistently failing relea
 // it is already done. The `WHERE status='failed'` on the conflict path is what makes
 // this a single-winner claim: an existing submitting/submitted/completed row is left
 // untouched and yields no returned row.
+const depositLock = (client: { query: (q: string, v?: unknown[]) => Promise<unknown> }, txId: string) =>
+  client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`deposit:${txId}`]);
+
 async function claimReleaseSlot(
   p: ReleaseParams,
 ): Promise<{ kind: 'claimed' } | { kind: 'busy'; status: string; hash: string | null }> {
-  const { rows } = await pool.query(
-    `INSERT INTO nordstern.deposit_releases
-       (transaction_id, destination, amount_usdc, amount_inr, inr_per_usdc, rate_source, memo, status, attempts)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,'submitting',1)
-     ON CONFLICT (transaction_id) DO UPDATE
-       SET status='submitting', attempts = deposit_releases.attempts + 1, updated_at = now()
-       WHERE deposit_releases.status = 'failed'
-     RETURNING status`,
-    [p.transactionId, p.destination, p.usdcAmount, p.inrAmount, p.inrPerUsdc, p.rateSource, p.memo],
-  );
-  if (rows.length > 0) return { kind: 'claimed' };
-
-  const { rows: cur } = await pool.query(
-    `SELECT status, stellar_tx_hash FROM nordstern.deposit_releases WHERE transaction_id = $1`,
-    [p.transactionId],
-  );
-  return { kind: 'busy', status: cur[0]?.status ?? 'unknown', hash: cur[0]?.stellar_tx_hash ?? null };
+  // Same per-deposit lock as refundDeposit: a refund and a claim can never interleave, so exactly one of
+  // "deliver on-chain" / "refund the fiat" can ever win.
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await depositLock(client, p.transactionId);
+    if ((await client.query('SELECT 1 FROM nordstern.deposit_refunds WHERE transaction_id = $1', [p.transactionId])).rows.length > 0) {
+      await client.query('COMMIT');
+      return { kind: 'busy', status: 'refunded', hash: null };
+    }
+    const { rows } = await client.query(
+      `INSERT INTO nordstern.deposit_releases
+         (transaction_id, destination, amount_usdc, amount_inr, inr_per_usdc, rate_source, memo, status, attempts)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,'submitting',1)
+       ON CONFLICT (transaction_id) DO UPDATE
+         SET status='submitting', attempts = deposit_releases.attempts + 1, updated_at = now()
+         WHERE deposit_releases.status = 'failed'
+       RETURNING status`,
+      [p.transactionId, p.destination, p.usdcAmount, p.inrAmount, p.inrPerUsdc, p.rateSource, p.memo],
+    );
+    if (rows.length > 0) { await client.query('COMMIT'); return { kind: 'claimed' }; }
+    const { rows: cur } = await client.query(
+      `SELECT status, stellar_tx_hash FROM nordstern.deposit_releases WHERE transaction_id = $1`, [p.transactionId]);
+    await client.query('COMMIT');
+    return { kind: 'busy', status: cur[0]?.status ?? 'unknown', hash: cur[0]?.stellar_tx_hash ?? null };
+  } catch (e) { await client.query('ROLLBACK').catch(() => {}); throw e; } finally { client.release(); }
 }
 
 async function markSubmitted(txId: string, hash: string): Promise<void> {
@@ -260,8 +272,47 @@ export async function redriveRelease(transactionId: string, d: { actor: { id: st
   if (!d.reason || (d.note ?? '').trim().length < 10) throw Object.assign(new Error('a reason and a note of at least 10 characters are required'), { code: 'invalid' });
   const { rows } = await pool.query(`SELECT * FROM nordstern.deposit_releases WHERE transaction_id=$1`, [transactionId]);
   const r = rows[0];
-  if (!r || r.status !== 'needs_review') throw Object.assign(new Error('this release is not awaiting review'), { code: 'not_open' });
+  if (!r || r.status !== 'needs_review') throw Object.assign(new Error(r?.status === 'refunded' ? 'this deposit was refunded: it can never be delivered' : 'this release is not awaiting review'), { code: 'not_open' });
   await pool.query(`UPDATE nordstern.deposit_releases SET status='failed', attempts=0, updated_at=now() WHERE transaction_id=$1`, [transactionId]);
   await writeAudit('deposit.release.redrive', `tx=${transactionId} reason=${d.reason} note=${JSON.stringify(d.note.trim().slice(0, 300))} role=${d.actor.role}`, d.actor.id);
   return executeRelease({ transactionId, destination: r.destination, usdcAmount: r.amount_usdc, inrAmount: r.amount_inr, inrPerUsdc: r.inr_per_usdc, rateSource: r.rate_source, memo: r.memo }, { afterStale: true });
+}
+
+// ── Refund ⟂ delivery: never both ─────────────────────────────────────────────────────────────────────────
+export class RefundError extends Error { constructor(public code: 'delivered' | 'in_flight' | 'unverifiable' | 'forbidden' | 'invalid', m: string) { super(m); } }
+
+/**
+ * Authorise a FIAT refund for a deposit, guaranteeing the tokens will not (also) be delivered. Under the per-deposit lock the
+ * release machinery also takes: refuse if the transfer was or may still be delivered; otherwise record a tombstone that makes it
+ * impossible to claim, send or re-drive this deposit afterwards (reconciler and operator re-drive included). Refuses whenever the
+ * chain cannot be consulted: when unsure, no refund. Idempotent. The operator then refunds the fiat through the payment provider.
+ */
+export async function refundDeposit(transactionId: string, d: { actor: { id: string; role: string }; reason: string; note: string }): Promise<{ alreadyRefunded: boolean }> {
+  if (!['owner', 'admin'].includes(d.actor.role)) throw new RefundError('forbidden', 'only an owner or admin may refund a deposit');
+  if (!d.reason?.trim() || (d.note ?? '').trim().length < 10) throw new RefundError('invalid', 'a reason and a note of at least 10 characters are required');
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await depositLock(client, transactionId);
+    if ((await client.query('SELECT 1 FROM nordstern.deposit_refunds WHERE transaction_id = $1', [transactionId])).rows.length > 0) { await client.query('COMMIT'); return { alreadyRefunded: true }; }
+    const r = (await client.query('SELECT * FROM nordstern.deposit_releases WHERE transaction_id = $1', [transactionId])).rows[0];
+    if (r) {
+      if (r.status === 'completed' || r.status === 'submitted') throw new RefundError('delivered', 'the tokens were already delivered on-chain: refunding the fiat as well would pay the customer twice');
+      const contract = isContractAccount(r.destination);
+      const ageSec = (Date.now() - new Date(r.updated_at).getTime()) / 1000;
+      if (r.status === 'submitting' && ageSec < (contract ? STALE_SECONDS_CONTRACT : STALE_SECONDS)) throw new RefundError('in_flight', 'a delivery is in flight: wait for it to settle or fail');
+      // 'submitting' (stale), 'failed', 'needs_review': a transfer may have landed without us knowing. Ask the chain; when it cannot answer, refuse.
+      let landed: { hash: string } | null;
+      try { landed = await alreadyOnChain({ transactionId, destination: r.destination, usdcAmount: r.amount_usdc, inrAmount: r.amount_inr, inrPerUsdc: r.inr_per_usdc, rateSource: r.rate_source, memo: r.memo }, r.stellar_tx_hash ?? null); }
+      catch { throw new RefundError('unverifiable', 'the chain could not be consulted, so it cannot be proven that nothing was delivered: not refunding'); }
+      if (landed) throw new RefundError('delivered', `a transfer to the customer landed on-chain (${landed.hash}): complete the deposit instead of refunding`);
+      if (contract && r.stellar_tx_hash && ageSec < STALE_SECONDS_CONTRACT) throw new RefundError('in_flight', 'a recorded transfer may still land (30 s deadline): retry shortly');
+      await client.query(`UPDATE nordstern.deposit_releases SET status='refunded', last_error=COALESCE(last_error,'') || ' | refunded', updated_at=now() WHERE transaction_id=$1`, [transactionId]);
+    }
+    await client.query('INSERT INTO nordstern.deposit_refunds (transaction_id, refunded_by, reason, note, release_status) VALUES ($1,$2,$3,$4,$5)',
+      [transactionId, d.actor.id, d.reason.trim().slice(0, 60), d.note.trim().slice(0, 500), r?.status ?? null]);
+    await writeAudit('deposit.refund.authorised', `tx=${transactionId} release=${r?.status ?? 'none'} reason=${d.reason.trim().slice(0, 60)} note=${JSON.stringify(d.note.trim().slice(0, 300))} role=${d.actor.role}`, d.actor.id, client as never);
+    await client.query('COMMIT');
+    return { alreadyRefunded: false };
+  } catch (e) { await client.query('ROLLBACK').catch(() => {}); throw e; } finally { client.release(); }
 }

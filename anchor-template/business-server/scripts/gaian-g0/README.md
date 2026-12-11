@@ -18,7 +18,7 @@ export GAIAN_TEST_WALLET=G...                              # optional: a classic
 node --test scripts/gaian-g0/                              # offline: signing + XDR analysis tests (no network)
 node scripts/gaian-g0/probe.mjs --stage 1                  # auth, rates, QR parse, auth/replay/skew behaviour
 node scripts/gaian-g0/probe.mjs --stage 2                  # create user (+wallet), hosted KYC link, markets, limits
-node scripts/gaian-g0/probe.mjs --stage 3 --user usr_.. --amount N --country VN [--qr ...] [--currency VND]
+node scripts/gaian-g0/probe.mjs --stage 3 --user usr_.. --amount N --country VN [--qr ...] [--currency USDC]
 node scripts/gaian-g0/probe.mjs --stage 4 [--quote qt_..] [--dup]    # place an order, decode XDR, find the network; --dup probes idempotency
 node scripts/gaian-g0/probe.mjs --stage 5 --order ord_.. --user usr_.. [--verify-nonexistent]
 ```

@@ -65,7 +65,7 @@ async function stage2() {
 async function stage3() {
   const userId = arg('user'), qr = arg('qr', VIETQR_SAMPLE), amount = Number(arg('amount', 0));
   if (!userId || !amount) throw new Error('--user and --amount are required');
-  const body = { qrString: qr, amount, chainId: 148, settlementCurrency: arg('currency', 'VND'), userId, ...(arg('country') ? { country: arg('country') } : {}), ...(process.env.GAIAN_TEST_WALLET ? { fromAddress: process.env.GAIAN_TEST_WALLET } : {}) };
+  const body = { qrString: qr, amount, chainId: 148, settlementCurrency: arg('currency', 'USDC'), userId, ...(arg('country') ? { country: arg('country') } : {}), ...(process.env.GAIAN_TEST_WALLET ? { fromAddress: process.env.GAIAN_TEST_WALLET } : {}) };
   const q = await call('POST', '/api/v2/quote', { body }); note('s3.quote', brief(q));
   if (q.json?.data?.quoteId) findings.lastQuote = { quoteId: q.json.data.quoteId, expiresAt: q.json.data.expiresAt, settlementAmount: q.json.data.settlementAmount, settlementCurrency: q.json.data.settlementCurrency };
 }

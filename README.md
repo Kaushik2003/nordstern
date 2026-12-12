@@ -127,7 +127,25 @@ Reproduce: `demo/local/verify.sh` (clean export of a commit, CI-equivalent), `de
 
 ## Screenshots
 
-<!--SCREENSHOTS-->
+Real screenshots from the local testnet run (2026-12-12). Terminal images are rendered from the actual command output; the app and console images are the real UIs.
+
+**"Pay abroad" (customer app, Gaian sandbox, Stellar testnet): review and approve** (exact USDC to 7 decimals, payment window, recipient, fees, "may not be recoverable" notice)
+
+![Pay abroad review](docs/submission/screenshots/app-2-review-exact-usdc-and-window.png)
+
+**Operator console: the settled payment with its state and transaction hash**
+
+![Operator console QR payments](docs/submission/screenshots/console-qr-payments.png)
+
+| | |
+|---|---|
+| ![SDK example app](docs/submission/screenshots/09-sdk-example-app.png) **SDK example app**: discover, compare, SEP-10 | ![Reflector guard](docs/submission/screenshots/04-reflector-guard.png) **Reflector**: live reference, guard verdicts, labelled fault injection |
+| ![Payment completed](docs/submission/screenshots/app-3-payment-completed.png) **Pay abroad**: settled on testnet | ![Expired quote](docs/submission/screenshots/app-4-expired-quote-cannot-be-approved.png) **Pay abroad**: an expired quote can never be approved |
+| ![Passkey and SEP-45](docs/submission/screenshots/05-passkey-sep45-gasless.png) **Passkey wallet + SEP-45**, gasless | ![Recovery](docs/submission/screenshots/07-backup-signer-recovery.png) **Backup signer and lost-passkey recovery** |
+| ![check.sh](docs/submission/screenshots/01-check-sh-summary.png) **`demo.sh check`**: 12 of 12 | ![Anchor probe](docs/submission/screenshots/02-b6-anchor-probe.png) **B6 anchor probe**: 13 of 13 |
+
+More, with the transaction hashes: [`docs/submission/EVIDENCE.md`](docs/submission/EVIDENCE.md).
+
 
 ## Known limitations
 
@@ -564,9 +582,9 @@ We recommend reviewing the project in this order:
 
 ---
 
-## Screenshots
+## Full-platform screenshot manifest (not included)
 
-Best experienced live — every surface below runs locally in minutes via [`./scripts/dev.sh`](#local-development-one-command). The table maps each product surface to the URL where you can see it and the asset path it publishes to. Capture specs (1440px, light theme, redacted test data) and the full inbox mapping are in [`apps/docs/public/screenshots/MANIFEST.md`](apps/docs/public/screenshots/MANIFEST.md).
+The platform-wide capture list below is a manifest for a future full-stack recording; the images are not in this repository. The screenshots that exist are in the section above. Best experienced live — every surface below runs locally in minutes via [`./scripts/dev.sh`](#local-development-one-command). The table maps each product surface to the URL where you can see it and the asset path it publishes to. Capture specs (1440px, light theme, redacted test data) and the full inbox mapping are in [`apps/docs/public/screenshots/MANIFEST.md`](apps/docs/public/screenshots/MANIFEST.md).
 
 | Surface | See it live at | Published asset |
 |---|---|---|

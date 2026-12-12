@@ -14,7 +14,11 @@ Background: `ReleaseReadiness.md` (review + runbook), `HistoryCleanup.md`, `B6-L
 | Provider-facing rate limits: per route and per customer on the QR-payment routes (in memory), plus a **shared Postgres allowance for every provider call** (customer routes and the background reconciler; reads 50/min, writes 30/min per credential, below the 5,000/h production-key budget), so instances that share a credential share the budget; 429 + `Retry-After`; a refused call is never sent. Tests added incl. 200 concurrent calls from 4 instances | `fdc595e` |
 | History-cleanup plan, dry-run on a real-remote mirror, verified full backup bundle | `HistoryCleanup.md`, `~/Desktop/code/nordstern-purge-dryrun.git`, `~/Desktop/code/nordstern-pre-purge-backup.bundle` |
 
-## Phase 0: decisions [YOU]
+## Decisions taken (2026-12-12)
+D1 = Option A (new repository, cleaned history; upstream cleanup request drafted, not sent) · D2 = dedicated testnet subdomain under nordstern.live on our own infrastructure, isolated from existing anchors (requirements to confirm: `DemoDeployment.md` section 1) · D3 = DIDIT + Razorpay sandbox, else clearly labelled simulated rails · D4 = mock payout approved for testnet · D5 = deadline Dec 20, ready by Dec 18 (schedule in `DemoDeployment.md`).
+Still needed from you: the answers to the five questions in `DemoDeployment.md` section 1, the new repository name/owner, and the upstream owner's consent (`UpstreamCleanupRequest.md`).
+
+## Phase 0: decisions [YOU] (kept for reference; resolved above)
 | ID | Decision | needs |
 |---|---|---|
 | D1 | **History:** (A) new repository from cleaned history [recommended], (B) coordinated rewrite of the fork + upstream `Kaushik2003/nordstern`, or (C) push the clean branch as is (does not remove the July JPEG). Also: purge `apps/landing/.zshrc `, the old seeds and the `.next/cache` objects in the same pass? | none |

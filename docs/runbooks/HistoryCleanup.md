@@ -40,6 +40,13 @@ FILTER_BRANCH_SQUELCH_WARNING=1 git filter-branch -f --index-filter \
 ```
 Optional extras to do in the **same** pass (your call, they only matter if you rewrite anyway): add `apps/landing/.zshrc ` to the removed paths; replace the two disposable seeds in old versions of `anchor-service/scripts/compat/compose.yml` with `filter-repo --replace-text`; drop the 34 `.next/cache` objects with `--path-glob '**/.next/cache/**' --invert-paths` (shrinks the repo by ~150 MB).
 
+## 4b. Option A is prepared (decision D1, 2026-12-12)
+- Rewrite with `git filter-repo` (installed in a throwaway venv, nothing system-wide) on a **fresh clone** of `release-candidate-clean`, producing a new local repository `~/Desktop/code/nordstern-clean` with **no remote configured** (filter-repo removes `origin`), so nothing can be pushed by accident.
+- Removed from every commit: `image.png_202607040131.jpeg`, `CCU-ND.pdf`, `frontend/landing/.zshrc ` and `apps/landing/.zshrc ` (trailing space is part of the name), and the two disposable testnet seeds are replaced in old file versions by `REDACTED_TESTNET_SEED`.
+- Authors, committers, timestamps and messages are preserved byte for byte (verified by comparing the full `name <email> date` sequence before and after); an `ATTRIBUTION.md` documents provenance. Licensing is unchanged: README says "TBD, all rights reserved" and no `LICENSE` file exists (see `UpstreamCleanupRequest.md` for the consent point).
+- The upstream owner request is drafted in `UpstreamCleanupRequest.md` (not sent). Only `image.png…` and the `.zshrc` files are in shared history; the PDF and the seeds exist only in local unpushed commits, so they are fully removed by the new repository.
+- Optional, not applied (not requested): the 34 `.next/cache` build-cache objects (~150 MB) from July history, absolute `/Users/<name>/` paths in old doc versions.
+
 ## 5. Execution plan (only after you approve; each step needs its own approval)
 **Option A (recommended)**
 1. You create the empty public repository (name, owner) and tell me the URL.

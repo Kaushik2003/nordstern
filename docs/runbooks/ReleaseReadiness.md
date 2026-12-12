@@ -32,7 +32,7 @@ Totals on the working tree: business-server 512 tests (incl. 16 new auth-wiring 
 `customer.service.ts` imported the validated env at module load, so `customer.wallets.test.ts` failed to load without `DATABASE_URL` etc. It passed locally only because a git-ignored `.env` exists. Fixed (env is read lazily) and `platform/api` was added to the CI test matrix so this cannot recur unseen. Verified in a fresh export with an empty environment.
 
 ### 3.2 Personal files committed by mistake (privacy), plus history facts
-- `CCU-ND.pdf` (a travel itinerary) and `image.png_202607040131.jpeg` were swept into the commit `0aefd4f` by a `git add -A` of mine. Both files also exist in **already-pushed** history (`2ee1a1a`, `764c04c`, July 6).
+- `CCU-ND.pdf` (a travel itinerary) and `image.png_202607040131.jpeg` were swept into the commit `0aefd4f` by a `git add -A` of mine. Only the JPEG is in **already-pushed** history (`2ee1a1a`, `764c04c`, July 6; verified against `origin/main`: it is publicly accessible). The PDF was **never pushed** (0 pushed commits touch it). The two `.zshrc` files are also in pushed history.
 - **Done (non-destructive):** a new local branch `release-candidate-clean` holds the same commits with both files removed from every one of them (tree identical to the working branch minus those two files; verified). The working branch is untouched.
 - **Your decision:** push `release-candidate-clean`, not the working branch. Purging the two files from the *already-public* July history needs a force-push of `main` and is yours to decide.
 - 30 absolute local-path links in 9 docs files exposed the local username; they are now relative links.

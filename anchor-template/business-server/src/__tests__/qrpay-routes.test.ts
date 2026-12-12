@@ -29,7 +29,8 @@ const setup = async (who = 'cust-1') => (await call('POST', '/customer/pay/profi
 beforeAll(async () => {
   process.env.QRPAY_ENABLED = 'true'; tdb = await startTestDb(); pool = tdb.pool;
   const S = await import('../qrpay/service.js'); const { MockQrPayProvider } = await import('../qrpay/mock.js'); provider = new MockQrPayProvider(); provider.now = clock; S.configureQrPay({ provider, horizon, now: clock });
-  const { customerApiRouter } = await import('../customerApi.js'); const { qrpayAdminRouter } = await import('../qrpay/routes.js');
+  const { customerApiRouter } = await import('../customerApi.js'); const routes = await import('../qrpay/routes.js'); const { qrpayAdminRouter } = routes;
+  const { makeRateLimits } = await import('../qrpay/rateLimit.js'); routes.rl.limit = makeRateLimits({ parsePerMin: 1e6, createPerMin: 1e6, refreshPerMin: 1e6, submitPerMin: 1e6, readPerMin: 1e6, customerProviderPerMin: 1e6, globalProviderPerMin: 1e6 });   // behaviour tests are not about throttling (see qrpay-ratelimit.test.ts)
   const app = express(); app.use(express.json()); app.use('/', customerApiRouter); app.use('/admin/qrpay', qrpayAdminRouter);
   server = await new Promise<http.Server>((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); }); base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 }, 180_000);

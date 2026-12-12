@@ -22,5 +22,5 @@ run "Gaian G0 tooling offline tests" anchor-template/business-server npm run tes
 run "relayer gateway tests" infrastructure/relayer node --test gateway.test.mjs
 for w in packages/sdk anchor-template/aggregator-service anchor-template/business-server platform/api; do run "tests: $w" "$w" npm test; done
 echo; echo "== test counts"; for w in packages/sdk anchor-template/aggregator-service anchor-template/business-server platform/api; do printf '%-45s ' "$w"; grep -E "^ +Tests +" "$LOG/$(lf "tests: $w").log" | tail -1 | sed 's/^ *//'; done
-printf '%-45s ' "relayer gateway"; grep -E "^# (tests|pass|fail)" "$LOG/$(lf "relayer gateway tests").log" | tr '\n' ' '; echo
+printf '%-45s ' "relayer gateway"; grep -E "^(ℹ|#) (tests|pass|fail)" "$LOG/$(lf "relayer gateway tests").log" | tr '\n' ' '; echo
 echo; echo "== summary ($SHA)"; cat "$RES"; echo "details: $LOG"; ! grep -q FAIL "$RES"

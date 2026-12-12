@@ -10,7 +10,7 @@ NordStern has three defined deployment models: Local Compose (for active develop
 ---
 
 ## 1. Local Compose Stack
-* **Path:** [`docker-compose.platform.yml`](../../../../../docker-compose.platform.yml)
+* **Path:** [`infrastructure/docker/platform.yml`](../../../../../infrastructure/docker/platform.yml)
 * **Ingress:** Traefik parses Docker labels to route subdomains locally (e.g. `*.localhost`).
 * **Storage:** Named volume `pgdata` hosts the PostgreSQL databases locally.
 
@@ -19,8 +19,8 @@ NordStern has three defined deployment models: Local Compose (for active develop
 ## 2. Terraform Single-EC2 Pilot
 The active staging deploy pathway is designed around a single AWS EC2 instance connected to an Amazon RDS Postgres database.
 
-* **Path:** [`deploy/terraform/`](../../../../../deploy)
-* **Database:** Amazon RDS runs PostgreSQL, executing `deploy/pg-init.sql` on startup to partition the 4 databases.
+* **Path:** [`infrastructure/aws/terraform/`](../../../../../infrastructure/aws/terraform)
+* **Database:** Amazon RDS runs PostgreSQL, executing `infrastructure/docker/pg-init.sql` on startup to partition the 4 databases.
 * **Orchestration:** The EC2 host runs Docker Compose. The platform-api and control-plane execute on the host, spawning individual anchor containers in the docker daemon.
 * **Secrets:** Integrated with AWS Secrets Manager.
 
@@ -62,7 +62,7 @@ The project includes production-grade Kubernetes deployment manifests designed f
 
 ## Traceability Links
 
-* Deployment compose stack: [`docker-compose.platform.yml`](../../../../../docker-compose.platform.yml)
+* Deployment compose stack: [`infrastructure/docker/platform.yml`](../../../../../infrastructure/docker/platform.yml)
 * EKS Terraform definitions: [`anchor-template/infra/terraform/`](../../../../../anchor-template/infra/terraform)
 * Anchor Helm Chart: [`anchor-template/infra/helm/anchor-stack/`](../../../../../anchor-template/infra/helm/anchor-stack)
 * ArgoCD bootstrap manifests: [`anchor-template/infra/argocd/`](../../../../../anchor-template/infra/argocd)

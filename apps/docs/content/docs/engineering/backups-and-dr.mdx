@@ -32,7 +32,7 @@ The platform targets the following metrics for production operations:
 
 ## The Recovery Tooling
 
-The platform includes portable backup scripts located in [`scripts/`](../../../../../scripts):
+The platform includes portable backup scripts located in [`infrastructure/scripts/`](../../../../../infrastructure/scripts):
 
 * **`backup.sh <DATABASE_URL> [OUT_DIR]`** — Performs a `pg_dump` using Postgres custom archive format (compressed). Creates a sidecar `.sha256` checksum file to guarantee data integrity.
 * **`restore.sh <DUMP_FILE> <DATABASE_URL>`** — Verifies the SHA-256 checksum first, then executes a destructive restore (`pg_restore --clean --if-exists`).
@@ -50,12 +50,12 @@ Stop the platform-api and business-server container traffic so no new records ar
 ### 2. Snapshot the Damaged Instance
 Always make a copy of the corrupted database *before* writing over it:
 ```bash
-scripts/backup.sh postgres://anchor:anchor@localhost:5432/anchordb /backups/pre-restore-snapshot
+infrastructure/scripts/backup.sh postgres://anchor:anchor@localhost:5432/anchordb /backups/pre-restore-snapshot
 ```
 
 ### 3. Restore the Last Known Good Dump
 ```bash
-scripts/restore.sh /backups/anchordb/anchordb_2026-07-09.dump postgres://anchor:anchor@localhost:5432/anchordb
+infrastructure/scripts/restore.sh /backups/anchordb/anchordb_2026-07-09.dump postgres://anchor:anchor@localhost:5432/anchordb
 ```
 
 ### 4. Reconcile Vault Secrets

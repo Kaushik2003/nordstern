@@ -10,6 +10,7 @@ MODE=e2e; SERVE_ADDR=""; if [ "${1:-}" = "--serve" ]; then MODE=serve; SERVE_ADD
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"; G="$ROOT/demo/local/gaian"; W="$ROOT/demo/local/.demo"; mkdir -p "$W/logs"
 [ -n "${GAIAN_ENV_FILE:-}" ] && { set -a; . "$GAIAN_ENV_FILE"; set +a; }
 : "${GAIAN_SANDBOX_API_KEY:?set GAIAN_SANDBOX_API_KEY}"; : "${GAIAN_SANDBOX_SECRET_KEY:?set GAIAN_SANDBOX_SECRET_KEY}"
+trap 'exit 130' INT TERM
 PIDS=(); cleanup() { for p in "${PIDS[@]:-}"; do kill "$p" 2>/dev/null || true; done; docker rm -f nordstern-demo-qrpay-db >/dev/null 2>&1 || true; }; trap cleanup EXIT
 [ -d "$G/node_modules" ] || (cd "$G" && npm ci --no-audit --no-fund --loglevel=error)
 STATE="${E2E_STATE:-$W/qrpay-e2e-state.json}"
@@ -46,5 +47,5 @@ READY (Stellar TESTNET + Gaian SANDBOX).  Ctrl-C stops everything.
   Sample Vietnamese QR:   00020101021238600010A00000072701300006970407011697040000000000180208QRIBFTTA53037045802VN63047A5B
   Identity step: the sandbox needs a nationality that is NOT Vietnamese (e.g. choose another country).
 MSG
-  wait
+  while :; do sleep 3600; done   # stay up until Ctrl-C (the trap stops everything)
 fi

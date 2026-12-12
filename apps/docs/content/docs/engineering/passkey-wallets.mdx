@@ -54,4 +54,4 @@ mode on the network**, which runs the wallet's own `__check_auth`. Only a signat
 creates the link (`proof_type = contract_auth`; single use; globally unique per wallet). The customer app also refuses to sign
 anything that is not exactly that no-op for the same wallet, so a hostile server cannot obtain a signature over a real transfer.
 Configure `WALLET_PROOF_SIM_ACCOUNT` (any existing testnet account) on platform-api; testnet only. Live check:
-`anchor-service/scripts/compat/passkey-spike/proof-live.mts`.
+`anchor-service/scripts/compat/passkey-spike/proof-live.mts`. Reproducible passkey, SEP-45, gasless creation and backup-signer recovery demos: `demo/local/passkey/`.

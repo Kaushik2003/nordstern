@@ -46,7 +46,6 @@ Thumbs.db
 .claude/settings.local.json
 
 # QR-payment e2e state (throwaway testnet wallet)
-/tmp/qrpay-e2e-state.json
 
 # local demo working dir (keys, config, logs)
 demo/local/.demo/

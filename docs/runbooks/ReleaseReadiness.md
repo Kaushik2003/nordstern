@@ -107,7 +107,7 @@ Secrets come from the environment or secret store only, never the repo or the im
    - INR flows: `node anchor-service/scripts/test-deposit.mjs` and `test-withdrawal.mjs`.
    - Passkey: create a passkey wallet, buy to it, confirm the deposit appears under Activity (this is the manual check for the tracking fix).
    - Pay abroad: sandbox identity, scan the documented Vietnam sample QR from a payer wallet that is **not** a Vietnamese national, approve, watch it reach *completed*; confirm the review queue is empty.
-   - Optional automated: `anchor-service/scripts/compat/qrpay-e2e` (15 checks, ~4 minutes).
+   - Optional automated: `demo/local/gaian/run.sh` (15 checks, ~8 minutes; needs Gaian sandbox keys in the environment).
 
 ### 4.3 Rollback
 - Kill switches (no deploy): `QRPAY_ENABLED=false` (capability disappears, routes 404, worker stops); unset `WALLET_PROOF_SIM_ACCOUNT` (passkey linking off); `PRICE_GUARD_MODE=advisory`; gateway to reject (rotate `RELAYER_TICKET_SECRET`).

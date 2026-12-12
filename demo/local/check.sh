@@ -20,5 +20,8 @@ step "Reflector: live oracle test (read-only)"                  bash -c "cd '$BI
 if [ -x "$D/passkey/node_modules/.bin/esbuild" ] || (cd "$D/passkey" && npm ci --no-audit --no-fund --loglevel=error >/dev/null 2>&1); then
   step "Passkey smart wallet + SEP-45 login (headless passkey)" bash -c "cd '$D/passkey' && node run.mjs"
   step "SEP-45 deposit to the smart wallet (SAC transfer)"      bash -c "cd '$D' && node contract-deposit.mjs | tee /dev/stderr | grep -q 'SUMMARY 8/8'"
+  if curl -s -m 2 -o /dev/null http://localhost:8787/; then
+    step "Backup signer + lost-passkey recovery + transfer-out (gasless)" bash -c "cd '$D/passkey' && node recovery.mjs | tee /dev/stderr | grep -q 'SUMMARY 9/9'"
+  else echo "recovery step skipped: start the gasless relayer first (demo.sh relayer start)"; fi
 else echo "passkey step skipped: could not install demo/local/passkey dependencies"; fi
 echo; echo "$PASS passed, $FAIL failed. Evidence: $E"; [ "$FAIL" = 0 ]

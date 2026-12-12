@@ -49,5 +49,5 @@ READY (Stellar TESTNET + Gaian SANDBOX).  Ctrl-C stops everything.
   Sample Vietnamese QR:   00020101021238600010A00000072701300006970407011697040000000000180208QRIBFTTA53037045802VN63047A5B
   Identity step: the sandbox needs a nationality that is NOT Vietnamese (e.g. choose another country).
 MSG
-  while :; do sleep 3600; done   # stay up until Ctrl-C (the trap stops everything)
+  while :; do sleep 3600 & wait $!; done   # stay up until Ctrl-C or kill (the trap stops everything; `wait` lets the signal in)
 fi

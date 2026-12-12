@@ -36,3 +36,13 @@ const stale = { ok: true as const, price: { ...p, asOf: new Date(Date.now() - 50
 const down = { ok: false as const, reason: 'rpc_error' as const };
 scenario('reference STALE (5000s old), 10% off', 1.1, enforce, stale as never);
 scenario('reference UNAVAILABLE, 10% off', 1.1, enforce, down as never);
+
+console.log('\nFAULT INJECTION (clearly synthetic: the live reference below is edited to simulate a market event; the guard policy is the real one)');
+const depegged = { ok: true as const, price: { ...p, usdcUsd: (Number(p.usdcUsd) * 0.985).toFixed(14), inrPerUsdc: (Number(p.inrPerUsdc) / 0.985).toFixed(6) } };
+const depegEvidence = evaluateGuard({ applicable: true, primary: { inrPerUsdc: depegged.price.inrPerUsdc }, reference: depegged, now: Date.now() }, enforce);
+console.log(`  USDC DEPEGS 1.5% (injected): depeg ${depegEvidence.depegBps} bps => ${depegEvidence.status.toUpperCase()} blocked=${depegEvidence.blocked} ${depegEvidence.reasons.map((r) => r.code).join(',')}`);
+const jumped = { ok: true as const, price: { ...p, previous: { inrUsd: (Number(p.inrUsd) * 1.05).toFixed(14), usdcUsd: p.usdcUsd } } };
+const jv = evaluateGuard({ applicable: true, primary: { inrPerUsdc: p.inrPerUsdc }, reference: jumped, now: Date.now() }, enforce);
+console.log(`  INR/USD JUMPS 5% in one tick (injected): => ${jv.status.toUpperCase()} blocked=${jv.blocked} ${jv.reasons.map((r) => r.code).join(',')}   (a jump is a signal, warn-only)`);
+console.log('\nEXISTING TRANSACTIONS ARE UNAFFECTED: the guard only runs when a NEW order or rate lock is created. A withdrawal that is already locked keeps its terms even if the feed is down and the oracle contradicts it:');
+console.log('  proven by business-server test "after locking, reloads show the SAME terms even with the feed down and the oracle contradicting it" (check.sh runs it).');

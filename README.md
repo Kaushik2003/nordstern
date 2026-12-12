@@ -2,40 +2,152 @@
 
 # NordStern
 
-### Anchor Infrastructure as a Service — become a compliant Stellar anchor without building the stack.
+### Become a Stellar anchor in minutes. Integrate any anchor with one safe SDK.
 
-[Live site](https://nordstern.live) · [Documentation](https://docs.nordstern.live) · [Architecture](docs/architecture/Architecture.md) · [AGENTS.md (canonical spec)](AGENTS.md)
+**Anchor-infrastructure-as-a-service · `@nordstern/sdk` · Reflector price safeguards · gasless passkey wallets · Gaian QR payments**
 
-**Testnet-first · Multi-tenant · One-command local platform · Docker-based provisioning**
+[Submission summary](docs/submission/Submission.md) · [Architecture diagrams](docs/submission/Architecture.md) · [Run the demo](demo/local/README.md) · [Evidence](docs/submission/EVIDENCE.md) · [Docs](apps/docs/content/docs/index.mdx) · [Marketing site](https://www.nordstern.live)
+
+*Built for the **Build Your Bridge** hackathon. Everything new runs on **Stellar testnet**; fiat rails in the demo are simulated and labelled.*
 
 </div>
 
 ---
 
-## Build Your Bridge hackathon submission
+## In one minute
 
-**Tracks:** *Open / Builder Tools* (the SDK and anchor provisioning) and *Stellar Payments with Fystack & Gaian* (QR payments through Gaian).
-**Ecosystem tools used:** Reflector (price safeguards), Smart Wallets / Smart Account Kit (passkey wallets + SEP-45), Gaian (international QR payments). We use `stellar/smart-account-kit`, not kalepail's Passkey Kit.
-**Everything new runs on Stellar testnet only.** Start here: [submission summary](docs/submission/SUBMISSION.md) · [architecture diagrams](docs/submission/ARCHITECTURE.md) · [demo video script](docs/submission/DEMO_SCRIPT.md) · [reproducible local demo](demo/local/README.md) · [test evidence](docs/submission/EVIDENCE.md).
+A Stellar **anchor** is the on and off ramp between local money and Stellar assets. Running one means protocol servers, KYC, payment rails, treasury and an operator console, and every business rebuilds the same stack. Apps that want to *use* anchors have no uniform, safe way to find them, compare what they will receive, or move money through them.
 
-| What you will see | Real or simulated |
+**NordStern does both halves:**
+
+1. **Provision** a complete, isolated anchor per business (Anchor Platform 5.0.1, business server, customer app, operator console, keys, asset, database), registered in a shared aggregator.
+2. **Integrate** any provisioned anchor with `@nordstern/sdk`: discovery, ranked quotes, SEP-10/SEP-45 auth, SEP-24 deposits and withdrawals, tracking and crash recovery, with every payment validated locally before a wallet signs.
+
+New for this hackathon (built Dec 8 onward; see [what is new](docs/submission/Submission.md#what-is-new-compared-with-the-previous-nordstern-version)):
+
+| | Capability | Stellar tool |
+|---|---|---|
+| 1 | **Reflector price safeguards**: an independent oracle reference warns, or in enforce mode refuses one new order, when an anchor's rate looks wrong. Stale or missing data can never block or reprice anyone. | **Reflector** |
+| 2 | **Gasless passkey wallets**: seedless Soroban smart wallets, SEP-45 login, deposits to a contract address, backup signer and recovery. | **Smart Account Kit** |
+| 3 | **Pay abroad by QR**: scan a foreign QR code, see the exact USDC and the payment window, approve once; the recipient is paid in local currency. | **Gaian** |
+
+**Tracks:** Open / Builder Tools, and Stellar Payments with Fystack & Gaian.
+
+## What is real and what is simulated
+
+| You will see | Status |
 |---|---|
-| A real Anchor Platform 5.0.1 anchor, provisioned with NordStern's own config generator, SEP-1/10/24/45 on testnet | **Real** (Stellar testnet, real ledger transactions) |
-| `@nordstern/sdk`: discovery, ranked quote comparison, validated SEP-10, SEP-24 start, B6 integration suites against that anchor | **Real** |
-| Reflector reads (INR/USD, USDC/USD) and the price-guard verdicts | **Real** reads of Reflector's oracle contracts (read-only, nothing submitted); the guard policy is ours |
-| Passkey smart wallet (Soroban contract account), SEP-45 login, deposit to the `C...` address | **Real** on testnet; automated runs use a headless *virtual* passkey authenticator; the wallet deployment is paid by a throwaway funded key (the gasless relayer is implemented in `infrastructure/relayer` but is not part of the local demo) |
-| "Pay abroad": scan a Vietnamese QR, pay with testnet USDC, settle through Gaian | **Real** Gaian *sandbox* API and **real** testnet USDC transfer; no real fiat reaches a real recipient |
-| Fiat deposit (UPI), KYC, INR payout, the anchor's INR/USD rate | **Simulated** (mock providers, labelled in the UI and config). The production launch gate refuses them |
-| nordstern.live | The **marketing website only**. It is not a deployment of this platform |
+| A real Anchor Platform 5.0.1 anchor on testnet, config rendered by NordStern's own provisioner code (SEP-1/10/24/45) | **Live testnet** |
+| `@nordstern/sdk`: discovery, ranked quotes, SEP-10, SEP-24 deposit and withdrawal, B6 integration suites against that anchor | **Live testnet** (against our own local stack, not an independently provisioned anchor) |
+| Reflector reads (INR/USD, USDC/USD) and the guard's verdicts | **Live** read-only reads of Reflector's oracle contracts; nothing is submitted. Stale, depeg and outage cases are fault-injected and labelled as such |
+| Passkey smart wallet, SEP-45, deposit to the `C...` address, gasless creation, backup-signer recovery | **Live testnet** (automated runs use a headless *virtual* passkey) |
+| "Pay abroad" settled through Gaian | **Live** against the Gaian **sandbox** with real **testnet** USDC; no real fiat reaches a real recipient |
+| Fiat deposit (UPI), KYC, INR payout, the anchor's INR rate | **Simulated** (mock adapters, labelled; the production launch gate refuses them) |
+| Founder and admin consoles end to end | **Not demonstrated**: they need real KYC (DIDIT), payment (Razorpay) and email credentials by design |
+| [nordstern.live](https://www.nordstern.live) | The **marketing website only**. It is *not* a deployment of this platform |
+
+## Try it (about 15 minutes, Docker + Node 20+)
 
 ```bash
-demo/local/up.sh        # one anchor on testnet: Anchor Platform + business-server + aggregator (Docker + Node 20+)
-demo/local/check.sh     # B6 checks + SDK, Reflector, passkey/SEP-45 showcase, with evidence logs
+git clone https://github.com/manovHacksaw/nordstern && cd nordstern
+demo/local/demo.sh doctor                # dependency, network and port checks
+demo/local/demo.sh up --with-relayer     # one anchor on testnet + aggregator + gasless relayer
+demo/local/demo.sh check                 # B6 checks + SDK, Reflector, passkey/SEP-45 showcase (evidence logs)
+demo/local/demo.sh recovery              # backup signer and lost-passkey recovery
+GAIAN_SANDBOX_API_KEY=... GAIAN_SANDBOX_SECRET_KEY=... demo/local/demo.sh gaian    # "Pay abroad", 15 checks (needs your own Gaian sandbox keys)
+demo/local/demo.sh down                  # stop; `reset` removes only this demo
 ```
+Details, limits and what each step proves: [`demo/local/README.md`](demo/local/README.md). No Gaian keys? Everything else still runs.
+
+## Architecture
+
+```mermaid
+flowchart LR
+  subgraph Plane[Platform plane, shared]
+    FC[Founder and admin consoles] --> PA[platform-api] --> CP[control-plane<br/>provisioner]
+    PA --> AGG[Aggregator<br/>registry, quotes]
+  end
+  CP -->|one per anchor| STACK
+  subgraph STACK[Isolated anchor stack]
+    AP[Anchor Platform 5.0.1<br/>SEP-1 10 12 24 45] <--> BIZ[Business server<br/>money runtime]
+    APP[Customer app] --> BIZ
+    OPC[Operator console] --> BIZ
+  end
+  SDK[@nordstern/sdk] --> AGG
+  SDK --> AP
+  BIZ -. price reference .-> REF[Reflector]
+  BIZ -. QR payments .-> GAI[Gaian sandbox]
+  APP -. gasless wallet creation .-> REL[Relayer gateway]
+  AP --- ST[(Stellar testnet)]
+```
+Six detailed diagrams (provisioning, SDK and aggregator, Reflector, passkey lifecycle, Gaian lifecycle, defence in depth): [`docs/submission/Architecture.md`](docs/submission/Architecture.md).
+
+## SDK in a few lines
+
+```ts
+import { Nordstern, money, fiatAsset, stellarAsset } from '@nordstern/sdk';
+
+const ns = new Nordstern({ network: 'testnet', aggregatorUrl: 'https://<your-aggregator>' });
+const usdc = stellarAsset('USDC', 'G…ISSUER');
+
+const quotes = await ns.quotes.compare({ side: 'buy', pay: money(fiatAsset('INR'), '1000'), asset: usdc, rail: 'UPI' });
+// indicative, ranked by what you net-receive; the rate and the oracle verdict ride along as advisory data
+
+const session = await ns.sessions.open({ anchorId: quotes[0]!.anchorId, wallet });   // SEP-10, or SEP-45 for contract accounts
+const dep = await ns.deposits.start(session, { asset: usdc, amount: '100' });          // SEP-24; URL validated to be on the anchor's own host
+for await (const tx of ns.transactions.watch(session, dep)) render(tx.status);
+```
+Install, payments, recovery and the full reference: [`packages/sdk/README.md`](packages/sdk/README.md) (not published yet; a tarball install is documented there).
+
+## Security safeguards
+
+- **Money moves exactly once.** Claim before the provider call, persist the transaction hash before submit, resolve ambiguous outcomes by *reading* (never by retrying), conditional state transitions, leases for several instances, a shared provider-call budget.
+- **Hostile input is assumed.** Provider-built transactions are validated field by field (network, payer, issuer, destination, exact amount, memo, fee, time bounds) in the server, the customer app and the SDK, before signing and again before submit; the three copies are drift-checked in CI.
+- **The oracle is a guardrail, not a price.** Advisory by default; stale or unavailable data degrades silently to "no opinion"; in-flight orders and locked withdrawal rates are never touched.
+- **Honest failure.** If funds leave a wallet and the provider fails, the product says they may not be recoverable and routes it to an audited operator review.
+- **Testnet-only by construction.** New payment and smart-wallet features refuse mainnet; the test-only wallet hook is compiled out of every default build and mainnet builds refuse it; credentials and HMAC signing stay server-side; no secrets in the repository (history scanned).
+- **Mock rails cannot launch.** The platform's production launch gate requires real KYC and payment providers.
+
+## Testing and verification
+
+Deterministic suites (run in a clean export of the commit, CI-equivalent, 28 steps all green):
+
+| Suite | Result |
+|---|---|
+| `@nordstern/sdk` | **386** tests pass |
+| business-server (real Postgres via Testcontainers) | **527** pass, 6 skipped (4 are opt-in live tests, 2 are documented skips) |
+| aggregator | **140** pass |
+| platform-api | **50** pass |
+| relayer gateway, Gaian tooling | **8** and **13** pass |
+| builds, typechecks, SDK example, drift checks, test-hook-absent check | all pass |
+
+Live testnet runs (see [EVIDENCE](docs/submission/EVIDENCE.md)): anchor probe **13/13**; B6 SDK suites 01-03 **11/11** (against our own local Anchor Platform stack); SEP-24 deposit + withdrawal **12/12**; passkey + SEP-45 login and deposit to the smart wallet **8/8** (gasless); backup-signer recovery **9/9**; Gaian "Pay abroad" browser-to-settlement against the sandbox **15/15**; live Reflector oracle reads **2/2**.
+
+Reproduce: `demo/local/verify.sh` (clean export of a commit, CI-equivalent), `demo/local/check.sh` (live testnet checks). Results and evidence: [`docs/submission/FinalVerification.md`](docs/submission/FinalVerification.md), [`docs/submission/EVIDENCE.md`](docs/submission/EVIDENCE.md).
+
+## Screenshots
+
+<!--SCREENSHOTS-->
+
+## Known limitations
+
+- The local demo uses **mock** fiat deposit, KYC and INR payout, and a fixed INR rate; Gaian is its **sandbox**.
+- B6 was run against **our own** local Anchor Platform stack, not an independently provisioned anchor; interactive hand-run B6 steps, Cashfree/Horizon live verification and Anchor Platform amount/expiry sync are production gates ([`docs/runbooks/ReleaseReadiness.md`](docs/runbooks/ReleaseReadiness.md)).
+- **Known gap (found by B6):** Anchor Platform 5.0.1 does not yet expose a locked withdrawal's `amount_in` and `withdraw_anchor_account`, so the SDK's withdrawal *payment* path safely refuses against it (nothing is sent). The business server must write the locked terms back to the Anchor Platform; deferred past the hackathon ([details](docs/runbooks/B6-LiveIntegration.md#results-of-the-run-against-the-local-demo-stack-2026-12-12-testnet)). SDK payment and crash recovery are proven by the SDK suites and the loopback simulator, not against this anchor.
+- Reflector's oracle contracts are read on **mainnet** (read-only) because the testnet fiat oracle has no INR feed.
+- Smart-wallet contracts are not audited; passkey recovery relies on the user keeping the offline backup key.
+- Smart Account Kit (`stellar/smart-account-kit`) is used, not kalepail's Passkey Kit.
+- The SDK is unpublished (`private`, `0.0.0`). The repository has no licence file yet (see [`ATTRIBUTION.md`](ATTRIBUTION.md)).
+- Testnet resets quarterly; contract ids in the demo are testnet values.
+
+## Team and attribution
+
+This repository is a cleaned copy of the history of `manovHacksaw/nordstern`, itself a fork of `Kaushik2003/nordstern`. Every commit keeps its original author, e-mail, timestamp and message; only hashes differ. Contributors: **manovHacksaw** (Manobendra Mandal) and **Kaushik Samadder** (`Kaushik2003`). Details, verification commands and the consent record: [`ATTRIBUTION.md`](ATTRIBUTION.md).
 
 ---
 
-## What is NordStern?
+
+## What is NordStern? (platform overview)
 
 A **Stellar anchor** is the on/off-ramp between local fiat (INR) and the Stellar network: it accepts fiat deposits and issues 1:1-backed tokens (e.g. USDC), and redeems those tokens back to fiat. Running one well means operating SEP protocol servers, KYC/AML, banking/UPI integrations, treasury, and compliance workflows — expensive and *identical to rebuild for every anchor*.
 

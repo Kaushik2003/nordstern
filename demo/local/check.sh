@@ -6,7 +6,7 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; D="$ROOT/demo/local"; E="$D/.demo/e
 curl -sf -m 5 http://localhost:9000/.well-known/stellar.toml >/dev/null || { echo "anchor not up: run demo/local/up.sh first"; exit 1; }
 export NORDSTERN_AGGREGATOR_URL=http://localhost:3005 NORDSTERN_ANCHOR_ID=demo NORDSTERN_ALLOW_INSECURE_HTTP=1
 PASS=0; FAIL=0
-step() { local name="$1"; shift; local f; f="$(echo "$name" | tr -c 'A-Za-z0-9\n' '-' | cut -c1-60)"; printf '%-62s' "$name"; if ( "$@" ) >"$E/$f.log" 2>&1; then echo PASS; PASS=$((PASS+1)); else echo "FAIL  (see $E/$f.log)"; FAIL=$((FAIL+1)); fi; }
+step() { local name="$1"; shift; local f; f="$(echo "$name" | tr -c 'A-Za-z0-9\n' '-' | cut -c1-60)"; printf '%-72s' "$name"; if ( "$@" ) >"$E/$f.log" 2>&1; then echo PASS; PASS=$((PASS+1)); else echo "FAIL  (see $E/$f.log)"; FAIL=$((FAIL+1)); fi; }
 AGG="$ROOT/anchor-template/aggregator-service"; SDK="$ROOT/packages/sdk"; BIZ="$ROOT/anchor-template/business-server"
 echo "B6: the SDK against a real Anchor Platform"
 step "B6-1 anchor probe (SEP-1/10/24, CORS, domains)"       bash -c "cd '$AGG' && out=\$(npx tsx scripts/probe-anchor.ts http://localhost:9000 2>&1); echo \"\$out\"; ! echo \"\$out\" | grep -q '^FAIL'"
@@ -14,8 +14,10 @@ step "B6-2 registry doctor (dry run)"                        bash -c "cd '$AGG' 
 step "B6-3 SDK integration suites 01-03 (discovery, SEP-10, SEP-24)" bash -c "cd '$SDK' && npm run -s test:integration"
 echo "Showcase"
 step "SDK demo (discover, compare quotes, SEP-10, SEP-24 start)" bash -c "cd '$SDK' && npx tsx examples/local-demo.mts"
+step "SDK: deposit to completion; withdrawal lock; SDK refuses to pay (F1)" bash -c "cd '$SDK' && npx tsx examples/local-deposit-withdrawal.mts | tee /dev/stderr | grep -q 'SUMMARY 6/6'"
 step "SEP-24 deposit + withdrawal end to end (12 checks)"      bash -c "cd '$D' && node flow.mjs | tee /dev/stderr | grep -q 'SUMMARY 12/12'"
 step "Reflector: live read + guard scenarios"                   bash -c "cd '$BIZ' && npx tsx '$D/reflector-demo.mts'"
+step "Reflector: a locked withdrawal is unaffected by oracle outage/contradiction" bash -c "cd '$BIZ' && npx vitest run withdrawal-route -t 'after locking' --reporter=verbose"
 step "Reflector: live oracle test (read-only)"                  bash -c "cd '$BIZ' && REFLECTOR_LIVE=1 npx vitest run reflector-reader.live"
 if [ -x "$D/passkey/node_modules/.bin/esbuild" ] || (cd "$D/passkey" && npm ci --no-audit --no-fund --loglevel=error >/dev/null 2>&1); then
   step "Passkey smart wallet + SEP-45 login (headless passkey)" bash -c "cd '$D/passkey' && node run.mjs"

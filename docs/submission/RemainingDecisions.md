@@ -30,6 +30,9 @@ Do not claim any of these as satisfied until confirmed.
 | Old history | The force-push replaces `main` on your fork. Old commits stay reachable through `refs/pull/1-6` and Kaushik's repository; the JPEG that was publicly accessible stays reachable until GitHub Support purges caches. Deferred as agreed. |
 | The simulated-rails waiver | Not needed: the local demo labels mock rails and the production launch gate still refuses them. |
 
+## Known gap to decide on
+**F1 (Anchor Platform amount sync).** The SDK refuses to pay a withdrawal against Anchor Platform 5.0.1 because the business server does not write the locked terms (`amount_in`, receiving account) back to the Anchor Platform. You deferred this past the hackathon. If you want the SDK-driven withdrawal in the demo instead, it is a contained change (write `amount_in`/`amount_out`/deadline via `patchTransaction` at lock time, plus tests against the real image); it would break the feature freeze, so it is not done. See `docs/runbooks/B6-LiveIntegration.md`.
+
 ## Not demonstrated (blocked on credentials or out of scope), recorded honestly
 | Item | Status |
 |---|---|

@@ -11,7 +11,7 @@ const usdc = async () => Number((await horizon.loadAccount(kp.publicKey())).bala
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms)); const results = []; const check = (n, ok, x = '') => { results.push(ok); console.log(ok ? '  PASS' : '  FAIL', n, x); };
 let signed = 0;
 const SHOTS = process.env.SCREENSHOT_DIR; if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true });
-const shot = async (name) => { if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true }).catch(() => {}); };   // optional: README/evidence screenshots (no secrets are on these pages)
+let shotVp = false; const shot = async (name) => { if (!SHOTS) return; if (!shotVp) { await page.setViewport({ width: 1280, height: 1000 }); shotVp = true; await sleep(800); } await page.screenshot({ path: `${SHOTS}/${name}.png` }).catch(() => {}); };   // optional: README/evidence screenshots (no secrets are on these pages)
 const browser = await puppeteer.launch({ executablePath: process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: 'new', args: ['--no-sandbox'] });
 const page = await browser.newPage(); await page.setCookie({ name: 'ns_customer', value: jwt, url: ORIGIN });
 page.on('pageerror', (e) => console.log('  pageerror', String(e).slice(0, 200)));

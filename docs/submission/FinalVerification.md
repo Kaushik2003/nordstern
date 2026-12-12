@@ -1,6 +1,6 @@
 # Final verification
 
-Commit verified: **62b3b47d7bec68ca76b8ea7d4210dc7b64a9a15f** (`git rev-parse HEAD` of `~/Desktop/code/nordstern-clean`, branch `main`). Everything below was produced from a **clean export of that exact commit** (`git archive`), with no `node_modules`, no untracked files and no local configuration, except the live testnet runs, which use the working tree at the same commit.
+Commit verified: **62b3b47d7bec68ca76b8ea7d4210dc7b64a9a15f** (the commits after it change only this document and one log-grep line in `verify.sh`; the final HEAD is listed in the report) (`git rev-parse HEAD` of `~/Desktop/code/nordstern-clean`, branch `main`). Everything below was produced from a **clean export of that exact commit** (`git archive`), with no `node_modules`, no untracked files and no local configuration, except the live testnet runs, which use the working tree at the same commit.
 
 Reproduce: `demo/local/verify.sh` (CI-equivalent), `demo/local/verify-migrations.sh`, `python3 demo/local/scan-history.py`, `python3 demo/local/check-links.py`, `demo/local/demo.sh check`, `demo/local/demo.sh gaian`.
 
@@ -45,7 +45,7 @@ All on Stellar **testnet** (and the Gaian **sandbox**), with the local anchor st
 | Gaian "Pay abroad", headless browser to settlement against the sandbox | **15/15**, settled tx `e76cf0cc35720c24e2d0d2ec7b54a97f17a4960483bbb8ad4569f7d086012083` |
 | `npm run test:integration:sim` (loopback simulator, *not* B6) | 13 passed, 1 skipped |
 
-Run on the working tree one commit before this document was added; no source changed in between.
+Run on the working tree at the verified commit; the only later commits add this document and fix a log-grep line in `verify.sh`. No application source changed in between.
 
 ## 4. Secrets, personal files and history
 `python3 demo/local/scan-history.py` over **all** commits and the final tree: 0 unexplained matches. Benign matches are counted and explained by the script: Stellar SEP spec documents and Anchor Platform's own test fixtures (third-party), one deliberate fake seed in a negative test, one obvious `xxxx` placeholder in an example file. No `.pdf`, `.zshrc`, key, certificate or `.env` file is in the tree or any commit (Anchor Platform's own sample Kafka test keys under `anchor-platform/` in old history are third-party and excluded by path).

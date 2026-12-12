@@ -47,6 +47,26 @@ Optional extras to do in the **same** pass (your call, they only matter if you r
 - The upstream owner request is drafted in `UpstreamCleanupRequest.md` (not sent). Only `image.png…` and the `.zshrc` files are in shared history; the PDF and the seeds exist only in local unpushed commits, so they are fully removed by the new repository.
 - Optional, not applied (not requested): the 34 `.next/cache` build-cache objects (~150 MB) from July history, absolute `/Users/<name>/` paths in old doc versions.
 
+## 4c. Result of the Option A rewrite (local, nothing pushed) and the exact commands to publish it
+Location: `~/Desktop/code/nordstern-clean` (branch `main`, **no remote configured**). Built from `release-candidate-clean` with `git filter-repo` plus one attribution commit.
+- Verified: 302 commits; author/committer names, e-mails and timestamps identical for every commit; messages identical except hash references inside messages (rewritten to the new hashes); the four paths are in **0** commits; no secret-pattern seed of ours remains (the only hits are upstream Anchor Platform test fixtures and SEP spec examples that are public); the tip tree equals the source tip except the removed `apps/landing/.zshrc `; gitleaks (the project's own CI version and config) over the whole history: 87 findings, every one a spec example, vendored Anchor Platform test fixture, skill-document sample, public contract id or test/dummy fixture (none is a real credential).
+- Original repository, working branch and the verified backup bundle are untouched.
+
+Publish (each step needs your explicit approval; none has been run):
+```bash
+# 1. YOU create the empty repository (no README/licence/gitignore), e.g. a private one first to check, then flip to public:
+gh repo create <owner>/<name> --private --description "NordStern: anchor infrastructure as a service on Stellar"
+# 2. ME, after your approval: add the remote and push main only (no force; the repository is empty)
+cd ~/Desktop/code/nordstern-clean
+git remote add origin git@github.com:<owner>/<name>.git
+git push -u origin main
+# 3. checks
+gh api repos/<owner>/<name> --jq '{fork, parent: .parent.full_name, default_branch}'      # fork must be false
+git ls-remote origin && git log --oneline -1
+# 4. YOU: make it public only after the upstream owner's consent is recorded; update README/CONTRIBUTING clone URLs and the hackathon submission
+```
+Do **not** delete or rewrite the old fork until the new repository is verified and the submission points to it.
+
 ## 5. Execution plan (only after you approve; each step needs its own approval)
 **Option A (recommended)**
 1. You create the empty public repository (name, owner) and tell me the URL.

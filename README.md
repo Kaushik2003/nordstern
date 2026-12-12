@@ -12,6 +12,29 @@
 
 ---
 
+## Build Your Bridge hackathon submission
+
+**Tracks:** *Open / Builder Tools* (the SDK and anchor provisioning) and *Stellar Payments with Fystack & Gaian* (QR payments through Gaian).
+**Ecosystem tools used:** Reflector (price safeguards), Smart Wallets / Smart Account Kit (passkey wallets + SEP-45), Gaian (international QR payments). We use `stellar/smart-account-kit`, not kalepail's Passkey Kit.
+**Everything new runs on Stellar testnet only.** Start here: [submission summary](docs/submission/SUBMISSION.md) · [architecture diagrams](docs/submission/ARCHITECTURE.md) · [demo video script](docs/submission/DEMO_SCRIPT.md) · [reproducible local demo](demo/local/README.md) · [test evidence](docs/submission/EVIDENCE.md).
+
+| What you will see | Real or simulated |
+|---|---|
+| A real Anchor Platform 5.0.1 anchor, provisioned with NordStern's own config generator, SEP-1/10/24/45 on testnet | **Real** (Stellar testnet, real ledger transactions) |
+| `@nordstern/sdk`: discovery, ranked quote comparison, validated SEP-10, SEP-24 start, B6 integration suites against that anchor | **Real** |
+| Reflector reads (INR/USD, USDC/USD) and the price-guard verdicts | **Real** reads of Reflector's oracle contracts (read-only, nothing submitted); the guard policy is ours |
+| Passkey smart wallet (Soroban contract account), SEP-45 login, deposit to the `C...` address | **Real** on testnet; automated runs use a headless *virtual* passkey authenticator; the wallet deployment is paid by a throwaway funded key (the gasless relayer is implemented in `infrastructure/relayer` but is not part of the local demo) |
+| "Pay abroad": scan a Vietnamese QR, pay with testnet USDC, settle through Gaian | **Real** Gaian *sandbox* API and **real** testnet USDC transfer; no real fiat reaches a real recipient |
+| Fiat deposit (UPI), KYC, INR payout, the anchor's INR/USD rate | **Simulated** (mock providers, labelled in the UI and config). The production launch gate refuses them |
+| nordstern.live | The **marketing website only**. It is not a deployment of this platform |
+
+```bash
+demo/local/up.sh        # one anchor on testnet: Anchor Platform + business-server + aggregator (Docker + Node 20+)
+demo/local/check.sh     # B6 checks + SDK, Reflector, passkey/SEP-45 showcase, with evidence logs
+```
+
+---
+
 ## What is NordStern?
 
 A **Stellar anchor** is the on/off-ramp between local fiat (INR) and the Stellar network: it accepts fiat deposits and issues 1:1-backed tokens (e.g. USDC), and redeems those tokens back to fiat. Running one well means operating SEP protocol servers, KYC/AML, banking/UPI integrations, treasury, and compliance workflows — expensive and *identical to rebuild for every anchor*.

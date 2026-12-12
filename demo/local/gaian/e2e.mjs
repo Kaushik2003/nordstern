@@ -1,17 +1,17 @@
 // BROWSER -> business-server -> REAL Gaian sandbox -> REAL Stellar testnet, for "Pay abroad" in the customer app. TESTNET ONLY.
 // Needs: the stack from README.md, a throwaway payer from prepare-wallet.mjs. The payer key stays in THIS process: the page only sees window.__NS_E2E_WALLET__.
-import puppeteer from 'puppeteer-core'; import crypto from 'node:crypto'; import fs from 'node:fs'; import { createRequire } from 'node:module';
-const req = createRequire(process.env.SDK13_DIR ? `${process.env.SDK13_DIR}/package.json` : '/tmp/sdk13/package.json'); const sdk = req('@stellar/stellar-sdk');
-const st = JSON.parse(fs.readFileSync(process.env.E2E_STATE ?? '/tmp/qrpay-e2e-state.json', 'utf8')); const kp = sdk.Keypair.fromSecret(st.secret); const PASS = 'Test SDF Network ; September 2015';
+import puppeteer from 'puppeteer-core'; import crypto from 'node:crypto'; import fs from 'node:fs'; import * as sdk from '@stellar/stellar-sdk';
+const st = JSON.parse(fs.readFileSync(process.env.E2E_STATE ?? new URL('../.demo/qrpay-e2e-state.json', import.meta.url), 'utf8')); const kp = sdk.Keypair.fromSecret(st.secret); const PASS = 'Test SDF Network ; September 2015';
 const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url'); const h = b64({ alg: 'HS256', typ: 'JWT' }); const pl = b64({ sub: 'cust-e2e', typ: 'customer', exp: Math.floor(Date.now() / 1000) + 3600 });
 const jwt = `${h}.${pl}.` + crypto.createHmac('sha256', process.env.PLATFORM_JWT_ACCESS_SECRET ?? 'e2e-platform-jwt-secret-0123456789abcdef0123456789').update(`${h}.${pl}`).digest('base64url');
+const ORIGIN = `http://localhost:${process.env.EDGE_PORT ?? 9100}`;
 const QR = '00020101021238600010A00000072701300006970407011697040000000000180208QRIBFTTA53037045802VN63047A5B';
 const horizon = new sdk.Horizon.Server('https://horizon-testnet.stellar.org');
 const usdc = async () => Number((await horizon.loadAccount(kp.publicKey())).balances.find((x) => x.asset_code === 'USDC')?.balance ?? 0);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms)); const results = []; const check = (n, ok, x = '') => { results.push(ok); console.log(ok ? '  PASS' : '  FAIL', n, x); };
 let signed = 0;
 const browser = await puppeteer.launch({ executablePath: process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: 'new', args: ['--no-sandbox'] });
-const page = await browser.newPage(); await page.setCookie({ name: 'ns_customer', value: jwt, url: 'http://localhost:9000' });
+const page = await browser.newPage(); await page.setCookie({ name: 'ns_customer', value: jwt, url: ORIGIN });
 page.on('pageerror', (e) => console.log('  pageerror', String(e).slice(0, 200)));
 // the harness-side signer: validates what it is asked to sign (testnet, USDC issuer, one payment) so even the test can't be tricked into signing anything else
 await page.exposeFunction('__nsSign', async (xdr) => {
@@ -25,11 +25,11 @@ const click = async (sel, t, timeout = 30000) => { await page.waitForFunction((s
 const b0 = await usdc();
 
 console.log('\n[1] setup: wallet + sandbox identity');
-await page.goto('http://localhost:9000/pay'); await page.waitForFunction(() => document.body.innerText.includes('Pay abroad'), { timeout: 30000 });
+await page.goto(`${ORIGIN}/pay`); await page.waitForFunction(() => document.body.innerText.includes('Pay abroad'), { timeout: 30000 });
 check('Pay abroad is available and labelled testnet', /testnet/i.test(await text()));
 await click('button', 'Connect wallet'); await page.waitForSelector('[data-testid=payer]', { timeout: 20000 });
 check('wallet connected (classic, linked)', (await page.$eval('[data-testid=payer]', (e) => e.textContent)).startsWith(st.wallet.slice(0, 6)));
-await page.type('input[name=email]', 'e2e+sandbox@example.com'); await page.type('input[name=nationalId]', 'SBX' + Date.now().toString().slice(-8));
+await page.type('input[name=email]', `e2e+${Date.now()}@example.com`); await page.type('input[name=nationalId]', 'SBX' + Date.now().toString().slice(-8));
 await click('button', 'Verify and continue'); await page.waitForFunction(() => document.body.innerText.includes('Scan the QR code'), { timeout: 40000 }); check('identity verified (sandbox direct KYC)', true);
 
 console.log('\n[2] scan + amount');

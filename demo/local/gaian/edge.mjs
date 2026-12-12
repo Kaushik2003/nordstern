@@ -1,8 +1,8 @@
 // Single-origin edge for the QR-payment browser e2e (stands in for Traefik + platform-api's customer endpoints). TESTNET harness only.
 //   /biz/*  -> business-server      /api/v1/customer/me|wallets and /api/v1/internal/customers/:id/wallets -> stubs      anything else -> anchor-client
 import http from 'node:http'; import fs from 'node:fs';
-const BIZ = Number(process.env.BIZ_PORT ?? 3000), CLIENT = Number(process.env.CLIENT_PORT ?? 3001), PORT = Number(process.env.EDGE_PORT ?? 9000);
-const state = () => JSON.parse(fs.readFileSync(process.env.E2E_STATE ?? '/tmp/qrpay-e2e-state.json', 'utf8'));
+const BIZ = Number(process.env.BIZ_PORT ?? 3000), CLIENT = Number(process.env.CLIENT_PORT ?? 3001), PORT = Number(process.env.EDGE_PORT ?? 9100);
+const state = () => JSON.parse(fs.readFileSync(process.env.E2E_STATE ?? new URL('../.demo/qrpay-e2e-state.json', import.meta.url), 'utf8'));
 const proxy = (req, res, port, path) => { const p = http.request({ host: '127.0.0.1', port, path, method: req.method, headers: { ...req.headers, host: `127.0.0.1:${port}` } }, (r) => { res.writeHead(r.statusCode, r.headers); r.pipe(res); }); p.on('error', (e) => { res.writeHead(502); res.end(String(e)); }); req.pipe(p); };
 http.createServer((req, res) => {
   const url = new URL(req.url, 'http://x'); const path = url.pathname + url.search; const json = (c, b) => { res.writeHead(c, { 'content-type': 'application/json' }); res.end(JSON.stringify(b)); };

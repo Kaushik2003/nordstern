@@ -2,8 +2,25 @@
 
 TypeScript SDK for **Nordstern-provisioned Stellar anchors**.
 
-> **Status: feature-complete for the hackathon MVP (S1–S7, example app, docs). Private, unpublished, and NOT yet verified against a live provisioned anchor (B6 pending).**
+> **Status:** feature-complete for the hackathon MVP (S1–S7, example app, docs). Private and unpublished. The non-interactive B6 integration suites (discovery, SEP-10, SEP-24 start/read/watch) pass against a **local** Anchor Platform 5.0.1 stack (`demo/local`, testnet); B6 against an **independently provisioned** anchor, and the interactive/hand-run steps, are still pending (`tests/integration/README.md`).
 > Docs: `apps/docs/content/docs/sdk/` (published with the docs site). Example: `examples/nextjs`. Verification checklist: `tests/integration/README.md`.
+
+## Install
+
+The package is **not published yet** (`private: true`, version `0.0.0`). Until then, install it from this repository. All three work, and each was verified (ESM, CommonJS and TypeScript consumers):
+
+```bash
+# 1. a tarball you can hand to anyone (what `npm publish` would upload: dist/, README.md, package.json)
+cd packages/sdk && npm ci && npm run build && npm pack          # writes nordstern-sdk-0.0.0.tgz
+npm install /path/to/nordstern-sdk-0.0.0.tgz                      # in your own project
+
+# 2. straight from the working tree (how packages/sdk/examples/nextjs consumes it)
+npm install /path/to/nordstern/packages/sdk                       # after `npm run build` there
+
+# 3. once published
+npm install @nordstern/sdk
+```
+Requires Node 18+. `@stellar/stellar-sdk` (13.x) is a regular dependency.
 
 ```ts
 import { Nordstern, money, fiatAsset, stellarAsset } from '@nordstern/sdk';

@@ -10,6 +10,8 @@ const horizon = new sdk.Horizon.Server('https://horizon-testnet.stellar.org');
 const usdc = async () => Number((await horizon.loadAccount(kp.publicKey())).balances.find((x) => x.asset_code === 'USDC')?.balance ?? 0);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms)); const results = []; const check = (n, ok, x = '') => { results.push(ok); console.log(ok ? '  PASS' : '  FAIL', n, x); };
 let signed = 0;
+const SHOTS = process.env.SCREENSHOT_DIR; if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true });
+const shot = async (name) => { if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true }).catch(() => {}); };   // optional: README/evidence screenshots (no secrets are on these pages)
 const browser = await puppeteer.launch({ executablePath: process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: 'new', args: ['--no-sandbox'] });
 const page = await browser.newPage(); await page.setCookie({ name: 'ns_customer', value: jwt, url: ORIGIN });
 page.on('pageerror', (e) => console.log('  pageerror', String(e).slice(0, 200)));
@@ -35,6 +37,7 @@ await click('button', 'Verify and continue'); await page.waitForFunction(() => d
 console.log('\n[2] scan + amount');
 await page.type('textarea[aria-label="QR text"]', QR); await click('button', 'Read QR code'); await page.waitForSelector('[data-testid=beneficiary]', { timeout: 30000 });
 check('QR parsed: recipient shown', /TRAN MINH QUANG/.test(await page.$eval('[data-testid=beneficiary]', (e) => e.textContent)));
+await shot('1-pay-abroad-qr-parsed');
 await page.type('[data-testid=amount]', '50000');
 
 console.log('\n[3] quote (retrying while the sandbox propagates the identity check)');
@@ -46,6 +49,7 @@ check('review screen shown with a payment window', reviewed);
 const rv = await text(); const usdcShown = (await page.$eval('[data-testid=usdc]', (e) => e.textContent)).trim();
 check('exact USDC amount shown (7dp)', /^\d+\.\d{7} USDC$/.test(usdcShown), usdcShown); check('recipient, bank, fees, network and "may not be recoverable" warning shown', /TRAN MINH QUANG/.test(rv) && /Fees/.test(rv) && /Stellar testnet/.test(rv) && /may not be recoverable/.test(rv));
 const cd = await page.$eval('[data-testid=countdown]', (e) => e.textContent); check('countdown running from the provider expiry', /^\d:\d\d$/.test(cd) && cd !== '0:00', cd);
+await shot('2-review-exact-usdc-and-window');
 
 console.log('\n[4] approve in wallet -> settlement');
 await click('[data-testid=approve]', 'Approve in wallet'); await page.waitForSelector('[data-testid=status]', { timeout: 30000 }); check('wallet asked to sign exactly once', signed === 1);
@@ -53,6 +57,7 @@ await page.waitForFunction(() => document.querySelector('[data-testid=status]')?
 const fin = await page.$eval('[data-testid=status]', (e) => e.getAttribute('data-state')); check('payment settled (completed) via polling, no webhooks', fin === 'completed', fin);
 const b1 = await usdc(); check('testnet USDC left the payer wallet by exactly the quoted amount', Math.abs((b0 - b1) - Number(usdcShown.split(' ')[0])) < 1e-6, `${b0} -> ${b1}`);
 const tx = (await text()).match(/Transaction ([0-9a-f]{64})/)?.[1]; check('transaction hash shown', !!tx, tx?.slice(0, 12)); if (tx) { const t = await horizon.transactions().transaction(tx).call(); check('transaction is on the TESTNET ledger and successful', t.successful); }
+await shot('3-payment-completed');
 
 console.log('\n[5] an expired quote can never be approved');
 await click('button', 'Make another payment'); await page.waitForSelector('textarea[aria-label="QR text"]'); await page.type('textarea[aria-label="QR text"]', QR); await click('button', 'Read QR code'); await page.waitForSelector('[data-testid=amount]');
@@ -61,5 +66,6 @@ await click('button', 'Get quote'); await page.waitForSelector('[data-testid=cou
 console.log('   waiting for the window to run down below the signing threshold…');
 await page.waitForFunction(() => { const a = document.querySelector('[data-testid=approve]'); return a && a.disabled; }, { timeout: 180000 });
 const exp = await text(); check('approve is disabled and the screen says not to pay', /Do not pay|Quote expired/.test(exp) && (await page.$eval('[data-testid=approve]', (e) => e.disabled)), (exp.match(/Do not pay[^.]*\./) ?? [''])[0]);
+await shot('4-expired-quote-cannot-be-approved');
 check('no further signature was requested', signed === 1);
 await browser.close(); console.log('SUMMARY', results.filter(Boolean).length + '/' + results.length); process.exit(results.every(Boolean) ? 0 : 1);

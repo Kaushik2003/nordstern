@@ -1,26 +1,39 @@
-# Demo video script (target 4:30 to 5:00, one take per segment, record segments separately)
+# Demo video narration script (about 4:45)
 
-Say "Stellar testnet, no real money" in the first 20 seconds and show the testnet badge. Never show a secret: crop the terminal, keep `.env` closed, use a throwaway testnet wallet.
+Scene numbers match `RecordingChecklist.md`, which has the exact pages, commands, expected results and fallbacks. Speak calmly, about 130 words per minute. Say **"Stellar testnet, no real money"** in the first 30 seconds. Never show a secret; use the throwaway testnet wallet.
 
-## Before recording (10-minute checklist)
-- [ ] Stack up per `demo/local/README.md` (`demo/local/up.sh`, then `demo/local/check.sh` once as a dry run). The marketing site nordstern.live is shown only as the project website, never as a deployment of this platform.
-- [ ] Freighter (or another wallet) on **testnet**, funded with XLM and a **USDC (testnet issuer GBBD47…) trustline and about 10 testnet USDC**.
-- [ ] A device with a passkey authenticator (Touch ID / Windows Hello / phone) for the smart-wallet segment; Chrome.
-- [ ] Gaian sandbox credentials loaded **server-side** only; one payer wallet whose nationality is **not** Vietnamese (the sample QR is Vietnamese).
-- [ ] Window layout: browser left, terminal right (font 16+). Do a full dry run; keep a pre-recorded 20-second clip of each live step as a fallback.
+Narrative: the problem, the infrastructure, the SDK and aggregator, Reflector, gasless passkey wallets and SEP-45, Gaian QR payments, why they matter together.
 
-## Segments
-| Time | Show | Say (short) | If it fails |
-|---|---|---|---|
-| 0:00-0:25 | Title card, then `docs/submission/ARCHITECTURE.md` diagram 1 | "Anchors are the on and off ramps of Stellar, and every business rebuilds the same stack. NordStern provisions a complete anchor in minutes and gives every app one typed SDK. Everything you will see is Stellar testnet." | static diagram only |
-| 0:25-1:25 | **SDK**: terminal `npx tsx examples/local-demo.mts` (in `packages/sdk`): discover the anchor, compare quotes, validated SEP-10, SEP-24 start; then `demo/local/check.sh` B6 lines | "One call discovers anchors and compares quotes. Each quote carries an independent oracle reference so an app can tell when an anchor's rate looks wrong. The SDK validates every payment before the wallet signs: destination, asset issuer, exact amount, memo, network." | terminal: `npm run test:integration:sim` output |
-| 1:25-2:10 | **Reflector**: operator console, Pricing page "Price oracle" card; then an order showing the price audit | "Reflector gives us an independent INR/USD and USDC reference. It never sets a price: it warns, or can pause new orders, if the anchor's rate is stale, jumps or depegs. Withdrawals lock their rate, so an outage can never reprice a customer." | `scripts` unit output `reflector-reader.test.ts` + screenshot |
-| 2:10-3:20 | **Smart Account Kit**: terminal `demo/local/passkey/run.mjs` (headless virtual passkey: wallet deployed, SEP-45 challenge signed by the passkey, JWT `sub` = the `C...` address), then `node contract-deposit.mjs` (SEP-24 deposit lands at the contract address); open the wallet on stellar.expert | "No extension, no seed phrase: a passkey creates a Soroban smart wallet and SEP-45 logs in with it (in the product, gas is sponsored by a relayer; in this local run a throwaway key pays). The deposit lands at a contract address, and the wallet is linked to the profile with a proof the network itself verifies." | the evidence log in `docs/submission/EVIDENCE.md` |
-| 3:20-4:20 | **Gaian**: `demo/local/gaian/run.sh --serve <your testnet G address>` serves the customer app; open the printed `/__login` URL, connect Freighter (testnet), paste the Vietnamese sample QR, quote with live countdown, exact USDC, fees, recipient, approve, status to *Delivered* | "Scan a foreign QR, see the exact USDC and the payment window, approve once. Gaian pays the recipient in dong. Behind it, every transaction is validated three times, the order is claimed before we call Gaian, and an unclear response is recovered by reading, never by retrying." | `demo/local/gaian/run.sh` (headless, 15 checks) output |
-| 4:20-4:50 | Terminal: test counts (`npm test` summaries), mutation-check mention, the review queue screenshot | "500 business-server tests on a real Postgres, SDK tests, live end-to-end runs against Gaian's sandbox. If funds leave a wallet and the provider fails, we say plainly they may not be recoverable and route it to an audited review." | slide |
-| 4:50-5:00 | Repo URL and "testnet only; production needs the checklist in `docs/runbooks/ReleaseReadiness.md`" | "Thank you." | |
+---
+**Scene 1 (0:00 to 0:30): the problem** *(title slide, then the platform diagram)*
+> "Anchors are the on and off ramps of Stellar. They turn local money into Stellar assets and back. But every business that wants to be an anchor has to rebuild the same stack: protocol servers, KYC, payments, treasury, an operator console. And every app that wants to use an anchor has to integrate each one by hand, with real money on the line. NordStern fixes both sides. Everything you will see runs on Stellar testnet. No real money moves."
 
-## Talking points to keep honest
-- Real: Stellar testnet, Soroban contracts, Anchor Platform 5.0.1, Reflector reads, Gaian sandbox with real testnet USDC, WebAuthn passkeys.
-- Simulated: fiat rails and KYC in the local harness (labelled); no mainnet, no real money.
-- Not claimed: production readiness. Open items are listed in `docs/runbooks/ReleaseReadiness.md`.
+**Scene 2 (0:30 to 1:10): the SDK and aggregator** *(terminal: `npx tsx examples/local-demo.mts`)*
+> "This is a real anchor, provisioned by our own config generator and running Anchor Platform 5.0.1 on my machine. With the NordStern SDK, an app discovers anchors through the aggregator, compares quotes ranked by what the user actually receives, and authenticates with SEP-10. The SDK refuses to sign a challenge unless it passed full validation, and it only ever returns the interactive URL if it lives on the anchor's own host. Each quote carries the rate and an oracle verdict as advisory data. The SDK checks the arithmetic itself."
+
+**Scene 3 (1:10 to 1:40): the B6 checks** *(terminal: `demo/local/demo.sh check`, scroll, stop on the summary)*
+> "These are the integration checks against the live Anchor Platform: the SEP-1 and SEP-10 probe, the registry, and the SDK's suites. A full SEP-24 deposit and withdrawal complete on testnet, with the exchange rate locked and the locked rupee amount verified. To be precise, this is our own local Anchor Platform stack, not yet an independently provisioned anchor."
+
+**Scene 4 (1:40 to 2:25): Reflector** *(terminal: `reflector-demo.mts`)*
+> "Prices are where anchors lose money, so we added an independent safeguard. This reads Reflector's oracle contracts on-chain, live: rupee to dollar and USDC to dollar, with their age. Reflector never sets our price. It only checks it. An anchor rate near the market is fine. Two percent away warns the operator. Ten percent away, a fat-finger rate, is flagged, and in enforce mode it refuses to start that one new order. Advisory mode never blocks. And look at the last lines: if the reference is stale or unreachable, the result is degraded, never blocked, so an oracle outage can never reprice or block a customer. Orders already in flight, and locked withdrawal rates, are never touched."
+
+**Scene 5 (2:25 to 3:20): gasless passkey wallet and SEP-45** *(terminal: `passkey/run.mjs`, then `contract-deposit.mjs`, then the explorer link)*
+> "Now the customer's wallet. No extension, no seed phrase. A passkey creates a Soroban smart wallet, and a relayer sponsors the gas, so the user pays nothing. Then SEP-45: the anchor challenges the contract account, the passkey signs, and the network verifies the signature on-chain. We get a token whose subject is the wallet's contract address. A SEP-24 deposit then lands at that contract address. Here it is on the explorer."
+
+**Scene 6 (3:20 to 3:45): recovery** *(terminal: `demo.sh recovery`, the result)*
+> "Lost passkey? Funds are never stranded. The passkey added an offline backup key in its own narrow rule, then we transfer out with the passkey, then we 'lose' the passkey and empty the wallet with only the backup key."
+
+**Scene 7 (3:45 to 4:35): Gaian QR payments** *(browser: Pay abroad)*
+> "Last, paying abroad. I connect a classic wallet, finish the sandbox identity check, and paste a Vietnamese bank QR code. NordStern shows the exact USDC to seven decimals, the recipient, the fees, and a countdown. It also says plainly that if this fails after you pay, the funds may not be recoverable. I approve once in the wallet. Behind this, the order is claimed before we call Gaian, the transaction Gaian builds is validated field by field in the server, the app and the SDK, and an unclear answer is recovered by reading, never by retrying. It settles, here is the transaction on testnet."
+
+**Scene 8 (4:35 to 4:55): the operator's view** *(browser: operator console, QR payments)*
+> "And the operator sees the same payment in the console, with its state and hash, and a review queue for anything ambiguous."
+
+**Scene 9 (4:55 to 5:00): close** *(slide: repo URL)*
+> "NordStern: anchors in minutes, one safe SDK, price safeguards, gasless wallets, and QR payments across borders. Stellar testnet, with the fiat rails simulated. Thank you."
+
+---
+## Honest framing to keep
+- Real: Stellar testnet, Soroban contracts, Anchor Platform 5.0.1, Reflector reads, the Gaian **sandbox** with real testnet USDC, WebAuthn passkeys (the recorded terminal runs use a virtual authenticator).
+- Simulated: fiat deposit, KYC and INR payout (labelled mock adapters); the Gaian provider is its sandbox.
+- Not claimed: production readiness, a hosted deployment (nordstern.live is the marketing site), verification against an independently provisioned anchor.

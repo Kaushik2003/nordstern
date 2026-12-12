@@ -8,7 +8,7 @@ import http from 'node:http'; import fs from 'node:fs'; import crypto from 'node
 const SECRET = process.env.PLATFORM_JWT_ACCESS_SECRET ?? 'e2e-platform-jwt-secret-0123456789abcdef0123456789';
 const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
 const jwt = (claims) => { const h = b64({ alg: 'HS256', typ: 'JWT' }), p = b64({ ...claims, exp: Math.floor(Date.now() / 1000) + 8 * 3600 }); return `${h}.${p}.${crypto.createHmac('sha256', SECRET).update(`${h}.${p}`).digest('base64url')}`; };
-const CONSOLE = process.env.CONSOLE_URL ?? 'http://localhost:3002';
+const CONSOLE = process.env.CONSOLE_URL ?? 'http://localhost:3102';
 const BIZ = Number(process.env.BIZ_PORT ?? 3000), CLIENT = Number(process.env.CLIENT_PORT ?? 3001), PORT = Number(process.env.EDGE_PORT ?? 9100);
 const state = () => JSON.parse(fs.readFileSync(process.env.E2E_STATE ?? new URL('../.demo/qrpay-e2e-state.json', import.meta.url), 'utf8'));
 const proxy = (req, res, port, path) => { const p = http.request({ host: '127.0.0.1', port, path, method: req.method, headers: { ...req.headers, host: `127.0.0.1:${port}` } }, (r) => { res.writeHead(r.statusCode, r.headers); r.pipe(res); }); p.on('error', (e) => { res.writeHead(502); res.end(String(e)); }); req.pipe(p); };

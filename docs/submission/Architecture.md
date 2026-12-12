@@ -213,7 +213,7 @@ flowchart LR
   REL[relayer :8787 optional] -.-> STELLAR
   CHK[check.sh: probe, B6 suites, SDK demo,<br/>flow, Reflector, passkey, recovery] --> EDGE
   CHK --> AGG
-  GAI[gaian/run.sh<br/>own business server :3100, customer app :3001,<br/>edge :9100, console :3002] -.-> GSB[Gaian sandbox]
+  GAI[gaian/run.sh<br/>own business server :3100, customer app :3001,<br/>edge :9100, console :3102] -.-> GSB[Gaian sandbox]
   AP --- STELLAR[(Stellar testnet)]
   GAI --- STELLAR
 ```

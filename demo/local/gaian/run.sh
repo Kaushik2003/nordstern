@@ -11,7 +11,9 @@ ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"; G="$ROOT/demo/local/gaian"; W="$
 [ -n "${GAIAN_ENV_FILE:-}" ] && { set -a; . "$GAIAN_ENV_FILE"; set +a; }
 : "${GAIAN_SANDBOX_API_KEY:?set GAIAN_SANDBOX_API_KEY}"; : "${GAIAN_SANDBOX_SECRET_KEY:?set GAIAN_SANDBOX_SECRET_KEY}"
 trap 'exit 130' INT TERM
-PIDS=(); cleanup() { for p in "${PIDS[@]:-}"; do kill "$p" 2>/dev/null || true; done; docker rm -f nordstern-demo-qrpay-db >/dev/null 2>&1 || true; }; trap cleanup EXIT
+PIDS=(); killport() { for pid in $(lsof -tiTCP:"$1" -sTCP:LISTEN 2>/dev/null); do if ps -o command= -p "$pid" 2>/dev/null | grep -q "$ROOT" || lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | grep -q "^n$ROOT"; then kill "$pid" 2>/dev/null || true; fi; done; }   # only processes started from THIS checkout
+cleanup() { for p in "${PIDS[@]:-}"; do kill "$p" 2>/dev/null || true; done; for port in 3100 3001 9100 3102; do killport "$port"; done; docker rm -f nordstern-demo-qrpay-db >/dev/null 2>&1 || true; }; trap cleanup EXIT
+for port in 3100 3001 9100 3102 5444; do if lsof -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1; then echo "port $port is already in use (an earlier run still up? stop it with Ctrl-C, or free the port)"; exit 1; fi; done
 [ -d "$G/node_modules" ] || (cd "$G" && npm ci --no-audit --no-fund --loglevel=error)
 STATE="${E2E_STATE:-$W/qrpay-e2e-state.json}"
 if [ "$MODE" = serve ]; then echo "== serve mode: your wallet $SERVE_ADDR (no key is ever given to this harness)"; printf '{"wallet":"%s"}' "$SERVE_ADDR" >"$STATE"
@@ -35,15 +37,15 @@ echo "== customer app (${HOOK:+with the TEST-ONLY wallet hook; }testnet only)"
 for i in $(seq 1 60); do curl -sf -m 3 http://localhost:3100/health >/dev/null && curl -sf -m 3 -o /dev/null http://localhost:9100/ && break; sleep 2; done
 if [ "$MODE" != serve ]; then echo "== the run (15 checks)"; ( cd "$G" && E2E_STATE="$STATE" node e2e.mjs ); fi
 if [ "$MODE" = serve ] || [ "${KEEP:-0}" = 1 ]; then
-  echo "== operator console on :3002 (reads the same business-server; the demo identity stub grants the operator role)"
+  echo "== operator console on :3102 (reads the same business-server; the demo identity stub grants the operator role)"
   ( cd "$ROOT/anchor-template/console" && [ -d node_modules ] || npm ci --no-audit --no-fund --loglevel=error )
   ( cd "$ROOT/anchor-template/console" && PLATFORM_API_URL=http://127.0.0.1:9100 BIZ_URL=http://localhost:3100 ANCHOR_SLUG=demo ASSET_CODE=USDC ANCHOR_NAME="NordStern Demo (testnet)" NETWORK_PASSPHRASE="Test SDF Network ; September 2015" \
-      nohup npx next dev -p 3002 >"$W/logs/qrpay-console.log" 2>&1 </dev/null & echo $! >"$W/qrpay-console.pid" ) >/dev/null 2>&1; PIDS+=("$(cat "$W/qrpay-console.pid")")
+      nohup npx next dev -p 3102 >"$W/logs/qrpay-console.log" 2>&1 </dev/null & echo $! >"$W/qrpay-console.pid" ) >/dev/null 2>&1; PIDS+=("$(cat "$W/qrpay-console.pid")")
   cat <<MSG
 
 READY (Stellar TESTNET + Gaian SANDBOX).  Ctrl-C stops everything.
   Customer "Pay abroad":  http://localhost:9100/__login      (then connect Freighter on TESTNET with ${SERVE_ADDR:-the throwaway payer}; it needs testnet USDC)
-  Operator console:       http://localhost:9100/__operator    (opens http://localhost:3002/qr-payments)
+  Operator console:       http://localhost:9100/__operator    (opens http://localhost:3102/qr-payments)
   Sample Vietnamese QR:   00020101021238600010A00000072701300006970407011697040000000000180208QRIBFTTA53037045802VN63047A5B
   Identity step: the sandbox needs a nationality that is NOT Vietnamese (e.g. choose another country).
 MSG

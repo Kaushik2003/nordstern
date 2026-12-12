@@ -35,12 +35,12 @@ Totals on the working tree: business-server 512 tests (incl. 16 new auth-wiring 
 - `CCU-ND.pdf` (a travel itinerary) and `image.png_202607040131.jpeg` were swept into the commit `0aefd4f` by a `git add -A` of mine. Both files also exist in **already-pushed** history (`2ee1a1a`, `764c04c`, July 6).
 - **Done (non-destructive):** a new local branch `release-candidate-clean` holds the same commits with both files removed from every one of them (tree identical to the working branch minus those two files; verified). The working branch is untouched.
 - **Your decision:** push `release-candidate-clean`, not the working branch. Purging the two files from the *already-public* July history needs a force-push of `main` and is yours to decide.
-- 30 absolute local-path links (`file:///Users/<name>/…`) in 9 docs files expose the local username. Pre-existing; cosmetic; replace with relative links before the repo goes public.
+- 30 absolute local-path links in 9 docs files exposed the local username; they are now relative links.
 
 ### 3.3 Secret and sensitive-data scan of the full Git history (291 commits, 803k diff lines)
 - No current `.env` value (Gaian sandbox/production keys, throwaway wallet secret) appears anywhere in history.
 - No `.env`, state file, findings file, key store or wallet secret was ever tracked (only `.env.example` files). The wallet/identity state files are git-ignored.
-- Stellar-seed pattern hits: 115 added lines in 4 commits: SEP specification examples (`docs/ecosystem`), a test string, and **two seeds in the old compat harness `compose.yml`**. Both exist on testnet only and not on mainnet (checked against Horizon): disposable, and the file is no longer in the tree.
+- Stellar-seed pattern hits: 115 added lines in 4 commits: SEP specification examples (`docs/ecosystem`), a test string, and **two seeds in the compat harness `compose.yml`**. Both exist on testnet only and not on mainnet (checked against Horizon): disposable. (A first check of the current tree wrongly reported them gone because `git grep` does not support `\b`; they were still in `compose.yml`. They are now removed: the harness reads them from `.env.testnet`, and the tree has no seed outside the SEP spec examples and one invalid test string.)
 - Other hits are placeholders: demo API-key strings seeded by the first migration (removed by the next one), test secrets in unit tests, the upstream Anchor Platform test keys (`kafka.key`, `secret_key.txt`) from the old vendored clone.
 - Synthetic KYC only (`SBX…` ids, example.com emails); no real personal KYC data.
 - **Pre-existing, already public:** 34 build-cache objects (`.next/cache` webpack packs, ~150 MB) in `origin/main` history. Scanned: no secrets. Repository bloat only; purge with `git filter-repo` if size matters (force-push, your decision).

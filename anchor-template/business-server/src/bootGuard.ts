@@ -67,3 +67,15 @@ export function assertMainnetBootConfig(): void {
 
   console.log('[boot-guard] mainnet production config validated ✓');
 }
+
+// ─── Cookie security (any network) ───────────────────────────────────────────────────────────────────────────────────
+// Operator/customer sessions in the standalone (AUTH_MODE=local) kit are cookies. On an https or production deployment they must be `Secure`,
+// or a browser will also send them over plain http. Refuse to start rather than run with session cookies that can leak.
+export function assertCookieSecurity(): void {
+  if ((process.env.AUTH_MODE ?? 'platform') !== 'local') return;                       // platform mode: cookies are set by platform-api (its own guard)
+  const https = /^https:/i.test(process.env.PUBLIC_BASE_URL ?? '');
+  if ((https || process.env.NODE_ENV === 'production') && process.env.COOKIE_SECURE !== 'true') {
+    console.error('FATAL: AUTH_MODE=local on an https/production deployment requires COOKIE_SECURE=true (session cookies must be Secure).');
+    process.exit(1);
+  }
+}

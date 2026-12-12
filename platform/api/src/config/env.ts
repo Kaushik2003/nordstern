@@ -90,4 +90,9 @@ if (env.NODE_ENV === 'production') {
   }
 }
 
+// A deployment that serves anchors/consoles over https must never issue cookies that browsers will also send over plain http.
+if ((env.ANCHOR_PUBLIC_SCHEME === 'https' || env.NODE_ENV === 'production') && !env.COOKIE_SECURE) {
+  throw new Error('Refusing to start: COOKIE_SECURE must be "true" when ANCHOR_PUBLIC_SCHEME=https or NODE_ENV=production (session cookies would be sent over plain http).');
+}
+
 export type Env = z.infer<typeof schema>;

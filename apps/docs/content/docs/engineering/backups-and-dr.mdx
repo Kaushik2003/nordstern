@@ -32,7 +32,7 @@ The platform targets the following metrics for production operations:
 
 ## The Recovery Tooling
 
-The platform includes portable backup scripts located in [`scripts/`](file:///Users/manobendramandal/Desktop/code/nordstern/scripts/):
+The platform includes portable backup scripts located in [`scripts/`](../../../../../scripts):
 
 * **`backup.sh <DATABASE_URL> [OUT_DIR]`** — Performs a `pg_dump` using Postgres custom archive format (compressed). Creates a sidecar `.sha256` checksum file to guarantee data integrity.
 * **`restore.sh <DUMP_FILE> <DATABASE_URL>`** — Verifies the SHA-256 checksum first, then executes a destructive restore (`pg_restore --clean --if-exists`).

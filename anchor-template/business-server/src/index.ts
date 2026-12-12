@@ -4,7 +4,7 @@ import { startQrPayWorker } from './qrpay/routes.js';
 import { reconcileDepositReleases, startReleaseReconciler } from './releases.js';
 import { startKycReconciler } from './adapters/kyc/didit.js';
 import { runMigrations } from './migrate.js';
-import { assertMainnetBootConfig } from './bootGuard.js';
+import { assertCookieSecurity, assertMainnetBootConfig } from './bootGuard.js';
 import { warmPriceGuard } from './pricing.js';
 import { startPolicyRefresh } from './priceGuardConfig.js';
 import {
@@ -16,6 +16,7 @@ import {
 // Runs FIRST — before migrations, reconciliation, or serving — so we never touch money
 // with a half-configured environment. No-op on testnet/dev.
 assertMainnetBootConfig();
+assertCookieSecurity();
 
 // Migrate-on-start (R6 M4.2) — replaces runtime initSchema() DDL. The idempotent
 // baseline is a no-op on existing anchor DBs and creates fresh ones.

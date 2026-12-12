@@ -12,7 +12,7 @@ services:
     volumes: ["/tmp/p0/cfg/p0:/config:ro"]
     environment:
       STELLAR_ANCHOR_CONFIG: /config/anchor-platform.yaml
-      SECRET_SEP10_SIGNING_SEED: REDACTED_TESTNET_SEED
+      SECRET_SEP10_SIGNING_SEED: ${SIGNING_SECRET:?run scripts/setup-testnet.mjs in /tmp/p0 (writes .env.testnet)}
       SECRET_SEP10_JWT_SECRET: p0-sep10-jwt-secret-0123456789abcdef0123456789
       SECRET_SEP45_JWT_SECRET: p0-sep45-jwt-secret-0123456789abcdef0123456789
       SECRET_DATA_USERNAME: anchor
@@ -30,9 +30,9 @@ services:
       PLATFORM_API_URL: http://anchor-platform-p0:8085
       DATABASE_URL: postgres://anchor:anchor@db:5432/anchordb_p0
       ASSET_CODE: ANCH
-      ASSET_ISSUER_PUBLIC: GC7IPBH732SBQHPGLVBQMJIOTTYH6CVLJ2O5DE4ZK34XOA2M2STMFOCF
-      TREASURY_PUBLIC: GAAZ3ESCVPEXJQXILZEIFIV4G7H3IZBPV5FZEN4BAMRZFH7QQWT2BYWB
-      TREASURY_SECRET: REDACTED_TESTNET_SEED
+      ASSET_ISSUER_PUBLIC: ${ASSET_ISSUER_PUBLIC:?see .env.testnet}
+      TREASURY_PUBLIC: ${DISTRIBUTION_PUBLIC:?see .env.testnet}
+      TREASURY_SECRET: ${DISTRIBUTION_SECRET:?see .env.testnet}
       PUBLIC_BASE_URL: http://localhost:3000
       SEP_SERVER_URL: http://anchor-platform-p0:8080
       HORIZON_URL: https://horizon-testnet.stellar.org

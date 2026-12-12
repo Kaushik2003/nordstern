@@ -102,7 +102,7 @@ async function sendOtpEmail(to: string, code: string) {
 // ─── Cookie Helpers ─────────────────────────────────────────────────────────
 const cookieOptions = {
   httpOnly: true,
-  secure: false, // In local dev we don't force secure/HTTPS
+  secure: process.env.COOKIE_SECURE === 'true',   // required over https: bootGuard.assertCookieSecurity() refuses to start otherwise
   sameSite: 'lax' as const,
   path: '/',
 };

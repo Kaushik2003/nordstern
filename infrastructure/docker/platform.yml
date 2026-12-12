@@ -200,6 +200,9 @@ services:
       # founder's live anchor URLs ("my anchors" portfolio). Matches control-plane.
       ANCHOR_DOMAIN_SUFFIX: ${ANCHOR_DOMAIN_SUFFIX:-anchors.127.0.0.1.sslip.io}
       ANCHOR_PUBLIC_SCHEME: ${ANCHOR_PUBLIC_SCHEME:-http}
+      # Set COOKIE_SECURE=true (required, the API refuses to start otherwise) whenever ANCHOR_PUBLIC_SCHEME=https, e.g. a public testnet demo behind TLS.
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      COOKIE_DOMAIN: ${COOKIE_DOMAIN:-}
       # Network the provisioner runs on — surfaced to the redeem UI so custom
       # self-issued tokens are only offered on testnet (matches control-plane).
       # Smart-wallet (C...) ownership proof (testnet only): any EXISTING testnet account, used only as the never-submitted

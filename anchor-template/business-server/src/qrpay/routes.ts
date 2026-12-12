@@ -6,6 +6,7 @@ import { log } from '../logger.js';
 import { assertTestnetOnly, qrpayConfig, TESTNET_USDC_ISSUER } from './config.js';
 import { adminDetail, adminHealth, adminList, ensurePayer, getForCustomer, listForCustomer, listReviews, reconcileOne, reconcileQrPayments, resolveReview, ServiceError, startPayment, submitSigned, viewOf, REVIEW_DECISIONS, configureQrPay, _provider } from './service.js';
 import type { SandboxKycProfile } from './provider.js';
+import { makeRateLimits } from './rateLimit.js';
 
 // ─── HTTP surface for international QR payments (separate from the INR anchor flow; testnet only) ─────────────────────────────
 // Customer routes live under /customer/pay (the ns_customer session guard of customerApiRouter applies); operator routes under /admin/qrpay.
@@ -42,6 +43,9 @@ const str = (v: unknown, max = 200): string => (typeof v === 'string' ? v.trim()
 // ── customer ──
 export const qrpayCustomerRouter = Router();
 qrpayCustomerRouter.use(gate);
+/** Per-customer and global caps on every route that can reach the provider (see rateLimit.ts). Exported so tests can install their own clock/limits. */
+export const rl = { limit: makeRateLimits() };
+const L = (scope: Parameters<ReturnType<typeof makeRateLimits>>[0]) => (req: Request, res: Response, next: () => void) => rl.limit(scope)(req, res, next);
 
 qrpayCustomerRouter.get('/config', (_req, res) => {
   const c = qrpayConfig(); res.json({ enabled: true, network: 'testnet', usdcIssuer: TESTNET_USDC_ISSUER, minSigningSec: c.minSigningSec, corridors: CORRIDORS, kycMode: 'sandbox_direct', walletKinds: ['classic'] });
@@ -54,7 +58,7 @@ async function ownWallet(req: Request, address: string): Promise<void> {
   if (!mine.includes(address)) throw new ServiceError('wallet_not_registered', 'Link and verify this wallet in your profile first');
 }
 
-qrpayCustomerRouter.post('/profile', async (req, res) => {
+qrpayCustomerRouter.post('/profile', L('submit'), async (req, res) => {
   try {
     const b = (req.body ?? {}) as Record<string, unknown>; const address = str(b.address, 60); await ownWallet(req, address);
     let kycProfile: SandboxKycProfile | undefined;
@@ -70,14 +74,14 @@ qrpayCustomerRouter.post('/profile', async (req, res) => {
   } catch (e) { fail(res, e); }
 });
 
-qrpayCustomerRouter.get('/profile', async (req, res) => {
+qrpayCustomerRouter.get('/profile', L('read'), async (req, res) => {
   try {
     const { pool } = await import('../db.js'); const r = (await pool.query('SELECT wallet_address, kyc_status FROM nordstern.qr_payers WHERE customer_id = $1', [customerId(req)])).rows[0];
     res.json(r ? { registered: true, address: r.wallet_address, kycStatus: r.kyc_status } : { registered: false });
   } catch (e) { fail(res, e); }
 });
 
-qrpayCustomerRouter.post('/parse', async (req, res) => {
+qrpayCustomerRouter.post('/parse', L('parse'), async (req, res) => {
   try {
     const qr = str((req.body ?? {}).qr, 4000); const country = str((req.body ?? {}).country, 2).toUpperCase() || undefined;
     if (!qr) throw new ServiceError('invalid', 'Scan or paste a payment QR code'); if (country && !corridorOf(country)) throw new ServiceError('invalid', 'That country is not supported');
@@ -88,7 +92,7 @@ qrpayCustomerRouter.post('/parse', async (req, res) => {
   } catch (e) { fail(res, e instanceof Error && !(e instanceof ServiceError) ? new ServiceError('provider_unavailable', 'The payment provider is unavailable') : e); }
 });
 
-qrpayCustomerRouter.post('/payments', async (req, res) => {
+qrpayCustomerRouter.post('/payments', L('create'), async (req, res) => {
   try {
     const b = (req.body ?? {}) as Record<string, unknown>; const payerAddress = str(b.payerAddress, 60); await ownWallet(req, payerAddress);
     const country = str(b.country, 2).toUpperCase(); if (!corridorOf(country)) throw new ServiceError('invalid', 'That country is not supported');
@@ -97,14 +101,14 @@ qrpayCustomerRouter.post('/payments', async (req, res) => {
     res.status(row.state === 'awaiting_payment' ? 201 : 200).json(viewOf(row));
   } catch (e) { fail(res, e); }
 });
-qrpayCustomerRouter.get('/payments', async (req, res) => { try { res.json({ payments: await listForCustomer(customerId(req)) }); } catch (e) { fail(res, e); } });
-qrpayCustomerRouter.get('/payments/:id', async (req, res) => { try { res.json(await getForCustomer(customerId(req), String(req.params.id))); } catch (e) { fail(res, e); } });
-qrpayCustomerRouter.post('/payments/:id/submit', async (req, res) => {
+qrpayCustomerRouter.get('/payments', L('read'), async (req, res) => { try { res.json({ payments: await listForCustomer(customerId(req)) }); } catch (e) { fail(res, e); } });
+qrpayCustomerRouter.get('/payments/:id', L('read'), async (req, res) => { try { res.json(await getForCustomer(customerId(req), String(req.params.id))); } catch (e) { fail(res, e); } });
+qrpayCustomerRouter.post('/payments/:id/submit', L('submit'), async (req, res) => {
   try { const signedXdr = str((req.body ?? {}).signedXdr, 20000); if (!signedXdr) throw new ServiceError('invalid', 'No signed transaction'); res.json(viewOf(await submitSigned(customerId(req), String(req.params.id), signedXdr))); }
   catch (e) { fail(res, e); }
 });
 /** "Refresh": advance this one payment now (safe next to the background worker). Polling clients call this; webhooks are never needed. */
-qrpayCustomerRouter.post('/payments/:id/refresh', async (req, res) => {
+qrpayCustomerRouter.post('/payments/:id/refresh', L('refresh'), async (req, res) => {
   try { await getForCustomer(customerId(req), String(req.params.id)); await reconcileOne(customerId(req), String(req.params.id)); res.json(await getForCustomer(customerId(req), String(req.params.id))); }
   catch (e) { fail(res, e); }
 });

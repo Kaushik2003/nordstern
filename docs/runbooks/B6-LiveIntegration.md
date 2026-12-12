@@ -45,3 +45,19 @@ The business-server's own pages and the customer app read the quote directly and
 
 ## Sign-off
 Attach the evidence, then update the **Live-integration blockers** list in `docs/architecture/WithdrawalRateLock.md` and `docs/reference/Readiness.md`. Until every box is ticked the release stays blocked.
+
+## Results of the run against the LOCAL demo stack (2026-12-12, testnet)
+This is B6 against **our own** local stack (`demo/local`: real Anchor Platform 5.0.1, real business server, mock fiat/KYC/payout rails). It is **not** the sign-off against an independently provisioned anchor; the release stays blocked until that is done.
+
+| Part A item | Result on the local stack |
+|---|---|
+| 1. Anchor probe | **13/13 PASS** (`demo/local/check.sh`) |
+| 2. Registry doctor (dry run) | PASS: `demo declared=testnet observed=testnet` |
+| 3. Suites 01-03 | **11 tests pass** (discovery, strict SEP-10, SEP-24 start/read/watch/rejection) |
+| 4. Interactive withdrawal by hand | Not done by hand. The anchor side (rate lock, treasury ledger, observed payment, locked INR payout, `amount_out` = locked INR) passes through `demo/local/flow.mjs` (12/12) with a hand-built payment. **The SDK's own payment path could not be exercised: see F1.** |
+| 5. Interactive deposit by hand | Equivalent via SDK + mock page completed over HTTP: completes, asset received on-chain (`packages/sdk/examples/local-deposit-withdrawal.mts`) |
+| 6, 7. Automated payment, crash-recovery drill | **Not run against this anchor** (blocked by F1). Covered by the SDK suites and `npm run test:integration:sim` (loopback simulator, explicitly not B6) |
+| 8. The ten assumptions | #1, #2, #5, #6, #7, #9 confirmed (suites 01-03); **#3 and #8 contradicted, see F1** |
+| 9. SEP-45 login with a passkey wallet | PASS (`demo/local/passkey/run.mjs`: JWT `sub` equals the contract address), plus a SEP-24 deposit to that wallet (8/8) |
+
+**F1 (new finding, real).** For a locked withdrawal, Anchor Platform 5.0.1's SEP-24 transaction view carries the anchor's receiving account in `to` and the memo in `withdraw_memo`, but **no `withdraw_anchor_account` and no `amount_in`** (the Platform API shows `destination_account`, `memo`, `amount_expected`, but `amount_in` is only set once a payment is observed). `@nordstern/sdk` `withdrawals.pay` requires an anchor-stated receiving account and amount, so it **refuses to pay and sends nothing** (`InvalidResponseError`), the safe behaviour. This is the gap described under Part B: the business server must write the locked terms (`amount_in`, `amount_out`, fee, deadline) to the Anchor Platform via `patchTransaction` at lock time. Fix, tests against the real Anchor Platform image, and the decision whether the SDK should also read `to`, are **deferred past the hackathon** as agreed (the SDK must not guess an account).

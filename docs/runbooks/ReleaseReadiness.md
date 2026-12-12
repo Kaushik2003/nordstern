@@ -1,6 +1,6 @@
 # Release-readiness review and deployment plan
 
-Scope: everything on `feat/sdk-m0-aggregator-hardening` since `main` (61 local commits, never pushed): price guard + withdrawal rate lock + treasury ledger, aggregator/SDK hardening,
+Scope: everything on `feat/sdk-m0-aggregator-hardening` since `main` (about 60 local commits, never pushed): price guard + withdrawal rate lock + treasury ledger, aggregator/SDK hardening,
 Anchor Platform 5.0.1 + SEP-45 passkey smart wallets (testnet), deposit refund/delivery exclusivity, and the Gaian international QR payments capability (testnet). Feature freeze is in force.
 Status date: 2026-12-12. Nothing here has been pushed, published or deployed.
 
@@ -33,7 +33,7 @@ Totals on the working tree: business-server 512 tests (incl. 16 new auth-wiring 
 
 ### 3.2 Personal files committed by mistake (privacy), plus history facts
 - `CCU-ND.pdf` (a travel itinerary) and `image.png_202607040131.jpeg` were swept into the commit `0aefd4f` by a `git add -A` of mine. Both files also exist in **already-pushed** history (`2ee1a1a`, `764c04c`, July 6).
-- **Done (non-destructive):** a new local branch `release-candidate-clean` holds the same 61 commits with both files removed from every one of them (tree identical to the working branch minus those two files; verified). The working branch is untouched.
+- **Done (non-destructive):** a new local branch `release-candidate-clean` holds the same commits with both files removed from every one of them (tree identical to the working branch minus those two files; verified). The working branch is untouched.
 - **Your decision:** push `release-candidate-clean`, not the working branch. Purging the two files from the *already-public* July history needs a force-push of `main` and is yours to decide.
 - 30 absolute local-path links (`file:///Users/<name>/…`) in 9 docs files expose the local username. Pre-existing; cosmetic; replace with relative links before the repo goes public.
 

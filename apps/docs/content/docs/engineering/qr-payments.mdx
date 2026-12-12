@@ -49,7 +49,7 @@ Side exits: `order_unknown` (ambiguous creation), `submit_unknown` (ambiguous su
 |---|---|
 | Order creation times out / 5xx / lost response | **Never retried.** State `order_unknown`; recovered by *reading* the provider's order list (all pages): same user, rounded expiry = rounded quote expiry, exact fiat amount and currency, created after our claim, not already attributed. One match is adopted for tracking (it is **not payable**: we hold no transaction for it); several matches → operator review; none → *not* concluded until the quote expired **plus 60 s grace** and **three complete scans 30 s apart**; unreadable or incomplete lists never conclude; after 30 minutes a human decides. |
 | `409` "already submitted for this quote" | Treated as "the order exists": same read-only recovery. |
-| `429` | Not executed. The customer sees the retry delay; a local limiter stays under the provider's 4 orders/minute (3), inside the per-customer lock, so it holds across several server instances. |
+| `429`, or our own budget refusing a call | Not executed. The customer sees the retry delay; a local limiter stays under the provider's 4 orders/minute (3), inside the per-customer lock, so it holds across several server instances. Every provider call (customer routes **and** the reconciler) first takes from a **shared Postgres allowance per API credential** (reads 50/min, writes 30/min by default, under the 5,000/h production-key budget); instances sharing a credential and a database share it, and `QRPAY_CREDENTIAL_SHARERS` divides it between separate databases that share one credential. A refused call is never sent; reads and writes have separate allowances so polling cannot starve a payment. |
 | Submission outcome unknown | Resolved by looking the **hash** up on Horizon; the signed transaction is never resubmitted. If it is absent after the order expiry plus 30 s it can never land (time bounds) and the payment fails unpaid. |
 | Ledger shows a different/late payment | `needs_review`; the provider is **not** asked to verify (a failed verify is terminal there). |
 | Provider fails after the funds left the wallet | `needs_review`. The customer is told plainly that funds sent incorrectly **may not be recoverable** and that no refund is promised. The provider has no refund API and none was observed for wrong-memo or underpaid payments in the sandbox. |
@@ -71,6 +71,8 @@ Side exits: `order_unknown` (ambiguous creation), `submit_unknown` (ambiguous su
 | `GAIAN_SANDBOX_API_KEY`, `GAIAN_SANDBOX_SECRET_KEY` | Sandbox credentials (server environment only). |
 | `QRPAY_MIN_SIGNING_SEC` (45), `QRPAY_MIN_SUBMIT_SEC` (10) | Time the customer must have left to sign / submit. |
 | `QRPAY_MAX_PAYMENT_USDC` (25), `QRPAY_MAX_FEE_STROOPS` (10000), `QRPAY_MAX_ORDERS_PER_MIN` (3) | Safety caps. |
+| `QRPAY_PROVIDER_READS_PER_MIN` (50), `QRPAY_PROVIDER_WRITES_PER_MIN` (30), `QRPAY_CREDENTIAL_SHARERS` (1) | Shared provider-call allowance per credential (see Failure recovery). |
+| `QRPAY_RL_PARSE/CREATE/REFRESH/SUBMIT/READ_PER_MIN`, `QRPAY_RL_CUSTOMER_PROVIDER_PER_MIN` | Per-customer HTTP limits, per instance. |
 | `QRPAY_DEPOSIT_ADDRESSES` | Optional pin of the provider's shared deposit address(es). |
 
 ## Testing

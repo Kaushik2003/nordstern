@@ -11,7 +11,7 @@ Background: `ReleaseReadiness.md` (review + runbook), `HistoryCleanup.md`, `B6-L
 | 32 absolute local-path doc links → relative links (9 files) | commit `fdc595e` |
 | Disposable testnet seeds removed from active code (the compat harness reads `.env.testnet`; the tree now has no secret seed) | `fdc595e` |
 | Secure session cookies enforced: platform-api refuses to start with `ANCHOR_PUBLIC_SCHEME=https` or `NODE_ENV=production` unless `COOKIE_SECURE=true`; the standalone kit refuses the same; compose passes `COOKIE_SECURE`/`COOKIE_DOMAIN` through. Tests added | `fdc595e` |
-| Provider-facing rate limits on the QR-payment routes (per route, per customer across provider-calling routes, and a global per-instance budget below the 5,000/h production-key budget); 429 + `Retry-After`; provider is not called for refused requests. Tests added | `fdc595e` |
+| Provider-facing rate limits: per route and per customer on the QR-payment routes (in memory), plus a **shared Postgres allowance for every provider call** (customer routes and the background reconciler; reads 50/min, writes 30/min per credential, below the 5,000/h production-key budget), so instances that share a credential share the budget; 429 + `Retry-After`; a refused call is never sent. Tests added incl. 200 concurrent calls from 4 instances | `fdc595e` |
 | History-cleanup plan, dry-run on a real-remote mirror, verified full backup bundle | `HistoryCleanup.md`, `~/Desktop/code/nordstern-purge-dryrun.git`, `~/Desktop/code/nordstern-pre-purge-backup.bundle` |
 
 ## Phase 0: decisions [YOU]
@@ -62,7 +62,7 @@ Order and verification are in `ReleaseReadiness.md` section 4; condensed:
 | P2 | Platform stack from `infrastructure/docker/platform.yml` with `COOKIE_SECURE=true`, `ANCHOR_PUBLIC_SCHEME=https`, `COOKIE_DOMAIN`, `WALLET_PROOF_SIM_ACCOUNT`, `AGGREGATOR_SERVICE_SECRET`, strong JWT/service/admin secrets. Verify: platform-api starts (it refuses otherwise), migrations applied | P1, C3, E2 |
 | P3 | Relayer proxy (private) + gateway in ticket mode; `RELAYER_TICKET_SECRET` shared with the business-server | P2 |
 | P4 | **Provision a fresh testnet anchor** (founder application → admin approval → redeem → control-plane provisioning) with Anchor Platform 5.0.1, SEP-45 contract id, DIDIT + Razorpay test rails (D3), `QRPAY_ENABLED=true`, `QRPAY_PROVIDER=gaian`, the new Gaian sandbox pair, `QRPAY_RL_*` left at defaults unless you ask | P2, P3, C1, D3, D4, E4 |
-| P5 | Verify the fresh anchor: stellar.toml, SEP-10 and SEP-45 login, `GET /health`, business-server log shows migrations `1720200000000`…`1720700000000` and `qrpay worker started`, `GET /admin/qrpay/health` shows `testnet`, anonymous calls to `/customer/pay/*` and `/admin/qrpay/*` return 401, session cookies carry `Secure` | P4 |
+| P5 | Verify the fresh anchor: stellar.toml, SEP-10 and SEP-45 login, `GET /health`, business-server log shows migrations `1720200000000`…`1720800000000` and `qrpay worker started`, `GET /admin/qrpay/health` shows `testnet`, anonymous calls to `/customer/pay/*` and `/admin/qrpay/*` return 401, session cookies carry `Secure` | P4 |
 | P6 | Security configuration proof: cookie flags (`Secure`, `HttpOnly`, `SameSite`), a burst of `parse`/`refresh` requests returns 429 with `Retry-After`, the provider call count does not grow past the limits | P5 |
 
 ## Phase 6: verification [ME, with you where a human is needed]

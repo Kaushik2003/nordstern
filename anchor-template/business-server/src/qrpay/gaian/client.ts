@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { assertTestnetOnly, qrpayConfig } from '../config.js';
+import { credentialScope, PgProviderBudget, type ProviderBudget } from '../budget.js';
 import {
   ProviderAuthError, ProviderRateLimitedError, ProviderRejectedError, ProviderUnknownError,
   type MarketStatus, type ProviderOrder, type ProviderOrderStatus, type ProviderOrderSummary, type ProviderQuote, type QrInfo, type QrPayProvider, type SandboxKycProfile, type VerifyResult,
@@ -22,7 +23,9 @@ export function signRequest(o: { apiKey: string; secret: string; method: string;
   return { signature: b64urlPadded(crypto.createHmac('sha256', o.secret).update(message).digest()), canon };
 }
 
-export interface GaianOptions { baseUrl?: string; apiKey: string; secret: string; fetchImpl?: typeof fetch; now?: () => number; timeoutMs?: number }
+export interface GaianOptions { baseUrl?: string; apiKey: string; secret: string; fetchImpl?: typeof fetch; now?: () => number; timeoutMs?: number;
+  /** Shared (Postgres) allowance for provider calls across every instance using this credential. Production wiring always supplies one. */
+  budget?: ProviderBudget }
 
 const str = (v: unknown, what: string): string => { if (typeof v !== 'string' || !v) throw new ProviderUnknownError(`unexpected provider response (${what})`); return v; };
 const num = (v: unknown, what: string): number => { if (typeof v !== 'number' || !Number.isFinite(v)) throw new ProviderUnknownError(`unexpected provider response (${what})`); return v; };
@@ -43,6 +46,8 @@ export class GaianProvider implements QrPayProvider {
   private scrub(s: string): string { let out = s; for (const x of [this.o.apiKey, this.o.secret]) if (x && x.length >= 6) out = out.split(x).join('[redacted]'); return out.slice(0, 300); }
 
   private async call(method: 'GET' | 'POST', path: string, o: { query?: string; body?: Record<string, unknown>; write?: boolean } = {}): Promise<any> {
+    // Budget first: a refused call was NOT sent, so it is reported as rate-limited (definitively not executed), never as an unknown outcome.
+    if (this.o.budget) { const wait = await this.o.budget.take(o.write ? 'write' : 'read'); if (wait > 0) throw new ProviderRateLimitedError(wait, 'provider call budget exhausted'); }
     const ts = String(Math.floor(this.now() / 1000));
     const { signature, canon } = signRequest({ apiKey: this.o.apiKey, secret: this.o.secret, method, path, query: o.query, body: o.body, timestamp: ts });
     const headers: Record<string, string> = { 'X-Gaian-Key': this.o.apiKey, 'X-Gaian-Signature': signature, 'X-Gaian-Timestamp': ts, 'X-Request-ID': crypto.randomUUID(), accept: 'application/json' };
@@ -111,5 +116,5 @@ export class GaianProvider implements QrPayProvider {
 
 export function gaianFromEnv(env = process.env): GaianProvider {
   const apiKey = env.GAIAN_SANDBOX_API_KEY || env.GAIAN_API_KEY || '', secret = env.GAIAN_SANDBOX_SECRET_KEY || env.GAIAN_API_SECRET || env.GAIAN_SECRET_KEY || '';
-  return new GaianProvider({ apiKey, secret });
+  return new GaianProvider({ apiKey, secret, budget: new PgProviderBudget(credentialScope('gaian', apiKey)) });
 }

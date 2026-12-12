@@ -15,7 +15,7 @@ Background: `ReleaseReadiness.md` (review + runbook), `HistoryCleanup.md`, `B6-L
 | History-cleanup plan, dry-run on a real-remote mirror, verified full backup bundle | `HistoryCleanup.md`, `~/Desktop/code/nordstern-purge-dryrun.git`, `~/Desktop/code/nordstern-pre-purge-backup.bundle` |
 
 ## Decisions taken (2026-12-12)
-D1 = Option A (new repository, cleaned history; upstream cleanup request drafted, not sent) · D2 = dedicated testnet subdomain under nordstern.live on our own infrastructure, isolated from existing anchors (requirements to confirm: `DemoDeployment.md` section 1) · D3 = DIDIT + Razorpay sandbox, else clearly labelled simulated rails · D4 = mock payout approved for testnet · D5 = deadline Dec 20, ready by Dec 18 (schedule in `DemoDeployment.md`).
+D1 = Option A (new repository, cleaned history; upstream cleanup request drafted, not sent) · D2 = dedicated testnet subdomain under nordstern.live on our own infrastructure, isolated from existing anchors (requirements to confirm: `DemoDeployment.md` section 1) · D3 = DIDIT + Razorpay sandbox (a clearly labelled simulated-rails mode was approved as a fallback but **does not exist in the code and needs an explicit go**; decision point Dec 14, see `DemoDeployment.md` 1a) · D4 = mock payout approved for testnet · D5 = deadline Dec 20, ready by Dec 18 (schedule in `DemoDeployment.md`).
 Still needed from you: the answers to the five questions in `DemoDeployment.md` section 1, the new repository name/owner, and the upstream owner's consent (`UpstreamCleanupRequest.md`).
 
 ## Phase 0: decisions [YOU] (kept for reference; resolved above)
@@ -23,7 +23,7 @@ Still needed from you: the answers to the five questions in `DemoDeployment.md` 
 |---|---|---|
 | D1 | **History:** (A) new repository from cleaned history [recommended], (B) coordinated rewrite of the fork + upstream `Kaushik2003/nordstern`, or (C) push the clean branch as is (does not remove the July JPEG). Also: purge `apps/landing/.zshrc `, the old seeds and the `.next/cache` objects in the same pass? | none |
 | D2 | **Where the demo runs:** one VM with Docker + a domain with TLS (required: cookies are `Secure`). Name the host, domain suffix and who owns DNS | none |
-| D3 | **Rails for the fresh anchor:** the standing rule is real DIDIT KYC + real Razorpay (test mode on testnet). Provide DIDIT (api key, workflow id, webhook secret) and Razorpay **test** keys, or explicitly waive the rule for this testnet demo | none |
+| D3 | **Rails for the fresh anchor:** the platform refuses to launch an anchor without real DIDIT KYC + Razorpay (test mode on testnet). Provide a dedicated sandbox DIDIT application (api key, workflow id, webhook secret) and Razorpay **test** keys, or give the go for the testnet-only simulated-rails change (not built yet) by Dec 14 | none |
 | D4 | Payout rail for the demo: mock (recommended; Cashfree verification is deferred) | none |
 | D5 | Hackathon deadline and judging constraints that affect the order (your notes say deadline Dec 20) | none |
 

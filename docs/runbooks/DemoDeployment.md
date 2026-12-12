@@ -23,8 +23,40 @@ Target dates: **submission readiness Dec 18, deadline Dec 20, 2026.** Suggested 
 1. Domain: is `testnet.nordstern.live` the exact demo domain? Who controls DNS for `nordstern.live`?
 2. Cloud and region of the existing infra (the compose defaults to `ap-south-1`)? May I assume AWS?
 3. Resend: do you have a verified sender for `nordstern.live`?
-4. **Rails (D3):** do you have DIDIT credentials (API key, workflow id, webhook secret) and Razorpay **test-mode** key id/secret? If any is missing, the fallback is a clearly labelled *simulated* provider for that rail: the anchor is then marked "SIMULATED RAILS (testnet demo)" in its configuration and customer UI, and the simulated mode is refused on mainnet by the existing guards.
-5. Do you want the demo anchor's treasury funded from friendbot (default, testnet) or from an account you supply?
+4. **Rails (D3):** do you have DIDIT credentials (API key, workflow id, webhook secret) and Razorpay **test-mode** key id/secret? Use a **dedicated sandbox DIDIT application** for the demo (the control-plane injects one DIDIT account into every anchor it provisions; do not reuse a production account or webhook secret). If either is missing, see section 1a: the fallback is **not available in the code today**.
+5. ~~Treasury source~~: decided, **Friendbot** (testnet). Payout: **mock** (decided).
+
+### 1a. Correction: "simulated rails" are not possible today
+I wrote earlier that an anchor could be provisioned on clearly labelled simulated providers. **That is not true of the current code**, and I am correcting it before anyone relies on it:
+- `platform-api` `resolveAdapters`/`redeem` (the standing no-mock-rails rule of 2026-07-10) forces `KYC=didit` for every launched anchor and **refuses to launch** without Razorpay credentials; only the payout may be mock (`cashfree` optional).
+- Without a DIDIT key the anchor's business-server refuses to start; there is no "SIMULATED RAILS" label anywhere in the customer app.
+- So if DIDIT sandbox or Razorpay test credentials are not available, the anchor **cannot be provisioned** until a small, testnet-only change exists. It is **not implemented** (feature freeze) and needs your explicit go. Its scope if you give the go: a platform-api flag `ALLOW_SIMULATED_RAILS=true`, honoured **only** when `STELLAR_NETWORK=TESTNET` (the process refuses to start otherwise), that lets redeem accept mock KYC and a mock on-ramp; the anchor records `rails: simulated`; the customer app and operator console show a permanent banner "SIMULATED RAILS: testnet demo, no real identity or money"; mainnet guards (`bootGuard`) stay unchanged and keep refusing mock rails; tests for each of those. Estimated half a day including tests.
+- **Decision point: Dec 14.** If DIDIT sandbox + Razorpay test credentials are not in hand by then, tell me whether to build the waiver; provisioning is scheduled for Dec 15.
+
+### 1b. AWS isolation design (existing AWS, nothing shared with production anchors)
+| Concern | Design |
+|---|---|
+| Account | Best: a separate AWS account/OU for sandbox. If everything must stay in the production account, apply every row below |
+| Network | A **new VPC** (or at minimum a new subnet) with **no peering / transit-gateway / endpoint** to the production VPC. Security group: inbound 80 and 443 from anywhere, 22 only from your IP (or use SSM Session Manager and open no SSH). No RDS, no ElastiCache: the demo uses its own Postgres container on its own encrypted EBS volume |
+| Identity | A dedicated instance role `nordstern-testnet-demo-ec2` with **only** the policy below. No access keys on the host |
+| Secrets | AWS Secrets Manager under the dedicated prefix `nordstern-testnet-demo/` (compose sets `SECRETS_PREFIX`); the policy cannot see any other secret |
+| DNS | Preferred: delegate `testnet.nordstern.live` to its own Route 53 hosted zone (NS records in the parent), so nothing in the demo can touch production DNS. TLS needs no DNS credentials (TLS-ALPN-01) |
+| Storage | Encrypted gp3 60 GB root + a separate encrypted data volume for Postgres and the config dir; nightly DLM snapshots (7 days). Backup bucket `nordstern-testnet-demo-backups` (private, encrypted, lifecycle 14 days) |
+| Tagging / cleanup | Tag everything `Project=nordstern-testnet-demo, Env=testnet`; a written teardown list so the whole demo can be deleted after the hackathon |
+| Logging | CloudWatch agent optional; the minimum is `docker logs` retained 7 days and the console QR/health pages |
+
+Instance-role policy (Secrets Manager only for this prefix, backups only for this bucket, SSM for shell access without SSH):
+```json
+{ "Version": "2012-10-17", "Statement": [
+  { "Sid": "DemoSecretsOnly", "Effect": "Allow",
+    "Action": ["secretsmanager:CreateSecret","secretsmanager:PutSecretValue","secretsmanager:GetSecretValue","secretsmanager:DescribeSecret","secretsmanager:DeleteSecret","secretsmanager:TagResource"],
+    "Resource": "arn:aws:secretsmanager:<region>:<account-id>:secret:nordstern-testnet-demo/*" },
+  { "Sid": "DemoBackupsOnly", "Effect": "Allow", "Action": ["s3:PutObject","s3:GetObject","s3:ListBucket"],
+    "Resource": ["arn:aws:s3:::nordstern-testnet-demo-backups","arn:aws:s3:::nordstern-testnet-demo-backups/*"] }
+] }
+```
+Attach the AWS-managed `AmazonSSMManagedInstanceCore` policy for Session Manager. The code uses exactly these five Secrets Manager actions (create, get, put, describe, delete); it never lists secrets.
+Decided: treasury = **Friendbot**, payout = **mock provider**, network = testnet only.
 
 ## 2. Environment file `.env.demo` (git-ignored; never committed; values supplied by you or generated on the VM)
 ```

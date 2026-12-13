@@ -1,6 +1,6 @@
 # Final verification
 
-Commit verified: **62b3b47d7bec68ca76b8ea7d4210dc7b64a9a15f** (the commits after it change only this document and one log-grep line in `verify.sh`; the final HEAD is listed in the report) (`git rev-parse HEAD` of `~/Desktop/code/nordstern-clean`, branch `main`). Everything below was produced from a **clean export of that exact commit** (`git archive`), with no `node_modules`, no untracked files and no local configuration, except the live testnet runs, which use the working tree at the same commit.
+Commit verified: **b3f8b98dfb731ea158e03f4df59ba48b53ce023e** (the code commit; the commits after it change only documentation, which this document and `EVIDENCE.md` say; `git diff b3f8b98 HEAD --stat` shows it) (`git rev-parse HEAD` of `~/Desktop/code/nordstern-clean`, branch `main`). The 29-step `demo/local/verify.sh` was re-run on a **clean export of b3f8b98** after the F2 and F3 fixes and exited 0: SDK 386, aggregator 140, business server 527 passed (6 skipped), platform API 50, control-plane 7, relayer gateway 8, Gaian tooling and every drift check green; every build and typecheck passes; the test-only wallet hook is absent from the default build. The live runs recorded below (check.sh 12/12, Gaian 15/15, recovery 9/9) were produced earlier from `62b3b47`, whose application source is unchanged except for the two control-plane fixes and the one-line business-server route alias, which the re-run covers. Everything below was produced from a **clean export of that exact commit** (`git archive`), with no `node_modules`, no untracked files and no local configuration, except the live testnet runs, which use the working tree at the same commit.
 
 Reproduce: `demo/local/verify.sh` (CI-equivalent), `demo/local/verify-migrations.sh`, `python3 demo/local/scan-history.py`, `python3 demo/local/check-links.py`, `demo/local/demo.sh check`, `demo/local/demo.sh gaian`.
 
@@ -45,7 +45,7 @@ All on Stellar **testnet** (and the Gaian **sandbox**), with the local anchor st
 | Gaian "Pay abroad", headless browser to settlement against the sandbox | **15/15**, settled tx `e76cf0cc35720c24e2d0d2ec7b54a97f17a4960483bbb8ad4569f7d086012083` |
 | `npm run test:integration:sim` (loopback simulator, *not* B6) | 13 passed, 1 skipped |
 
-Run on the working tree at the verified commit; the only later commits add this document and fix a log-grep line in `verify.sh`. No application source changed in between.
+The live runs above were made at `62b3b47`. Since then: documentation, a `verify.sh` fix, and the two control-plane fixes F2 and F3 (with their tests and a one-line business-server route alias). F2 and F3 were also verified live by hand on an anchor provisioned by the platform stack (see `docs/runbooks/B6-LiveIntegration.md`).
 
 ## 4. Secrets, personal files and history
 `python3 demo/local/scan-history.py` over **all** commits and the final tree: 0 unexplained matches. Benign matches are counted and explained by the script: Stellar SEP spec documents and Anchor Platform's own test fixtures (third-party), one deliberate fake seed in a negative test, one obvious `xxxx` placeholder in an example file. No `.pdf`, `.zshrc`, key, certificate or `.env` file is in the tree or any commit (Anchor Platform's own sample Kafka test keys under `anchor-platform/` in old history are third-party and excluded by path).

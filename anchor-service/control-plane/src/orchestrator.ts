@@ -3,6 +3,7 @@ import { randomBytes } from 'crypto';
 import path from 'path';
 import { pool } from './db.js';
 import { readAnchorSecrets } from './secrets.js';
+import { bizPathRule } from './sep24Routes.js';
 
 // ─── Orchestrator (DL-006) ─────────────────────────────────────────────────────
 // Spins up an isolated stack per anchor via the Docker Engine API: one Anchor
@@ -133,14 +134,11 @@ export async function dropAnchorDb(slug: string): Promise<void> {
 const AP_PATHS = ['/.well-known', '/auth', '/sep6', '/sep10', '/sep12', '/sep24', '/sep31', '/sep38', '/sep45']
   .map((p) => `PathPrefix(\`${p}\`)`).join(' || ');
 // Surfaces that live UNDER /sep24 but belong to the business-server, not the AP: the
-// SEP-24 interactive webview, its KYC/PSP callbacks, and the more-info page. The
-// business-server router runs at a HIGHER priority so these specific subpaths win; the
-// AP keeps the rest of /sep24. (Path(`/sep24/transaction`) is exact so it never steals
-// the AP's /sep24/transactions.)
-const BIZ_PATHS = [
-  'PathPrefix(`/sep24/interactive`)', 'PathPrefix(`/sep24/kyc`)',
-  'PathPrefix(`/sep24/razorpay`)', 'Path(`/sep24/transaction`)',
-].join(' || ');
+// SEP-24 interactive webview, its KYC/PSP callbacks, and the more-info page (sep24Routes.ts is the
+// single source of truth). The business-server router runs at a HIGHER priority so these specific
+// subpaths win; the AP keeps the rest of /sep24, including the SEP-24 status API
+// (`GET /sep24/transaction`) that wallets and the SDK poll.
+const BIZ_PATHS = bizPathRule();
 
 // Common Traefik router+service labels for one container, with TLS attached when a cert
 // resolver is configured (prod) so it's served under the *.<suffix> wildcard cert.

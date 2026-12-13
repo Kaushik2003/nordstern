@@ -159,6 +159,7 @@ jobs:
           - anchor-template/aggregator-service
           - anchor-template/business-server
           - platform/api
+          - anchor-service/control-plane
     steps:
       - uses: actions/checkout@v4
       - name: Setup + install
@@ -166,7 +167,7 @@ jobs:
         with:
           workspace: ${{ matrix.workspace }}
       - name: Pre-pull the Postgres image used by Testcontainers
-        if: matrix.workspace != 'packages/sdk' && matrix.workspace != 'platform/api'
+        if: matrix.workspace != 'packages/sdk' && matrix.workspace != 'platform/api' && matrix.workspace != 'anchor-service/control-plane'
         run: docker pull postgres:15
       - name: The anchor-client SEP-45 copy must match the SDK source (single source of validation)
         if: matrix.workspace == 'packages/sdk'

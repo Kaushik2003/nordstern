@@ -20,7 +20,7 @@ run "drift: SEP-45 copy matches the SDK" . node packages/sdk/scripts/sync-sep45.
 run "drift: QR-payment validators match the server" . node packages/sdk/scripts/sync-qrpay-validator.mjs --check
 run "Gaian G0 tooling offline tests" anchor-template/business-server npm run test:gaian-tools
 run "relayer gateway tests" infrastructure/relayer node --test gateway.test.mjs
-for w in packages/sdk anchor-template/aggregator-service anchor-template/business-server platform/api; do run "tests: $w" "$w" npm test; done
+for w in packages/sdk anchor-template/aggregator-service anchor-template/business-server platform/api anchor-service/control-plane; do run "tests: $w" "$w" npm test; done
 echo; echo "== test counts"; for w in packages/sdk anchor-template/aggregator-service anchor-template/business-server platform/api; do printf '%-45s ' "$w"; grep -E "^ +Tests +" "$LOG/$(lf "tests: $w").log" | tail -1 | sed 's/^ *//'; done
 printf '%-45s ' "relayer gateway"; grep -E "^(ℹ|#) (tests|pass|fail)" "$LOG/$(lf "relayer gateway tests").log" | tr '\n' ' '; echo
 echo; echo "== summary ($SHA)"; cat "$RES"; echo "details: $LOG"; ! grep -q FAIL "$RES"

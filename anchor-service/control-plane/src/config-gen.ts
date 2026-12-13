@@ -2,6 +2,7 @@ import { mkdir, writeFile } from 'fs/promises';
 import path from 'path';
 import { Contract } from '@stellar/stellar-sdk';
 import { IS_EXTERNAL_ASSET } from './assetModel.js';
+import { MORE_INFO_PATH } from './sep24Routes.js';
 
 // ─── Per-anchor config generation (DL-008) ─────────────────────────────────────
 // Each anchor gets its own generated Anchor Platform config, stellar.toml (SEP-1),
@@ -103,7 +104,7 @@ sep24:
     base_url: ${PUBLIC_SCHEME}://${a.homeDomain}/sep24/interactive
     jwt_expiration: 3600
   more_info_url:
-    base_url: ${PUBLIC_SCHEME}://${a.homeDomain}/sep24/transaction
+    base_url: ${PUBLIC_SCHEME}://${a.homeDomain}${MORE_INFO_PATH}
     jwt_expiration: 3600
 
 # SEP-6/31/38 enabled only to satisfy the AP bean requirements alongside SEP-24.

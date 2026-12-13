@@ -950,7 +950,10 @@ function statusPill(status: string): string {
 const detailCard = (label: string, value: string) =>
   `<div class="card"><div class="label">${label}</div><div class="value">${value}</div></div>`;
 
-sep24Router.get('/transaction', async (req, res) => {
+// Served at /more-info (what the AP's more_info_url points at on provisioned anchors). `/transaction` is kept as an alias for
+// links already issued and for single-host local dev, but Traefik must NOT route it here: on a shared host `GET /sep24/transaction`
+// is the SEP-24 status API (JSON) that wallets and the SDK poll, and belongs to the Anchor Platform.
+sep24Router.get(['/more-info', '/transaction'], async (req, res) => {
   const transaction_id = (req.query.transaction_id ?? req.query.id) as string | undefined;
   if (!transaction_id) {
     res.status(400).type('html').send(page('Transaction', `<h3 class="err">Missing transaction_id</h3>`));

@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
 import { PriceOracleCard } from '@/components/price-oracle-card';
+import { useAnchor } from '@/components/anchor-context';
 
 // Mirrors the real nordstern.strategy_config JSON. We only expose the fields the backend
 // actually stores; anything unknown is preserved untouched on save (POST replaces the
@@ -30,20 +31,25 @@ interface Strategy {
   [k: string]: unknown;
 }
 
-const FIELDS: { key: keyof Strategy; label: string; hint: string; unit?: string }[] = [
-  { key: 'percentageFee', label: 'Fee (percentage)', hint: 'Charged on each transaction', unit: '%' },
-  { key: 'fixedFee', label: 'Fixed fee', hint: 'Flat fee per transaction', unit: '₹' },
-  { key: 'minDeposit', label: 'Minimum deposit', hint: 'Smallest allowed deposit', unit: '₹' },
-  { key: 'maxDeposit', label: 'Maximum deposit', hint: 'Largest allowed deposit', unit: '₹' },
-  { key: 'maxSingleTx', label: 'Max single transaction', hint: 'Per-transaction ceiling', unit: '₹' },
-  { key: 'dailyVolumeLimit', label: 'Daily volume limit', hint: 'Total per day across all customers', unit: '₹' },
-  { key: 'autoPauseThreshold', label: 'Auto-pause threshold', hint: 'Treasury level that triggers auto-pause', unit: '₹' },
-  { key: 'riskScoreThreshold', label: 'Risk score threshold', hint: 'Score above which a case is flagged' },
-  { key: 'settlementBufferMin', label: 'Settlement buffer', hint: 'Minutes held before settlement', unit: 'min' },
+// `enforced` is true ONLY where the business-server actually applies the value. Min/max deposit are checked against the
+// deposit amount IN THE ASSET (USDC), the same unit the SEP-24 gate and the aggregator use. Everything else here is stored
+// as policy but is not yet applied to any transaction (fees are not charged; the limits and thresholds are not checked), so
+// the page says so instead of presenting it as live. unit 'ASSET' renders the anchor's asset code.
+const FIELDS: { key: keyof Strategy; label: string; hint: string; unit?: string; enforced: boolean }[] = [
+  { key: 'percentageFee', label: 'Fee (percentage)', hint: 'Charged on each transaction', unit: '%', enforced: false },
+  { key: 'fixedFee', label: 'Fixed fee', hint: 'Flat fee per transaction', enforced: false },
+  { key: 'minDeposit', label: 'Minimum deposit', hint: 'Smallest allowed deposit, in the anchor asset', unit: 'ASSET', enforced: true },
+  { key: 'maxDeposit', label: 'Maximum deposit', hint: 'Largest allowed deposit, in the anchor asset', unit: 'ASSET', enforced: true },
+  { key: 'maxSingleTx', label: 'Max single transaction', hint: 'Per-transaction ceiling', enforced: false },
+  { key: 'dailyVolumeLimit', label: 'Daily volume limit', hint: 'Total per day across all customers', enforced: false },
+  { key: 'autoPauseThreshold', label: 'Auto-pause threshold', hint: 'Treasury level that triggers auto-pause', enforced: false },
+  { key: 'riskScoreThreshold', label: 'Risk score threshold', hint: 'Score above which a case is flagged', enforced: false },
+  { key: 'settlementBufferMin', label: 'Settlement buffer', hint: 'Minutes held before settlement', unit: 'min', enforced: false },
 ];
 
 export default function PricingPage() {
   const qc = useQueryClient();
+  const { assetCode } = useAnchor();
   const { data, isLoading } = useQuery({ queryKey: ['strategy'], queryFn: () => bizGet<Strategy>('/admin/strategy') });
   const [draft, setDraft] = useState<Strategy | null>(null);
   const [note, setNote] = useState<{ tone: 'success' | 'danger'; msg: string } | null>(null);
@@ -88,12 +94,14 @@ export default function PricingPage() {
       <Card>
         <CardHeader className="pb-2"><CardTitle className="text-base">Fees &amp; limits</CardTitle></CardHeader>
         <CardContent className="grid gap-4 sm:grid-cols-2">
+          <p className="sm:col-span-2 rounded-lg border border-line px-3 py-2 text-xs text-subtle">
+            Only the minimum and maximum deposit (in {assetCode}) are enforced today. The other values are saved as policy but are <b>not yet applied</b> to transactions: no fee is charged and these limits and thresholds are not checked.
+          </p>
           {FIELDS.map((f) => (
             <label key={String(f.key)} className="block">
               <span className="text-sm font-medium text-ink">{f.label}</span>
-              <span className="mt-0.5 block text-xs text-subtle">{f.hint}</span>
+              <span className="mt-0.5 block text-xs text-subtle">{f.hint}{f.enforced ? '' : ' (not applied yet)'}</span>
               <div className="mt-1.5 flex items-center rounded-lg border border-input bg-background px-3 focus-within:ring-2 focus-within:ring-ring">
-                {f.unit === '₹' && <span className="text-sm text-subtle">₹</span>}
                 <input
                   type="number"
                   step="any"
@@ -101,7 +109,7 @@ export default function PricingPage() {
                   onChange={(e) => setField(f.key, Number(e.target.value))}
                   className="w-full bg-transparent py-2 text-sm text-ink outline-none"
                 />
-                {f.unit && f.unit !== '₹' && <span className="text-sm text-subtle">{f.unit}</span>}
+                {f.unit && <span className="text-sm text-subtle">{f.unit === 'ASSET' ? assetCode : f.unit}</span>}
               </div>
             </label>
           ))}
@@ -114,11 +122,11 @@ export default function PricingPage() {
           <CardContent className="space-y-2">
             {draft.feeTiers.map((t, i) => (
               <div key={i} className="flex items-center justify-between rounded-lg border border-line px-3 py-2 text-sm">
-                <span className="text-subtle">Up to ₹{t.limit.toLocaleString()}</span>
+                <span className="text-subtle">Up to {t.limit.toLocaleString()}</span>
                 <span className="font-medium text-ink">{t.fee}% fee</span>
               </div>
             ))}
-            <p className="text-xs text-subtle">Tier editing coming next — current tiers are preserved on save.</p>
+            <p className="text-xs text-subtle">Not applied yet: no fee is charged. Tier editing coming next; current tiers are preserved on save.</p>
           </CardContent>
         </Card>
       ) : null}

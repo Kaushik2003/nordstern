@@ -719,7 +719,7 @@ function RedeemTypeform() {
               <ReviewRow label="Anchor" value={`${v.subdomain || '—'}.nordstern.live`} />
               <ReviewRow label="Token" value={v.assetModel === 'self-issued' ? `${v.assetCode || '—'} · ₹${v.assetPriceInr || '—'} (custom)` : 'USDC · live price'} />
               <ReviewRow label="Settlement" value={v.settlementCurrency || 'INR'} />
-              <ReviewRow label="Limits / txn" value={(v.minTxn || v.maxTxn) ? `${v.minTxn || '0'} – ${v.maxTxn || '∞'}` : 'Default'} />
+              <ReviewRow label="Limits / txn" value={(v.minTxn || v.maxTxn) ? `${v.minTxn || '0'} – ${v.maxTxn || '∞'} ${v.assetModel === 'self-issued' ? (v.assetCode || 'tokens') : 'USDC'}` : 'Default'} />
               <ReviewRow label="Brand" value={v.displayName || 'NordStern default'} />
               <ReviewRow label="Support email" value={v.supportEmail || '—'} />
               <ReviewRow label="On-ramp" value={v.razorpayKeyId ? `Razorpay ${v.razorpayKeyId.startsWith('rzp_live_') ? 'LIVE' : 'test'}` : '—'} />

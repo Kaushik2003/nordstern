@@ -103,6 +103,9 @@ services:
       DIDIT_API_KEY: ${DIDIT_API_KEY:-}
       DIDIT_WORKFLOW_ID: ${DIDIT_WORKFLOW_ID:-}
       DIDIT_WEBHOOK_SECRET: ${DIDIT_WEBHOOK_SECRET:-}
+      # How long an approved KYC stays valid on every provisioned anchor (seconds). Empty keeps the business-server's
+      # 300 s TESTING default, which makes customers re-verify every 5 minutes. Set a deliberate value (e.g. 86400).
+      KYC_REVERIFY_TTL_SECONDS: ${KYC_REVERIFY_TTL_SECONDS:-}
       # SecretStore reader — pulls each anchor's PSP creds at container launch and
       # injects them (mirrors External Secrets Operator in prod). Same path as platform-api.
       SECRETS_PREFIX: nordstern

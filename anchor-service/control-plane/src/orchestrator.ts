@@ -4,6 +4,7 @@ import path from 'path';
 import { pool } from './db.js';
 import { readAnchorSecrets } from './secrets.js';
 import { bizPathRule } from './sep24Routes.js';
+import { kycReverifyEnv } from './kycTtl.js';
 
 // ─── Orchestrator (DL-006) ─────────────────────────────────────────────────────
 // Spins up an isolated stack per anchor via the Docker Engine API: one Anchor
@@ -303,6 +304,8 @@ export async function createAnchorStack(p: StackParams): Promise<{ apId: string;
   for (const k of ['DIDIT_API_KEY', 'DIDIT_WORKFLOW_ID', 'DIDIT_WEBHOOK_SECRET'] as const) {
     if (process.env[k]) bizEnv.push(`${k}=${process.env[k]}`);
   }
+  // KYC validity window (seconds). Unset keeps the business-server's 5-minute TESTING default; see kycTtl.ts.
+  bizEnv.push(...kycReverifyEnv(process.env.KYC_REVERIFY_TTL_SECONDS));
 
   // Pull this anchor's PSP/banking credentials from the SecretStore and inject them
   // wholesale (DL-010). In prod this is what External Secrets Operator does via

@@ -99,6 +99,7 @@ The Pricing page shows the live "Price oracle (Reflector)" card: the anchor's ra
 ![SDK example app](screenshots/09-sdk-example-app.png)
 
 ## Findings recorded honestly
+0. **F3 (fixed locally; decision needed for real anchors).** Clicking through a provisioned anchor showed customers being asked to re-verify KYC after 5 minutes: a testing default that the provisioner never overrode. The control-plane now forwards a configurable validity window; the right value for a real anchor is a compliance decision. See `docs/runbooks/B6-LiveIntegration.md`.
 0. **F2 (fixed).** Testing an anchor provisioned by the platform (not the local demo) showed the provisioner's routing shadowed the SEP-24 status endpoint with the more-info page, so wallets and the SDK could not read a transaction's status. Fixed and covered by a regression test; see `docs/runbooks/B6-LiveIntegration.md`.
 1. **F1 (Anchor Platform amount sync).** See `docs/runbooks/B6-LiveIntegration.md`. The SDK refuses (safely) to pay a withdrawal that the Anchor Platform 5.0.1 does not fully describe. Deferred past the hackathon.
 2. The founder/admin consoles and the multi-tenant orchestrator were not run end to end (real credentials are required by design; the platform compose file also needs host port 5432, which was taken on the recording machine).

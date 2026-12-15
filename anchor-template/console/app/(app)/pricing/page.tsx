@@ -2,14 +2,12 @@
 
 import { useEffect, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Save, Loader2, AlertTriangle } from 'lucide-react';
-import { bizGet, bizPost, ApiError } from '@/lib/api';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
-import { Skeleton } from '@/components/ui/skeleton';
-import { PriceOracleCard } from '@/components/price-oracle-card';
+import { bizGet, bizPost } from '@/lib/api';
 import { useAnchor } from '@/components/anchor-context';
+import { PriceOracleCard } from '@/components/price-oracle-card';
+import { Button } from '@/components/ui/button';
+import { RowsSkeleton } from '@/components/ui/skeleton';
+import { errorText, Field, Input, LoadError, Notice, PageHeader, Row, Rows, Section } from '@/components/ui/kit';
 
 // Mirrors the real nordstern.strategy_config JSON. We only expose the fields the backend
 // actually stores; anything unknown is preserved untouched on save (POST replaces the
@@ -31,114 +29,73 @@ interface Strategy {
   [k: string]: unknown;
 }
 
-// `enforced` is true ONLY where the business-server actually applies the value. Min/max deposit are checked against the
-// deposit amount IN THE ASSET (USDC), the same unit the SEP-24 gate and the aggregator use. Everything else here is stored
-// as policy but is not yet applied to any transaction (fees are not charged; the limits and thresholds are not checked), so
-// the page says so instead of presenting it as live. unit 'ASSET' renders the anchor's asset code.
-const FIELDS: { key: keyof Strategy; label: string; hint: string; unit?: string; enforced: boolean }[] = [
-  { key: 'percentageFee', label: 'Fee (percentage)', hint: 'Charged on each transaction', unit: '%', enforced: false },
-  { key: 'fixedFee', label: 'Fixed fee', hint: 'Flat fee per transaction', enforced: false },
-  { key: 'minDeposit', label: 'Minimum deposit', hint: 'Smallest allowed deposit, in the anchor asset', unit: 'ASSET', enforced: true },
-  { key: 'maxDeposit', label: 'Maximum deposit', hint: 'Largest allowed deposit, in the anchor asset', unit: 'ASSET', enforced: true },
-  { key: 'maxSingleTx', label: 'Max single transaction', hint: 'Per-transaction ceiling', enforced: false },
-  { key: 'dailyVolumeLimit', label: 'Daily volume limit', hint: 'Total per day across all customers', enforced: false },
-  { key: 'autoPauseThreshold', label: 'Auto-pause threshold', hint: 'Treasury level that triggers auto-pause', enforced: false },
-  { key: 'riskScoreThreshold', label: 'Risk score threshold', hint: 'Score above which a case is flagged', enforced: false },
-  { key: 'settlementBufferMin', label: 'Settlement buffer', hint: 'Minutes held before settlement', unit: 'min', enforced: false },
+// Only min/max deposit are applied by the business-server: they are checked against the deposit amount IN THE ASSET, the
+// same unit the SEP-24 gate and the aggregator use. Everything in RECORDED is stored as policy but applied to nothing, so
+// the page keeps the two apart instead of presenting them as one live form. unit 'ASSET' renders the anchor's asset code.
+interface F { key: keyof Strategy; label: string; hint: string; unit?: string }
+const APPLIED: F[] = [
+  { key: 'minDeposit', label: 'Minimum purchase', hint: 'Smaller orders are refused.', unit: 'ASSET' },
+  { key: 'maxDeposit', label: 'Maximum purchase', hint: 'Larger orders are refused.', unit: 'ASSET' },
+];
+const RECORDED: F[] = [
+  { key: 'percentageFee', label: 'Percentage fee', hint: 'Proposed fee per transaction.', unit: '%' },
+  { key: 'fixedFee', label: 'Flat fee', hint: 'Proposed flat fee per transaction.' },
+  { key: 'maxSingleTx', label: 'Largest single transaction', hint: 'Ceiling for one transaction.' },
+  { key: 'dailyVolumeLimit', label: 'Daily volume', hint: 'Total per day across all customers.' },
+  { key: 'autoPauseThreshold', label: 'Auto-pause level', hint: 'Treasury level that would pause the anchor.' },
+  { key: 'riskScoreThreshold', label: 'Risk score', hint: 'Score above which a case would be flagged.' },
+  { key: 'settlementBufferMin', label: 'Settlement buffer', hint: 'Time held before settlement.', unit: 'min' },
 ];
 
 export default function PricingPage() {
   const qc = useQueryClient();
   const { assetCode } = useAnchor();
-  const { data, isLoading } = useQuery({ queryKey: ['strategy'], queryFn: () => bizGet<Strategy>('/admin/strategy') });
+  const { data, error, refetch } = useQuery({ queryKey: ['strategy'], queryFn: () => bizGet<Strategy>('/admin/strategy') });
   const [draft, setDraft] = useState<Strategy | null>(null);
-  const [note, setNote] = useState<{ tone: 'success' | 'danger'; msg: string } | null>(null);
-
   useEffect(() => { if (data && !draft) setDraft(data); }, [data, draft]);
 
-  const save = useMutation({
-    mutationFn: (cfg: Strategy) => bizPost<{ version: number }>('/admin/strategy', cfg),
-    onSuccess: (r) => { setNote({ tone: 'success', msg: `Saved as version ${r.version}.` }); qc.invalidateQueries({ queryKey: ['strategy'] }); },
-    onError: (e) => setNote({ tone: 'danger', msg: e instanceof ApiError ? e.message : 'Save failed' }),
-  });
+  const save = useMutation({ mutationFn: (cfg: Strategy) => bizPost<{ version: number }>('/admin/strategy', cfg), onSuccess: () => qc.invalidateQueries({ queryKey: ['strategy'] }) });
+  const dirty = !!draft && !!data && JSON.stringify(draft) !== JSON.stringify(data);
+  const badRange = !!draft && Number(draft.maxDeposit) > 0 && Number(draft.minDeposit) > Number(draft.maxDeposit);
 
-  const dirty = draft && data && JSON.stringify(draft) !== JSON.stringify(data);
+  const header = <PageHeader title="Pricing and limits" desc="Order limits, the policy values you have on record, and the check on your exchange rate." />;
+  if (!draft) return <>{header}<Section flush>{error ? <LoadError what="your pricing" retry={refetch} /> : <RowsSkeleton />}</Section></>;
 
-  if (isLoading || !draft) {
-    return <div className="space-y-4"><Skeleton className="h-8 w-48" />{[0,1,2,3].map(i => <Skeleton key={i} className="h-16 w-full" />)}</div>;
-  }
-
-  const setField = (k: keyof Strategy, v: number) => setDraft({ ...draft, [k]: v });
+  const inputs = (fields: F[]) => fields.map((f) => (
+    <Field key={String(f.key)} label={f.label} hint={f.hint} unit={f.unit === 'ASSET' ? assetCode : f.unit}>
+      <Input type="number" step="any" value={Number(draft[f.key] ?? 0)} onChange={(e) => { save.reset(); setDraft({ ...draft, [f.key]: Number(e.target.value) }); }} />
+    </Field>
+  ));
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-start justify-between">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-ink">Pricing &amp; Limits</h1>
-          <p className="text-sm text-subtle">Fees, deposit limits, and safety thresholds. Saved as a new versioned policy.</p>
-        </div>
-        <Button variant="brand" size="sm" disabled={!dirty || save.isPending} onClick={() => draft && save.mutate(draft)}>
-          {save.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />} Save changes
-        </Button>
+    <>
+      {header}
+      {draft.emergencyStop && <Notice tone="danger" className="mb-5">The anchor is paused, so no orders are accepted. Resume it in Treasury.</Notice>}
+      <div className="space-y-12">
+        <Section>
+          <fieldset>
+            <legend className="text-base font-semibold tracking-[-0.01em]">Applied to every purchase</legend>
+            <p className="mb-4 mt-0.5 text-sm text-subtle">Checked when a customer enters an amount, in {assetCode}.</p>
+            <div className="grid gap-5 sm:grid-cols-2 lg:max-w-2xl">{inputs(APPLIED)}</div>
+            {badRange && <p role="alert" className="mt-3 text-sm text-danger">The minimum is above the maximum, so every purchase would be refused.</p>}
+          </fieldset>
+          <fieldset className="mt-8 border-t border-line pt-6">
+            <legend className="float-left w-full text-base font-semibold tracking-[-0.01em]">On record only</legend>
+            <p className="clear-both mb-4 max-w-[70ch] pt-0.5 text-sm leading-relaxed text-subtle">Saved with your policy but not applied to any transaction yet. No fee is charged, and these limits are not checked.</p>
+            <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">{inputs(RECORDED)}</div>
+            {draft.feeTiers?.length ? <div className="mt-6 max-w-md"><h3 className="mb-2 text-sm font-medium">Fee tiers</h3><Rows>{draft.feeTiers.map((t, i) => <Row key={i} label={`Up to ${t.limit.toLocaleString('en-IN')}`}>{t.fee}%</Row>)}</Rows></div> : null}
+          </fieldset>
+          <div className="mt-8 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line pt-5">
+            <Button disabled={!dirty || badRange} busy={save.isPending} onClick={() => save.mutate(draft)}>Save changes</Button>
+            {dirty && <Button variant="ghost" onClick={() => { save.reset(); setDraft(data!); }}>Discard</Button>}
+            <p role="status" className={`text-sm ${save.isError ? 'text-danger' : save.isSuccess ? 'text-success' : 'text-subtle'}`}>
+              {save.isError ? errorText(save.error, 'Your changes were not saved.') : save.isSuccess ? `Saved as version ${save.data.version}.` : dirty ? 'Saving creates a new version of the policy.' : 'Change a value to save a new version.'}
+            </p>
+          </div>
+        </Section>
+        <PriceOracleCard />
+        {draft.supportedRails?.length ? <p className="text-sm text-subtle">Supported payment rails: {draft.supportedRails.join(', ')}</p> : null}
       </div>
-
-      {note && (
-        <div className={`rounded-lg px-3 py-2 text-sm ${note.tone === 'success' ? 'bg-[var(--color-success-bg)] text-[var(--color-success)]' : 'bg-[var(--color-danger-bg)] text-[var(--color-danger)]'}`}>{note.msg}</div>
-      )}
-      {draft.emergencyStop && (
-        <div className="flex items-center gap-2 rounded-lg bg-[var(--color-danger-bg)] px-3 py-2 text-sm text-[var(--color-danger)]">
-          <AlertTriangle className="h-4 w-4" /> Emergency stop is ON — money movement is paused. Manage in Treasury.
-        </div>
-      )}
-
-      <Card>
-        <CardHeader className="pb-2"><CardTitle className="text-base">Fees &amp; limits</CardTitle></CardHeader>
-        <CardContent className="grid gap-4 sm:grid-cols-2">
-          <p className="sm:col-span-2 rounded-lg border border-line px-3 py-2 text-xs text-subtle">
-            Only the minimum and maximum deposit (in {assetCode}) are enforced today. The other values are saved as policy but are <b>not yet applied</b> to transactions: no fee is charged and these limits and thresholds are not checked.
-          </p>
-          {FIELDS.map((f) => (
-            <label key={String(f.key)} className="block">
-              <span className="text-sm font-medium text-ink">{f.label}</span>
-              <span className="mt-0.5 block text-xs text-subtle">{f.hint}{f.enforced ? '' : ' (not applied yet)'}</span>
-              <div className="mt-1.5 flex items-center rounded-lg border border-input bg-background px-3 focus-within:ring-2 focus-within:ring-ring">
-                <input
-                  type="number"
-                  step="any"
-                  value={Number(draft[f.key] ?? 0)}
-                  onChange={(e) => setField(f.key, Number(e.target.value))}
-                  className="w-full bg-transparent py-2 text-sm text-ink outline-none"
-                />
-                {f.unit && <span className="text-sm text-subtle">{f.unit === 'ASSET' ? assetCode : f.unit}</span>}
-              </div>
-            </label>
-          ))}
-        </CardContent>
-      </Card>
-
-      {draft.feeTiers?.length ? (
-        <Card>
-          <CardHeader className="pb-2"><CardTitle className="text-base">Fee tiers</CardTitle></CardHeader>
-          <CardContent className="space-y-2">
-            {draft.feeTiers.map((t, i) => (
-              <div key={i} className="flex items-center justify-between rounded-lg border border-line px-3 py-2 text-sm">
-                <span className="text-subtle">Up to {t.limit.toLocaleString()}</span>
-                <span className="font-medium text-ink">{t.fee}% fee</span>
-              </div>
-            ))}
-            <p className="text-xs text-subtle">Not applied yet: no fee is charged. Tier editing coming next; current tiers are preserved on save.</p>
-          </CardContent>
-        </Card>
-      ) : null}
-
-      <PriceOracleCard />
-
-      {draft.supportedRails?.length ? (
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-sm text-subtle">Supported rails:</span>
-          {draft.supportedRails.map((r) => <Badge key={r} tone="info">{r}</Badge>)}
-        </div>
-      ) : null}
-    </div>
+    </>
   );
 }

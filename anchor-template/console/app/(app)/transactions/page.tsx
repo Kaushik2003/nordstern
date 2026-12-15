@@ -1,213 +1,129 @@
 'use client';
 
-import { Suspense, useRef, useState } from 'react';
+import { Suspense, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { RefreshCw, RotateCcw, Undo2, Loader2 } from 'lucide-react';
-import { bizGet, bizPost, ApiError } from '@/lib/api';
-import { Card, CardContent } from '@/components/ui/card';
+import { RefreshCw } from 'lucide-react';
+import { bizGet, bizPost } from '@/lib/api';
+import { useAnchor } from '@/components/anchor-context';
+import { dateTime, kindLabel, legAmount, legSides, shortId, txStatus } from '@/lib/format';
+import { ExplorerLink } from '@/components/explorer-link';
+import { DetailPanel, PanelSection } from '@/components/detail-panel';
+import { Journey } from '@/components/iso';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Skeleton } from '@/components/ui/skeleton';
-import { Table, THead, TBody, TR, TH, TD } from '@/components/ui/table';
-import { num, dateTime, shortId, txStatus, legAmount } from '@/lib/format';
-import { ExplorerLink } from '@/components/explorer-link';
-import { DetailPanel, PanelSection, PanelRow, panelContentClass } from '@/components/detail-panel';
-import { cn } from '@/lib/cn';
+import { RowsSkeleton } from '@/components/ui/skeleton';
+import { RowButton, rowClass, Table, TBody, TD, TH, THead, TNum, TR } from '@/components/ui/table';
+import { ConfirmButton, Empty, errorText, LoadError, Mono, Notice, PageHeader, Row, Rows, SearchField, Section, Segmented } from '@/components/ui/kit';
 
 interface Tx {
-  id: string;
-  kind: string;
-  status: string;
-  amountIn: string | null;
-  amountOut: string | null;
-  amountExpected: string | null;
-  memo: string | null;
-  destination: string | null;
-  stellarTx: string | null;
-  startedAt: string | null;
-  completedAt: string | null;
-  updatedAt: string | null;
+  id: string; kind: string; status: string;
+  amountIn: string | null; amountOut: string | null; amountExpected: string | null;
+  memo: string | null; destination: string | null; stellarTx: string | null;
+  startedAt: string | null; completedAt: string | null; updatedAt: string | null;
 }
 
-type Filter = 'all' | 'deposit' | 'withdrawal' | 'pending';
-const FILTERS: { key: Filter; label: string }[] = [
-  { key: 'all', label: 'All' },
-  { key: 'deposit', label: 'Deposits' },
-  { key: 'withdrawal', label: 'Withdrawals' },
-  { key: 'pending', label: 'In progress' },
-];
+const FILTERS = [
+  { key: 'all', label: 'All', match: () => true },
+  { key: 'deposit', label: 'Purchases', match: (t: Tx) => t.kind === 'deposit' },
+  { key: 'withdrawal', label: 'Sales', match: (t: Tx) => t.kind === 'withdrawal' },
+  { key: 'pending', label: 'In progress', match: (t: Tx) => t.status.startsWith('pending') },
+  { key: 'failed', label: 'Failed', match: (t: Tx) => txStatus(t.status).stuck },
+] as const;
+type Filter = (typeof FILTERS)[number]['key'];
 
-function TransactionsInner() {
-  const params = useSearchParams();
-  const initial = (params.get('filter') as Filter) ?? 'all';
-  const [filter, setFilter] = useState<Filter>(FILTERS.some((f) => f.key === initial) ? initial : 'all');
-  const [selected, setSelected] = useState<Tx | null>(null);
-
-  const { data, isLoading, isFetching, refetch } = useQuery({
-    queryKey: ['transactions'],
-    queryFn: () => bizGet<{ transactions: Tx[] }>('/admin/transactions'),
-    refetchInterval: 15000,
-  });
+function Transactions() {
+  const { assetCode } = useAnchor();
+  const asked = useSearchParams().get('filter');
+  const [filter, setFilter] = useState<Filter>(FILTERS.find((f) => f.key === asked)?.key ?? 'all');
+  const [q, setQ] = useState('');
+  const [openId, setOpenId] = useState<string | null>(null);
+  const { data, isLoading, isFetching, error, refetch } = useQuery({ queryKey: ['transactions'], queryFn: () => bizGet<{ transactions: Tx[] }>('/admin/transactions'), refetchInterval: 15000 });
 
   const all = data?.transactions ?? [];
-  const rows = all.filter((t) => {
-    if (filter === 'all') return true;
-    if (filter === 'pending') return txStatus(t.status).stuck || t.status.startsWith('pending');
-    return t.kind === filter;
-  });
-
-  // Keep the last selection mounted through the slide-out so the panel doesn't flash empty.
-  const shownRef = useRef<Tx | null>(null);
-  if (selected) shownRef.current = selected;
-  const tx = selected ?? shownRef.current;
+  const term = q.trim().toLowerCase();
+  const rows = all.filter((t) => FILTERS.find((f) => f.key === filter)!.match(t))
+    .filter((t) => !term || [t.id, t.memo, t.destination, t.stellarTx].some((v) => v?.toLowerCase().includes(term)));
+  const open = all.find((t) => t.id === openId);
 
   return (
-    <div className={cn('space-y-5', panelContentClass(!!selected))}>
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-ink">Transactions</h1>
-          <p className="text-sm text-subtle">Every deposit and withdrawal, live from the Anchor Platform.</p>
-        </div>
-        <Button variant="outline" size="sm" onClick={() => refetch()}>
-          <RefreshCw className={`h-4 w-4 ${isFetching ? 'animate-spin' : ''}`} /> Refresh
-        </Button>
+    <>
+      <PageHeader title="Transactions" desc={`Every purchase and sale of ${assetCode}. Refreshes every 15 seconds.`}>
+        <Button variant="outline" size="sm" onClick={() => refetch()}><RefreshCw className={`size-4 ${isFetching ? 'animate-spin' : ''}`} />Refresh</Button>
+      </PageHeader>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <Segmented label="Show" value={filter} onChange={setFilter} options={FILTERS.map((f) => ({ key: f.key, label: f.label, count: data ? all.filter(f.match).length : undefined }))} />
+        <div className="w-full sm:w-72"><SearchField label="Search transactions" value={q} onChange={setQ} placeholder="ID, memo, account or hash" /></div>
       </div>
+      <Section flush>
+        {isLoading ? <RowsSkeleton rows={7} /> : error && !data ? <LoadError what="transactions" retry={refetch} />
+          : !rows.length ? <Empty title={all.length ? 'Nothing matches' : 'No transactions yet'}>{all.length ? 'Try another filter or clear the search.' : 'They will appear here as soon as a customer starts a purchase or a sale.'}</Empty> : (
+            <Table><THead><TR><TH>Type</TH><TH>Status</TH><TH className="text-right">Received</TH><TH className="text-right">Sent</TH><TH>Memo</TH><TH>Started</TH></TR></THead>
+              <TBody>{rows.map((t) => { const s = txStatus(t.status); return (
+                <TR key={t.id} onClick={() => setOpenId(t.id)} className={rowClass(openId === t.id)}>
+                  <TD><RowButton>{kindLabel(t.kind)}</RowButton></TD><TD><Badge tone={s.tone}>{s.label}</Badge></TD>
+                  <TNum>{legAmount(t.kind, 'in', t.amountIn, assetCode)}</TNum><TNum>{legAmount(t.kind, 'out', t.amountOut, assetCode)}</TNum>
+                  <TD><Mono className="text-subtle">{shortId(t.memo, 6)}</Mono></TD><TD className="text-subtle">{dateTime(t.startedAt)}</TD>
+                </TR>); })}</TBody></Table>)}
+      </Section>
+      {open && <Detail key={open.id} tx={open} onClose={() => setOpenId(null)} />}
+    </>
+  );
+}
 
-      <div className="flex gap-1">
-        {FILTERS.map((f) => (
-          <button
-            key={f.key}
-            onClick={() => setFilter(f.key)}
-            className={`rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ${filter === f.key ? 'bg-surface text-ink' : 'text-subtle hover:bg-surface'}`}
-          >
-            {f.label}
-          </button>
-        ))}
-      </div>
-
-      <div data-panel-keep>
-        <Card>
-          <CardContent className="p-0">
-            {isLoading ? (
-              <div className="space-y-2 p-4">{[0, 1, 2, 3, 4].map((i) => <Skeleton key={i} className="h-10 w-full" />)}</div>
-            ) : !rows.length ? (
-              <p className="p-8 text-center text-sm text-subtle">No transactions in this view yet.</p>
-            ) : (
-              <div className="overflow-x-auto">
-                <Table>
-                  <THead>
-                    <TR className="border-line">
-                      <TH className="pl-4">Kind</TH><TH>Status</TH><TH>In</TH><TH>Out</TH><TH>Memo</TH><TH>Started</TH>
-                    </TR>
-                  </THead>
-                  <TBody>
-                    {rows.map((t) => {
-                      const st = txStatus(t.status);
-                      const active = selected?.id === t.id;
-                      return (
-                        <TR key={t.id}
-                          onClick={() => setSelected(active ? null : t)}
-                          className={cn('cursor-pointer transition-colors', active ? 'bg-brand/[0.07] hover:bg-brand/[0.09]' : 'hover:bg-surface')}>
-                          <TD className={cn('relative pl-4 capitalize', active && 'before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:bg-brand-700')}>{t.kind}</TD>
-                          <TD><Badge tone={st.tone}>{st.label}</Badge></TD>
-                          <TD className="tabular-nums">{legAmount(t.kind, 'in', t.amountIn)}</TD>
-                          <TD className="tabular-nums">{legAmount(t.kind, 'out', t.amountOut)}</TD>
-                          <TD className="font-mono text-xs text-subtle">{shortId(t.memo, 6)}</TD>
-                          <TD className="text-subtle">{dateTime(t.startedAt)}</TD>
-                        </TR>
-                      );
-                    })}
-                  </TBody>
-                </Table>
-              </div>
-            )}
-          </CardContent>
-        </Card>
-      </div>
-
-      {tx && <TxDetail tx={tx} open={!!selected} onClose={() => setSelected(null)} />}
+/** Where the money came from and where it has got to, drawn and in words. */
+function TwoSides({ tx }: { tx: Tx }) {
+  const { bank, stellar } = legSides(tx.kind, tx.status, tx.stellarTx);
+  const say = (n: number, yes: string, no: string) => (n === 1 ? yes : n ? 'Being checked' : no);
+  const sale = tx.kind === 'withdrawal';
+  const stopped = !['completed', 'incomplete'].includes(tx.status) && !tx.status.startsWith('pending');
+  const sides = [
+    <p key="bank"><b className="block font-semibold text-ink">Bank</b><span className="text-subtle">{say(bank, sale ? 'Paid out' : 'Received', sale ? 'Not paid out' : 'Not received')}</span></p>,
+    <p key="stellar"><b className="block font-semibold text-brand-800">Stellar</b><span className="text-subtle">{say(stellar, sale ? 'Received' : 'Sent', sale ? 'Not received' : 'Not sent')}</span></p>,
+  ];
+  return (
+    <div className="rounded-card bg-paper px-5 py-4 text-sm">
+      <Journey from={sale ? 'network' : 'bank'} to={sale ? 'bank' : 'network'} sent={sale ? stellar : bank} arrived={sale ? bank : stellar} stopped={stopped} className="mb-2 w-full" />
+      <div className="flex justify-between gap-4 [&>p:last-child]:text-right">{sale ? sides.reverse() : sides}</div>
     </div>
   );
 }
 
-function TxDetail({ tx, open, onClose }: { tx: Tx; open: boolean; onClose: () => void }) {
+function Detail({ tx, onClose }: { tx: Tx; onClose: () => void }) {
+  const { assetCode } = useAnchor();
   const qc = useQueryClient();
-  const [note, setNote] = useState<{ tone: 'success' | 'danger'; msg: string } | null>(null);
-  const st = txStatus(tx.status);
-  const actionable = st.stuck || tx.status.startsWith('pending');
-
-  const useAction = (action: 'retry' | 'refund') =>
-    useMutation({
-      mutationFn: () => bizPost(`/admin/transactions/${tx.id}/${action}`),
-      onSuccess: () => {
-        setNote({ tone: 'success', msg: `${action === 'retry' ? 'Retry' : 'Refund'} submitted.` });
-        qc.invalidateQueries({ queryKey: ['transactions'] });
-        qc.invalidateQueries({ queryKey: ['summary'] });
-      },
-      onError: (e) => setNote({ tone: 'danger', msg: e instanceof ApiError ? e.message : `${action} failed` }),
-    });
-  const retry = useAction('retry');
-  const refund = useAction('refund');
+  const s = txStatus(tx.status);
+  const act = useMutation({
+    mutationFn: (action: 'retry' | 'refund') => bizPost(`/admin/transactions/${tx.id}/${action}`),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['transactions'] }); qc.invalidateQueries({ queryKey: ['summary'] }); },
+  });
+  const amount = (leg: 'in' | 'out', v: string | null) => legAmount(tx.kind, leg, v, assetCode);
 
   return (
-    <DetailPanel
-      open={open}
-      onClose={onClose}
-      title={<span className="capitalize">{tx.kind === 'deposit' ? 'On-ramp' : 'Off-ramp'}</span>}
-      subtitle={<span className="font-mono">{shortId(tx.id, 8)}</span>}
-      badge={<Badge tone={st.tone}>{st.label}</Badge>}
-      footer={
-        actionable ? (
-          <div className="flex gap-2">
-            <Button variant="outline" size="sm" disabled={retry.isPending}
-              onClick={() => { if (confirm('Re-drive this transaction? Safe to retry — the money path is idempotent.')) retry.mutate(); }}>
-              {retry.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <RotateCcw className="h-4 w-4" />} Retry
-            </Button>
-            <Button variant="destructive" size="sm" disabled={refund.isPending}
-              onClick={() => { if (confirm('Refund this transaction? This returns funds to the sender and cannot be undone.')) refund.mutate(); }}>
-              {refund.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Undo2 className="h-4 w-4" />} Refund
-            </Button>
-          </div>
-        ) : (
-          <p className="text-xs text-subtle">No actions available — this transaction is in a terminal state.</p>
-        )
-      }
-    >
-      {note && (
-        <div className={`mb-2 rounded-lg px-3 py-2 text-sm ${note.tone === 'success' ? 'bg-[var(--color-success-bg)] text-[var(--color-success)]' : 'bg-[var(--color-danger-bg)] text-[var(--color-danger)]'}`}>
-          {note.msg}
+    <DetailPanel onClose={onClose} title={kindLabel(tx.kind)} subtitle={<Mono>{shortId(tx.id, 10)}</Mono>} badge={<Badge tone={s.tone}>{s.label}</Badge>}
+      footer={s.stuck || tx.status.startsWith('pending') ? (
+        <div className="flex flex-wrap gap-2">
+          <ConfirmButton variant="outline" busy={act.isPending && act.variables === 'retry'} title="Retry this transaction?" confirm="Retry" onConfirm={() => act.mutate('retry')}
+            body="NordStern picks up from the last completed step. Retrying is safe: a step that already moved money is not repeated.">Retry</ConfirmButton>
+          <ConfirmButton variant="destructive" busy={act.isPending && act.variables === 'refund'} title="Refund this transaction?" confirm="Refund" onConfirm={() => act.mutate('refund')}
+            body={<>This returns <b className="font-semibold text-ink">{amount('in', tx.amountIn)}</b> to the sender and cannot be undone.</>}>Refund</ConfirmButton>
         </div>
-      )}
-
-      {/* Overview — the headline amounts */}
-      <PanelSection title="Overview">
-        <PanelRow label="Amount in" value={<span className="tabular-nums">{legAmount(tx.kind, 'in', tx.amountIn)}</span>} />
-        <PanelRow label="Amount out" value={<span className="tabular-nums">{legAmount(tx.kind, 'out', tx.amountOut)}</span>} />
-        <PanelRow label="Expected" value={<span className="tabular-nums">{legAmount(tx.kind, tx.kind === 'deposit' ? 'out' : 'in', tx.amountExpected)}</span>} />
-      </PanelSection>
-
-      {/* Identity — who / where */}
-      <PanelSection title="Identity">
-        <PanelRow label="Destination" value={<ExplorerLink kind="account" value={tx.destination} className="font-mono text-xs">{shortId(tx.destination, 8)}</ExplorerLink>} />
-        <PanelRow label="Memo" value={<span className="font-mono text-xs">{tx.memo ?? '—'}</span>} />
-      </PanelSection>
-
-      {/* Activity — the on-chain + time trail */}
-      <PanelSection title="Activity">
-        <PanelRow label="Started" value={dateTime(tx.startedAt)} />
-        <PanelRow label="Completed" value={dateTime(tx.completedAt)} />
-        <PanelRow label="Stellar tx" value={<ExplorerLink kind="tx" value={tx.stellarTx} className="font-mono text-xs">{shortId(tx.stellarTx, 8)}</ExplorerLink>} />
-        <PanelRow label="Transaction ID" value={<span className="font-mono text-[11px]">{tx.id}</span>} />
-      </PanelSection>
+      ) : <p className="text-sm text-subtle">This transaction is finished, so there is nothing to act on.</p>}>
+      {act.isSuccess && <Notice tone="success">{act.variables === 'retry' ? 'Retry submitted.' : 'Refund submitted.'}</Notice>}
+      {act.isError && <Notice tone="danger">{errorText(act.error, 'That did not go through. Nothing was changed.')}</Notice>}
+      <TwoSides tx={tx} />
+      <PanelSection title="Amounts"><Rows><Row label="Received">{amount('in', tx.amountIn)}</Row><Row label="Sent">{amount('out', tx.amountOut)}</Row><Row label="Expected">{amount(tx.kind === 'deposit' ? 'out' : 'in', tx.amountExpected)}</Row></Rows></PanelSection>
+      <PanelSection title="Timeline"><Rows><Row label="Started">{dateTime(tx.startedAt)}</Row><Row label="Last updated">{dateTime(tx.updatedAt)}</Row><Row label="Completed">{dateTime(tx.completedAt)}</Row></Rows></PanelSection>
+      <PanelSection title="References"><Rows>
+        <Row label="Customer account"><ExplorerLink kind="account" value={tx.destination}><Mono>{shortId(tx.destination, 8)}</Mono></ExplorerLink></Row>
+        <Row label="Memo"><Mono>{tx.memo ?? '—'}</Mono></Row>
+        <Row label="Stellar transaction"><ExplorerLink kind="tx" value={tx.stellarTx}><Mono>{shortId(tx.stellarTx, 8)}</Mono></ExplorerLink></Row>
+        <Row label="Transaction ID"><Mono className="break-all">{tx.id}</Mono></Row>
+      </Rows></PanelSection>
     </DetailPanel>
   );
 }
 
 export default function TransactionsPage() {
-  return (
-    <Suspense fallback={<div className="text-sm text-subtle">Loading…</div>}>
-      <TransactionsInner />
-    </Suspense>
-  );
+  return <Suspense fallback={<RowsSkeleton rows={7} />}><Transactions /></Suspense>;
 }

@@ -1,31 +1,18 @@
 import * as React from 'react';
-import { cva, type VariantProps } from 'class-variance-authority';
 import { cn } from '@/lib/cn';
 
-// Status badge — the canonical way to render a money/health state. Tones map to the
-// semantic tokens in globals.css so every module reads the same colour language.
-const badgeVariants = cva(
-  'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap',
-  {
-    variants: {
-      tone: {
-        neutral: 'bg-surface-2 text-subtle',
-        success: 'bg-[var(--color-success-bg)] text-[var(--color-success)]',
-        warning: 'bg-[var(--color-warning-bg)] text-[var(--color-warning)]',
-        danger: 'bg-[var(--color-danger-bg)] text-[var(--color-danger)]',
-        info: 'bg-[var(--color-info-bg)] text-[var(--color-info)]',
-      },
-    },
-    defaultVariants: { tone: 'neutral' },
-  },
-);
+// A state is a mark and a word. The mark differs by shape as well as colour: solid is finished, half is
+// waiting on someone, violet is moving, a ring is nothing to do. Only a failure colours the words.
+const MARK = {
+  neutral: 'border-[1.5px] border-subtle', success: 'bg-ink', info: 'bg-brand-600', danger: 'bg-danger',
+  warning: 'border-[1.5px] border-ink bg-[linear-gradient(90deg,var(--color-ink)_50%,transparent_50%)]',
+};
+export type BadgeTone = keyof typeof MARK;
 
-export type BadgeTone = NonNullable<VariantProps<typeof badgeVariants>['tone']>;
-
-export function Badge({
-  className,
-  tone,
-  ...props
-}: React.HTMLAttributes<HTMLSpanElement> & VariantProps<typeof badgeVariants>) {
-  return <span className={cn(badgeVariants({ tone, className }))} {...props} />;
+export function Badge({ className, tone = 'neutral', children, ...props }: React.HTMLAttributes<HTMLSpanElement> & { tone?: BadgeTone }) {
+  return (
+    <span className={cn('inline-flex items-center gap-2 whitespace-nowrap text-[13px] font-medium leading-5', tone === 'danger' ? 'text-danger' : tone === 'neutral' ? 'text-subtle' : 'text-ink', className)} {...props}>
+      <span aria-hidden className={cn('size-2 shrink-0 rounded-full', MARK[tone])} />{children}
+    </span>
+  );
 }

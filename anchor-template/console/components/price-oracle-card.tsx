@@ -2,13 +2,13 @@
 
 import { useEffect, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Loader2, Radar, Save } from 'lucide-react';
-import { bizGet, bizPost, ApiError } from '@/lib/api';
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
+import { bizGet, bizPost } from '@/lib/api';
 import { Badge, type BadgeTone } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Skeleton } from '@/components/ui/skeleton';
-import { dateTime } from '@/lib/format';
+import { RowsSkeleton } from '@/components/ui/skeleton';
+import { Table, TBody, TD, TH, THead, TNum, TR } from '@/components/ui/table';
+import { errorText, Field, Input, LoadError, NOTE_MIN, NoteField, Notice, Section, Select } from '@/components/ui/kit';
+import { dateTime, kindLabel, words } from '@/lib/format';
 
 // Price oracle (Reflector): READ-ONLY reference data + the guard's judgement of THIS anchor's own rate.
 // The reference never sets or replaces a price. Changing mode/thresholds needs an owner or admin, a reason and a note;
@@ -25,137 +25,87 @@ interface Oracle {
 }
 interface AuditRow { kind: string; transactionId: string; at: string; inrPerUsdc: string; referenceInrPerUsdc: string | null; deviationBps: number | null; guardStatus: string | null }
 
-const statusTone = (s: string | null | undefined): BadgeTone => (s === 'ok' ? 'success' : s === 'warn' ? 'warning' : s === 'block' ? 'danger' : 'neutral');
+const VERDICT: Record<string, { label: string; tone: BadgeTone }> = { ok: { label: 'Within range', tone: 'success' }, warn: { label: 'Differs', tone: 'warning' }, block: { label: 'Far off', tone: 'danger' } };
+const verdictOf = (s: string | null | undefined) => (s ? VERDICT[s] ?? { label: words(s), tone: 'neutral' as const } : { label: 'Not checked', tone: 'neutral' as const });
+const MODES: { key: Policy['mode']; label: string; hint: string }[] = [
+  { key: 'off', label: 'Off', hint: 'Do not compare rates.' },
+  { key: 'advisory', label: 'Record and warn', hint: 'Log every difference. Never stop an order.' },
+  { key: 'enforce', label: 'Refuse new orders', hint: 'When a fresh reference disagrees strongly, do not start the order.' },
+];
 const THRESHOLDS: { key: keyof Policy; label: string; unit: string }[] = [
-  { key: 'warnBps', label: 'Warn when rate differs by', unit: 'bps' }, { key: 'blockBps', label: 'Block new orders at', unit: 'bps' },
-  { key: 'depegWarnBps', label: 'USDC depeg warn', unit: 'bps' }, { key: 'depegBlockBps', label: 'USDC depeg block', unit: 'bps' },
-  { key: 'jumpWarnBps', label: 'One-tick jump warn', unit: 'bps' }, { key: 'staleSec', label: 'Ignore reference older than', unit: 'sec' },
+  { key: 'warnBps', label: 'Warn when rates differ by', unit: 'bps' }, { key: 'blockBps', label: 'Refuse orders at', unit: 'bps' }, { key: 'jumpWarnBps', label: 'Warn on a sudden jump of', unit: 'bps' },
+  { key: 'depegWarnBps', label: 'Warn when USDC is off $1 by', unit: 'bps' }, { key: 'depegBlockBps', label: 'Refuse when USDC is off by', unit: 'bps' }, { key: 'staleSec', label: 'Ignore a reference older than', unit: 'sec' },
 ];
 
 export function PriceOracleCard() {
   const qc = useQueryClient();
-  const { data, isLoading, error } = useQuery({ queryKey: ['price-oracle'], queryFn: () => bizGet<Oracle>('/admin/price-oracle'), refetchInterval: 30000 });
+  const { data, error, refetch } = useQuery({ queryKey: ['price-oracle'], queryFn: () => bizGet<Oracle>('/admin/price-oracle'), refetchInterval: 30000 });
   const audit = useQuery({ queryKey: ['price-audit'], queryFn: () => bizGet<{ rows: AuditRow[] }>('/admin/price-audit?limit=8') });
   const [draft, setDraft] = useState<Policy | null>(null);
   const [reason, setReason] = useState('calibration');
   const [note, setNote] = useState('');
-  const [msg, setMsg] = useState<{ tone: 'success' | 'danger'; text: string } | null>(null);
-
   useEffect(() => { if (data && !draft) setDraft(data.policy); }, [data, draft]);
 
   const save = useMutation({
     mutationFn: (p: { mode: Policy['mode']; thresholds: Partial<Policy> }) => bizPost('/admin/price-oracle/config', { mode: p.mode, thresholds: p.thresholds, reason, note }),
-    onSuccess: () => { setMsg({ tone: 'success', text: 'Saved. Takes effect immediately and is recorded in the audit log.' }); setNote(''); setDraft(null); qc.invalidateQueries({ queryKey: ['price-oracle'] }); },
-    onError: (e) => setMsg({ tone: 'danger', text: e instanceof ApiError ? e.message : 'Save failed' }),
+    onSuccess: () => { setNote(''); setDraft(null); qc.invalidateQueries({ queryKey: ['price-oracle'] }); },
   });
 
-  if (isLoading || !data || !draft) {
-    return <Card><CardContent className="p-5">{error ? <p className="text-sm text-[var(--color-danger)]">Could not load the price oracle.</p> : <Skeleton className="h-40 w-full" />}</CardContent></Card>;
-  }
+  if (!data || !draft) return <Section title="Rate check" flush>{error && !data ? <LoadError what="the rate check" retry={refetch} /> : <RowsSkeleton rows={4} />}</Section>;
 
   const { primary, reference, verdict } = data;
   const changed = JSON.stringify(draft) !== JSON.stringify(data.policy);
   const { mode, ...thresholds } = draft;
-  const cross = reference && reference.referenceNetwork !== reference.anchorNetwork;
+  const noted = note.trim().length >= NOTE_MIN;
+  const current = verdictOf(verdict?.status);
+  const edit = (p: Partial<Policy>) => { save.reset(); setDraft({ ...draft, ...p }); };
 
   return (
-    <Card>
-      <CardHeader className="pb-2">
-        <div className="flex items-center justify-between gap-3">
-          <CardTitle className="flex items-center gap-2 text-base"><Radar className="h-4 w-4" /> Price oracle (Reflector)</CardTitle>
-          <div className="flex items-center gap-2">
-            {verdict && <Badge tone={statusTone(verdict.status)}>{verdict.status}</Badge>}
-            <Badge tone={data.policy.mode === 'enforce' ? 'warning' : 'neutral'}>{data.policy.mode}</Badge>
-          </div>
-        </div>
-        <CardDescription>{data.note} The guard can only refuse to <em>start</em> a new order (in enforce mode, on a fresh reference); it never touches an order already in progress.</CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-5">
-        {!data.applicable && <p className="rounded-lg bg-surface px-3 py-2 text-sm text-subtle">This anchor&apos;s asset has no market reference (fixed-price or non-USDC asset), so the guard is not applicable.</p>}
+    <Section title="Rate check" desc="Compares your rupee rate with Reflector, a public price feed on Stellar. It never sets your price, and it never touches an order that has started." action={verdict && <Badge tone={current.tone}>{current.label}</Badge>}>
+      {!data.applicable && <Notice className="mb-5">This asset has no market price to compare with, so the check does not apply.</Notice>}
+      <dl className="grid gap-5 sm:grid-cols-3">
+        <Figure label="Your rate for 1 USDC" value={primary ? `₹${primary.inrPerUsdc}` : '—'} note={primary ? `${primary.source}${primary.stale ? ', out of date' : ''}` : data.primaryError ?? 'Unavailable'} />
+        <Figure label="Reflector reference" value={reference ? `₹${reference.inrPerUsdc}` : '—'} note={reference ? `${dateTime(reference.asOf)}${reference.referenceNetwork !== reference.anchorNetwork ? `, ${reference.referenceNetwork} data` : ''}` : `Unavailable: ${words(data.referenceUnavailable ?? 'unknown reason')}`} />
+        <Figure label="Difference" value={verdict?.deviationBps != null ? `${verdict.deviationBps} bps` : '—'} note={verdict?.depegBps != null ? `USDC is ${verdict.depegBps} bps off $1` : 'No fresh reference to compare with'} />
+      </dl>
+      {verdict?.reasons.length ? <ul className="mt-4 list-disc space-y-1 pl-5 text-sm text-subtle">{verdict.reasons.map((r) => <li key={r.code}>{r.message}</li>)}</ul> : null}
 
-        <div className="grid gap-3 sm:grid-cols-3">
-          <div className="rounded-xl border border-line p-3">
-            <p className="text-xs text-subtle">This anchor&apos;s rate (used for pricing)</p>
-            <p className="text-lg font-semibold text-ink">{primary ? `₹${primary.inrPerUsdc}` : '—'}</p>
-            <p className="text-xs text-subtle">{primary ? `${primary.source}${primary.stale ? ' · stale' : ''}` : data.primaryError ?? 'unavailable'}</p>
-          </div>
-          <div className="rounded-xl border border-line p-3">
-            <p className="text-xs text-subtle">Reference (context only){cross ? ` · ${reference!.referenceNetwork} data` : ''}</p>
-            <p className="text-lg font-semibold text-ink">{reference ? `₹${reference.inrPerUsdc}` : '—'}</p>
-            <p className="text-xs text-subtle">{reference ? `${reference.ageSeconds}s old · as of ${dateTime(reference.asOf)}` : `unavailable (${data.referenceUnavailable ?? 'unknown'})`}</p>
-          </div>
-          <div className="rounded-xl border border-line p-3">
-            <p className="text-xs text-subtle">Difference</p>
-            <p className="text-lg font-semibold text-ink">{verdict?.deviationBps != null ? `${verdict.deviationBps} bps` : '—'}</p>
-            <p className="text-xs text-subtle">{verdict?.depegBps != null ? `USDC peg offset ${verdict.depegBps} bps` : 'no verdict (reference unavailable or stale)'}</p>
-          </div>
-        </div>
-        {verdict?.reasons.length ? <ul className="space-y-1 text-sm text-subtle">{verdict.reasons.map((r) => <li key={r.code}>• {r.message}</li>)}</ul> : null}
+      <h3 className="mt-8 text-sm font-semibold">Rates locked in the last {data.summary.hours} hours</h3>
+      <p className="mt-0.5 text-sm text-subtle">{data.summary.total} orders{Object.entries(data.summary.byStatus).map(([k, v]) => `, ${v} ${k === 'warn' ? 'outside it' : verdictOf(k).label.toLowerCase()}`).join('')}{data.summary.maxDeviationBps != null && `. Largest difference ${data.summary.maxDeviationBps} bps.`}</p>
+      {audit.data?.rows.length ? (
+        <div className="mt-3 border-y border-line"><Table><THead><TR><TH>When</TH><TH>Order</TH><TH className="text-right">Your rate</TH><TH className="text-right">Reference</TH><TH className="text-right">Difference</TH><TH>Result</TH></TR></THead>
+          <TBody>{audit.data.rows.map((r) => { const v = verdictOf(r.guardStatus); return <TR key={`${r.kind}:${r.transactionId}`}><TD className="text-subtle">{dateTime(r.at)}</TD><TD>{kindLabel(r.kind)}</TD><TNum>₹{r.inrPerUsdc}</TNum><TNum>{r.referenceInrPerUsdc ? `₹${r.referenceInrPerUsdc}` : '—'}</TNum><TNum>{r.deviationBps != null ? `${r.deviationBps} bps` : '—'}</TNum><TD><Badge tone={v.tone}>{v.label}</Badge></TD></TR>; })}</TBody></Table></div>
+      ) : null}
 
-        <div>
-          <p className="mb-1.5 text-sm font-medium text-ink">Last {data.summary.hours}h of locked rates</p>
-          <div className="flex flex-wrap items-center gap-2 text-sm">
-            <span className="text-subtle">{data.summary.total} orders/quotes</span>
-            {Object.entries(data.summary.byStatus).map(([k, v]) => <Badge key={k} tone={statusTone(k)}>{k}: {v}</Badge>)}
-            {data.summary.maxDeviationBps != null && <span className="text-subtle">· max difference {data.summary.maxDeviationBps} bps</span>}
-          </div>
-          {audit.data?.rows.length ? (
-            <div className="mt-2 divide-y divide-line rounded-xl border border-line text-xs">
-              {audit.data.rows.map((r) => (
-                <div key={`${r.kind}:${r.transactionId}`} className="flex items-center justify-between gap-3 px-3 py-1.5">
-                  <span className="text-subtle">{dateTime(r.at)} · {r.kind}</span>
-                  <span className="text-ink">₹{r.inrPerUsdc}{r.referenceInrPerUsdc ? ` vs ₹${r.referenceInrPerUsdc}` : ''}</span>
-                  <span className="flex items-center gap-1.5">{r.deviationBps != null && <span className="text-subtle">{r.deviationBps} bps</span>}<Badge tone={statusTone(r.guardStatus)}>{r.guardStatus ?? 'none'}</Badge></span>
-                </div>
-              ))}
-            </div>
-          ) : null}
+      <form className="mt-8 space-y-6" onSubmit={(e) => { e.preventDefault(); if (changed && noted) save.mutate({ mode, thresholds: thresholds as Partial<Policy> }); }}>
+        <fieldset>
+          <legend className="text-sm font-semibold">When the rates disagree</legend>
+          <div className="mt-3 grid gap-2 lg:grid-cols-3">{MODES.map((m) => (
+            <label key={m.key} className={`flex cursor-pointer items-start gap-3 rounded-md border p-3.5 transition-colors ${mode === m.key ? 'border-brand-700 bg-brand-50' : 'border-line-strong hover:bg-surface'}`}>
+              <input type="radio" name="oracle-mode" value={m.key} checked={mode === m.key} onChange={() => edit({ mode: m.key })} className="mt-1 shrink-0" />
+              <span className="text-sm"><span className="font-semibold">{m.label}</span><span className="mt-0.5 block leading-snug text-subtle">{m.hint}</span></span>
+            </label>))}</div>
+        </fieldset>
+        <fieldset><legend className="mb-3 text-sm font-semibold">Thresholds</legend><div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+          {THRESHOLDS.map((t) => { const [lo, hi] = data.bounds[t.key as string] ?? [0, 0]; return (
+            <Field key={t.key} label={t.label} unit={t.unit} hint={`${lo} to ${hi}. Default ${Number(data.defaults[t.key])}.`}><Input type="number" min={lo} max={hi} value={Number(thresholds[t.key as keyof typeof thresholds])} onChange={(e) => edit({ [t.key]: Number(e.target.value) })} /></Field>); })}
+        </div><p className="mt-3 text-[13px] text-subtle">100 bps is 1%.</p></fieldset>
+        {changed && <div className="grid gap-5 sm:grid-cols-[14rem_1fr]">
+          <Field label="Reason"><Select value={reason} onChange={(e) => setReason(e.target.value)}>{data.reasons.map((r) => <option key={r} value={r}>{words(r)}</option>)}</Select></Field>
+          <NoteField value={note} onChange={setNote} label="Why are you changing this?" />
+        </div>}
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line pt-5">
+          <Button type="submit" disabled={!changed || !noted} busy={save.isPending}>Save rate check</Button>
+          {changed && <Button variant="ghost" onClick={() => { save.reset(); setDraft(data.policy); setNote(''); }}>Discard</Button>}
+          <p role="status" className={`text-sm ${save.isError ? 'text-danger' : save.isSuccess ? 'text-success' : 'text-subtle'}`}>
+            {save.isError ? errorText(save.error, 'The change was not saved.') : save.isSuccess ? 'Saved. It applies from the next order.' : !changed ? 'Change a setting to save. Owners and admins only.' : !noted ? 'Add a note of 10 or more characters to save.' : 'Applies from the next order.'}
+          </p>
         </div>
-
-        <div className="space-y-3 border-t border-line pt-4">
-          <p className="text-sm font-medium text-ink">Configuration <span className="font-normal text-subtle">(owner/admin; audited)</span></p>
-          <label className="block text-sm">
-            <span className="text-subtle">Mode</span>
-            <select value={mode} onChange={(e) => setDraft({ ...draft, mode: e.target.value as Policy['mode'] })} className="mt-1 block w-full rounded-lg border border-input bg-background px-3 py-2 text-sm sm:w-72">
-              <option value="off">off: do not consult the oracle</option>
-              <option value="advisory">advisory: record and warn only (default)</option>
-              <option value="enforce">enforce: refuse to start a new order on a fresh, strong disagreement</option>
-            </select>
-          </label>
-          <div className="grid gap-3 sm:grid-cols-3">
-            {THRESHOLDS.map((t) => {
-              const [lo, hi] = data.bounds[t.key as string] ?? [0, 0];
-              return (
-                <label key={t.key} className="block text-sm">
-                  <span className="text-subtle">{t.label}</span>
-                  <div className="mt-1 flex items-center rounded-lg border border-input bg-background px-3 focus-within:ring-2 focus-within:ring-ring">
-                    <input type="number" min={lo} max={hi} value={Number(thresholds[t.key as keyof typeof thresholds])} onChange={(e) => setDraft({ ...draft, [t.key]: Number(e.target.value) })} className="w-full bg-transparent py-2 text-sm text-ink outline-none" />
-                    <span className="text-xs text-subtle">{t.unit}</span>
-                  </div>
-                  <span className="text-[11px] text-subtle">{lo}–{hi} · default {Number(data.defaults[t.key])}</span>
-                </label>
-              );
-            })}
-          </div>
-          <div className="grid gap-3 sm:grid-cols-[14rem_1fr]">
-            <label className="block text-sm"><span className="text-subtle">Reason</span>
-              <select value={reason} onChange={(e) => setReason(e.target.value)} className="mt-1 block w-full rounded-lg border border-input bg-background px-3 py-2 text-sm">
-                {data.reasons.map((r) => <option key={r} value={r}>{r.replace(/_/g, ' ')}</option>)}
-              </select>
-            </label>
-            <label className="block text-sm"><span className="text-subtle">Note (required, 10+ characters)</span>
-              <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Why this change is being made" className="mt-1 block w-full rounded-lg border border-input bg-background px-3 py-2 text-sm" />
-            </label>
-          </div>
-          {msg && <p className={`rounded-lg px-3 py-2 text-sm ${msg.tone === 'success' ? 'bg-[var(--color-success-bg)] text-[var(--color-success)]' : 'bg-[var(--color-danger-bg)] text-[var(--color-danger)]'}`}>{msg.text}</p>}
-          <div className="flex items-center gap-2">
-            <Button variant="brand" size="sm" disabled={!changed || note.trim().length < 10 || save.isPending} onClick={() => save.mutate({ mode, thresholds: thresholds as Partial<Policy> })}>
-              {save.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />} Save configuration
-            </Button>
-            {changed && <Button variant="ghost" size="sm" onClick={() => { setDraft(data.policy); setMsg(null); }}>Reset</Button>}
-          </div>
-        </div>
-      </CardContent>
-    </Card>
+      </form>
+    </Section>
   );
 }
+
+const Figure = ({ label, value, note }: { label: string; value: string; note: string }) => (
+  <div><dt className="text-sm text-subtle">{label}</dt><dd><span className="mt-0.5 block text-xl font-semibold tabular-nums tracking-[-0.015em]">{value}</span><span className="mt-0.5 block text-[13px] text-subtle">{note}</span></dd></div>
+);

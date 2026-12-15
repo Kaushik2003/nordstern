@@ -2,129 +2,75 @@
 
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Plus, RotateCcw, Trash2, Copy, Check, KeyRound, Loader2, X } from 'lucide-react';
-import { bizGet, bizPost, bizDelete, ApiError } from '@/lib/api';
-import { Card, CardContent } from '@/components/ui/card';
-import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
-import { Skeleton } from '@/components/ui/skeleton';
-import { Table, THead, TBody, TR, TH, TD } from '@/components/ui/table';
+import { Check, Copy, Plus } from 'lucide-react';
+import { bizGet, bizPost, bizDelete } from '@/lib/api';
 import { dateTime } from '@/lib/format';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { RowsSkeleton } from '@/components/ui/skeleton';
+import { Table, TBody, TD, TH, THead, TR } from '@/components/ui/table';
+import { ConfirmButton, Dialog, DialogActions, Empty, errorText, Field, Input, LoadError, Mono, Notice, PageHeader, Section } from '@/components/ui/kit';
 
 interface Key { id: string; name: string; masked: string; scopes: string[]; live: boolean; created: number; lastUsed: number | null }
 
 export default function ApiKeysPage() {
   const qc = useQueryClient();
-  const { data, isLoading } = useQuery({ queryKey: ['keys'], queryFn: () => bizGet<{ keys: Key[] }>('/admin/developer/keys') });
-  const [reveal, setReveal] = useState<{ secret: string; label: string } | null>(null);
+  const refresh = () => qc.invalidateQueries({ queryKey: ['keys'] });
+  const { data, isLoading, error, refetch } = useQuery({ queryKey: ['keys'], queryFn: () => bizGet<{ keys: Key[] }>('/admin/developer/keys') });
+  const [secret, setSecret] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
-
-  const del = useMutation({
-    mutationFn: (id: string) => bizDelete(`/admin/developer/keys/${id}`),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['keys'] }),
-  });
-  const roll = useMutation({
-    mutationFn: (id: string) => bizPost<{ secret: string }>(`/admin/developer/keys/${id}/roll`),
-    onSuccess: (r) => { setReveal({ secret: r.secret, label: 'Rotated key' }); qc.invalidateQueries({ queryKey: ['keys'] }); },
-  });
+  const del = useMutation({ mutationFn: (id: string) => bizDelete(`/admin/developer/keys/${id}`), onSuccess: refresh });
+  const roll = useMutation({ mutationFn: (id: string) => bizPost<{ secret: string }>(`/admin/developer/keys/${id}/roll`), onSuccess: (r) => { setSecret(r.secret); refresh(); } });
 
   return (
-    <div className="space-y-5">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-ink">API keys</h1>
-          <p className="text-sm text-subtle">Keys for programmatic access. The full secret is shown only once, at creation.</p>
-        </div>
-        <Button variant="brand" size="sm" onClick={() => setCreating(true)}><Plus className="h-4 w-4" /> New key</Button>
-      </div>
-
-      <Card>
-        <CardContent className="p-0">
-          {isLoading ? (
-            <div className="space-y-2 p-4">{[0,1,2].map(i => <Skeleton key={i} className="h-10 w-full" />)}</div>
-          ) : !data?.keys.length ? (
-            <p className="p-8 text-center text-sm text-subtle">No API keys yet. Create one to integrate with the anchor programmatically.</p>
-          ) : (
-            <div className="overflow-x-auto">
-              <Table>
-                <THead><TR className="border-line"><TH className="pl-4">Name</TH><TH>Key</TH><TH>Env</TH><TH>Last used</TH><TH></TH></TR></THead>
-                <TBody>
-                  {data.keys.map((k) => (
-                    <TR key={k.id}>
-                      <TD className="pl-4"><span className="inline-flex items-center gap-2"><KeyRound className="h-3.5 w-3.5 text-subtle" />{k.name}</span></TD>
-                      <TD className="font-mono text-xs text-subtle">{k.masked}</TD>
-                      <TD><Badge tone={k.live ? 'success' : 'neutral'}>{k.live ? 'Live' : 'Test'}</Badge></TD>
-                      <TD className="text-subtle">{k.lastUsed ? dateTime(new Date(k.lastUsed).toISOString()) : '—'}</TD>
-                      <TD>
-                        <div className="flex justify-end gap-1">
-                          <Button variant="ghost" size="sm" disabled={roll.isPending} onClick={() => { if (confirm('Rotate this key? The old secret stops working immediately.')) roll.mutate(k.id); }}><RotateCcw className="h-3.5 w-3.5" /></Button>
-                          <Button variant="ghost" size="sm" onClick={() => { if (confirm('Delete this key permanently?')) del.mutate(k.id); }}><Trash2 className="h-3.5 w-3.5 text-[var(--color-danger)]" /></Button>
-                        </div>
-                      </TD>
-                    </TR>
-                  ))}
-                </TBody>
-              </Table>
-            </div>
-          )}
-        </CardContent>
-      </Card>
-
-      {creating && <CreateDialog onClose={() => setCreating(false)} onCreated={(secret) => { setCreating(false); setReveal({ secret, label: 'New key' }); qc.invalidateQueries({ queryKey: ['keys'] }); }} />}
-      {reveal && <RevealDialog secret={reveal.secret} label={reveal.label} onClose={() => setReveal(null)} />}
-    </div>
+    <>
+      <PageHeader title="API keys" desc="Keys for your own software. The anchor does not accept them on any endpoint yet, so create one only to prepare an integration.">
+        <Button onClick={() => setCreating(true)}><Plus className="size-4" />Create key</Button>
+      </PageHeader>
+      {(del.error ?? roll.error) && <Notice tone="danger" className="mb-5">{errorText(del.error ?? roll.error, 'That did not go through. The key was not changed.')}</Notice>}
+      <Section flush>
+        {isLoading ? <RowsSkeleton rows={3} /> : error && !data ? <LoadError what="your keys" retry={refetch} /> : !data?.keys.length ? <Empty title="No keys yet">Create one and store it somewhere safe. It is shown once.</Empty> : (
+          <Table><THead><TR><TH>Name</TH><TH>Key</TH><TH>Type</TH><TH>Created</TH><TH>Last replaced</TH><TH><span className="sr-only">Actions</span></TH></TR></THead>
+            <TBody>{data.keys.map((k) => (
+              <TR key={k.id}><TD className="font-medium">{k.name}</TD><TD><Mono className="text-subtle">{k.masked.replace(/•+/, '…')}</Mono></TD><TD><Badge tone={k.live ? 'warning' : 'neutral'}>{k.live ? 'Live' : 'Test'}</Badge></TD>
+                <TD className="text-subtle">{dateTime(new Date(k.created).toISOString())}</TD><TD className="text-subtle">{k.lastUsed ? dateTime(new Date(k.lastUsed).toISOString()) : 'Never'}</TD>
+                <TD><div className="flex justify-end gap-1">
+                  <ConfirmButton variant="ghost" size="sm" busy={roll.isPending && roll.variables === k.id} title={`Replace ${k.name}?`} confirm="Replace key" onConfirm={() => roll.mutate(k.id)} body="You get a new key, and the old one stops working straight away.">Replace</ConfirmButton>
+                  <ConfirmButton variant="ghost" size="sm" confirmVariant="destructive" busy={del.isPending && del.variables === k.id} title={`Delete ${k.name}?`} confirm="Delete key" onConfirm={() => del.mutate(k.id)} body="Anything using this key stops working. This cannot be undone.">Delete</ConfirmButton>
+                </div></TD></TR>))}</TBody></Table>)}
+      </Section>
+      {creating && <CreateDialog onClose={() => setCreating(false)} onCreated={(s) => { setCreating(false); setSecret(s); refresh(); }} />}
+      {secret && <SecretDialog secret={secret} onClose={() => setSecret(null)} />}
+    </>
   );
 }
 
 function CreateDialog({ onClose, onCreated }: { onClose: () => void; onCreated: (secret: string) => void }) {
   const [name, setName] = useState('');
   const [live, setLive] = useState(false);
-  const create = useMutation({
-    mutationFn: () => bizPost<{ secret: string }>('/admin/developer/keys', { name, live }),
-    onSuccess: (r) => onCreated(r.secret),
-  });
+  const create = useMutation({ mutationFn: () => bizPost<{ secret: string }>('/admin/developer/keys', { name, live }), onSuccess: (r) => onCreated(r.secret) });
   return (
-    <Modal onClose={onClose} title="Create API key">
-      <label className="block text-sm">
-        <span className="font-medium text-ink">Name</span>
-        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Backend integration" className="mt-1 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm text-ink outline-none focus:ring-2 focus:ring-ring" />
-      </label>
-      <label className="mt-3 flex items-center gap-2 text-sm">
-        <input type="checkbox" checked={live} onChange={(e) => setLive(e.target.checked)} />
-        <span className="text-ink">Live key <span className="text-subtle">(moves real value — leave off for testing)</span></span>
-      </label>
-      {create.isError && <p className="mt-2 text-sm text-[var(--color-danger)]">{create.error instanceof ApiError ? create.error.message : 'Failed'}</p>}
-      <div className="mt-4 flex justify-end gap-2">
-        <Button variant="outline" size="sm" onClick={onClose}>Cancel</Button>
-        <Button variant="brand" size="sm" disabled={!name || create.isPending} onClick={() => create.mutate()}>{create.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : null} Create</Button>
-      </div>
-    </Modal>
+    <Dialog title="Create an API key" onClose={onClose}>
+      <form onSubmit={(e) => { e.preventDefault(); create.mutate(); }} className="space-y-4">
+        <Field label="Name" hint="Say what will use it, so you know what breaks if you delete it."><Input required autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Accounting export" /></Field>
+        <label className="flex gap-3 text-sm"><input type="checkbox" checked={live} onChange={(e) => setLive(e.target.checked)} className="mt-0.5 size-4 shrink-0" /><span><span className="font-medium">Live key</span><span className="block text-subtle">Meant for real money. Leave this off while you test.</span></span></label>
+        {create.isError && <Notice tone="danger">{errorText(create.error, 'The key was not created.')}</Notice>}
+        <DialogActions><Button variant="outline" onClick={onClose}>Cancel</Button><Button type="submit" disabled={!name.trim()} busy={create.isPending}>Create key</Button></DialogActions>
+      </form>
+    </Dialog>
   );
 }
 
-function RevealDialog({ secret, label, onClose }: { secret: string; label: string; onClose: () => void }) {
+function SecretDialog({ secret, onClose }: { secret: string; onClose: () => void }) {
   const [copied, setCopied] = useState(false);
   return (
-    <Modal onClose={onClose} title={`${label} — copy it now`}>
-      <p className="text-sm text-subtle">This secret is shown only once. Store it securely; you cannot retrieve it again.</p>
-      <div className="mt-3 flex items-center gap-2 rounded-lg border border-line bg-surface p-3">
-        <code className="min-w-0 flex-1 break-all font-mono text-xs text-ink">{secret}</code>
-        <Button variant="outline" size="sm" onClick={() => { navigator.clipboard?.writeText(secret); setCopied(true); }}>
-          {copied ? <Check className="h-4 w-4 text-[var(--color-success)]" /> : <Copy className="h-4 w-4" />}
-        </Button>
+    <Dialog title="Copy your key now" onClose={onClose}>
+      <p className="text-[15px] leading-relaxed text-subtle">This is the only time it is shown. If you lose it, replace the key.</p>
+      <div className="mt-4 flex items-center gap-3 rounded-md bg-surface p-3.5">
+        <code className="min-w-0 flex-1 break-all text-[13px]">{secret}</code>
+        <Button variant="outline" size="sm" onClick={() => navigator.clipboard?.writeText(secret).then(() => setCopied(true))}>{copied ? <Check className="size-4" /> : <Copy className="size-4" />}{copied ? 'Copied' : 'Copy'}</Button>
       </div>
-      <div className="mt-4 flex justify-end"><Button variant="brand" size="sm" onClick={onClose}>Done</Button></div>
-    </Modal>
-  );
-}
-
-function Modal({ title, children, onClose }: { title: string; children: React.ReactNode; onClose: () => void }) {
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4" onClick={onClose}>
-      <div className="w-full max-w-md rounded-xl border border-line bg-canvas p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
-        <div className="mb-3 flex items-center justify-between"><h2 className="text-base font-semibold text-ink">{title}</h2><button onClick={onClose} className="rounded-md p-1 text-subtle hover:bg-surface"><X className="h-4 w-4" /></button></div>
-        {children}
-      </div>
-    </div>
+      <DialogActions><Button onClick={onClose}>I have saved it</Button></DialogActions>
+    </Dialog>
   );
 }

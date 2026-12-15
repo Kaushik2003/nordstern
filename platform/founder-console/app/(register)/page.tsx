@@ -1,242 +1,114 @@
 'use client';
 
-import { useState } from 'react';
-import { useForm, FormProvider, type Resolver } from 'react-hook-form';
-import { zodResolver } from '@hookform/resolvers/zod';
-import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
-import { onboardingSchema, OnboardingFormState } from '@/lib/validations/onboarding';
-import { LIVE_COUNTRY, LIVE_FIAT } from '@/lib/onboarding/availability';
-import { SidebarSteps } from '@/components/onboarding/SidebarSteps';
-import { TrustStrip } from '@/components/onboarding/TrustStrip';
-import { ConfirmSubmitModal } from '@/components/onboarding/ConfirmSubmitModal';
-import { FounderProfile } from '@/components/onboarding/steps/FounderProfile';
-import { BusinessProfile } from '@/components/onboarding/steps/BusinessProfile';
-import { ProductRails } from '@/components/onboarding/steps/ProductRails';
-import { ReviewSubmit } from '@/components/onboarding/steps/ReviewSubmit';
-import { Button } from '@nordstern/shared-ui';
-import { ChevronLeft, CheckCircle2, AlertCircle } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
+import { FormProvider, useForm, type FieldPath } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
+import { Button, buttonVariants, cn, errorText, Notice } from '@nordstern/shared-ui';
+import { Check } from 'lucide-react';
+import { recheckAsTyped } from '@/lib/validations/recheck';
+import { onboardingSchema, type OnboardingFormValues } from '@/lib/validations/onboarding';
+import { LIVE_COUNTRY, LIVE_FIAT } from '@/lib/onboarding/availability';
+import { BusinessStep } from '@/components/register/business-step';
+import { ProductStep } from '@/components/register/product-step';
+import { ReviewStep } from '@/components/register/review-step';
 
+const STEPS = [
+  { title: 'Your business', desc: 'Who is applying, and the company that will run the anchor.' },
+  { title: 'Your anchor', desc: 'How customers will pay, and the order sizes and fees you expect. These are plans for our review. You set the real limits when you launch.' },
+  { title: 'Review and send', desc: 'Check the details. You cannot edit the application after you send it.' },
+];
+const FIELDS: FieldPath<OnboardingFormValues>[][] = [['companyProfile'], ['product'], []];
+
+// Public application form. It asks only for what is stored and reviewed, and never for keys:
+// payment credentials are collected after approval, on the invitation page.
 export default function RegisterWizard() {
-  const [currentStep, setCurrentStep] = useState(1);
-  const [furthestStep, setFurthestStep] = useState(1);
-  const [isSubmitted, setIsSubmitted] = useState(false);
-  const [confirmOpen, setConfirmOpen] = useState(false);
-  const [submitError, setSubmitError] = useState<string | null>(null);
-  // Set by BusinessProfile's live check — blocks advancing past step 1 with a taken email.
+  const [step, setStep] = useState(0);
+  const [furthest, setFurthest] = useState(0);
+  const [sentTo, setSentTo] = useState<string | null>(null);
+  const [error, setError] = useState('');
+  // Set by the live check in step 1. Blocks moving on with an email that already has an account.
   const [emailTaken, setEmailTaken] = useState(false);
-  const reduceMotion = useReducedMotion();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const first = useRef(true);
 
-  // `_display.*` fields are presentation-only and live outside `onboardingSchema`,
-  // so the resolver never sees them — hence the cast. See `DecorativeProfile`.
-  const methods = useForm<OnboardingFormState>({
-    resolver: zodResolver(onboardingSchema) as Resolver<OnboardingFormState>,
+  const form = useForm<OnboardingFormValues>({
+    resolver: zodResolver(onboardingSchema),
     mode: 'onTouched',
     defaultValues: {
-      companyProfile: {
-        country: LIVE_COUNTRY,
-        targetMarkets: [LIVE_COUNTRY],
-        supportedFiat: LIVE_FIAT,
-      },
-      product: {
-        mode: 'test',
-        supportedRails: [],
-      },
+      companyProfile: { legalEntityName: '', contactPerson: '', businessEmail: '', country: LIVE_COUNTRY, targetMarkets: [LIVE_COUNTRY], supportedFiat: LIVE_FIAT, corporateWebsiteUrl: '', businessRegistrationStatus: '', companyRegistrationNumber: '' },
+      product: { mode: 'test', supportedRails: [], minTransactionBound: '', maxTransactionBound: '' },
     },
   });
 
-  const { trigger, handleSubmit, getValues, formState: { isSubmitting } } = methods;
+  // Each step is a new page to a screen reader: start at its heading.
+  useEffect(() => { if (first.current) { first.current = false; return; } heading.current?.focus(); window.scrollTo({ top: 0 }); }, [step, sentTo]);
 
-  const validateAndProceed = async () => {
-    let fieldsToValidate: string[] = [];
-
-    switch (currentStep) {
-      case 1: fieldsToValidate = ['companyProfile.contactPerson', 'companyProfile.businessEmail']; break;
-      case 2: fieldsToValidate = ['companyProfile']; break;
-      case 3: fieldsToValidate = ['product']; break;
+  const go = useCallback((n: number) => { setError(''); setStep(n); setFurthest((f) => Math.max(f, n)); }, []);
+  async function next() {
+    const ok = await form.trigger(FIELDS[step], { shouldFocus: true });
+    if (!ok) {
+      const group = FIELDS[step][0];
+      recheckAsTyped(form, Object.keys(form.getValues(group) as object).map((k) => `${group}.${k}` as FieldPath<OnboardingFormValues>));
     }
-
-    const isValid = await trigger(fieldsToValidate as any);
-
-    // Don't let the founder proceed past step 1 with an email that's already in use.
-    if (currentStep === 1 && emailTaken) return;
-
-    if (isValid && currentStep < 4) {
-      const nextStep = currentStep + 1;
-      setCurrentStep(nextStep);
-      if (nextStep > furthestStep) setFurthestStep(nextStep);
-    }
-  };
-
-  // Step 3's button opens the confirmation dialog rather than submitting directly.
-  // The dialog is the only path into `onSubmit`.
-  const openConfirm = async () => {
-    setSubmitError(null);
-    if (await trigger()) setConfirmOpen(true);
-  };
-
-  const onSubmit = async (data: OnboardingFormState) => {
-    try {
-      // Whitelist what goes on the wire. zod already strips `_display`, but naming the
-      // two real sections means a future schema edit can't quietly widen the payload.
-      const payload = { companyProfile: data.companyProfile, product: data.product };
-      const res = await fetch('/api/v1/applications', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({ error: 'Submission failed' }));
-        throw new Error(err.error || 'Submission failed');
-      }
-      setConfirmOpen(false);
-      setIsSubmitted(true);
-    } catch (error) {
-      setConfirmOpen(false);
-      setSubmitError(error instanceof Error ? error.message : 'Submission failed. Please try again.');
-    }
-  };
-
-  const handleStepClick = (step: number) => {
-    // Only allow navigating to a step if we've already reached it
-    if (step <= furthestStep) {
-      setCurrentStep(step);
-    }
-  };
-
-  const confirmSummary = () => {
-    const v = getValues();
-    return [
-      { label: 'Business', value: v.companyProfile?.legalEntityName || '—' },
-      { label: 'Contact email', value: v.companyProfile?.businessEmail || '—' },
-      { label: 'Country', value: v.companyProfile?.country || '—' },
-      { label: 'Launch mode', value: v.product?.mode === 'test' ? 'Test Mode (sandbox)' : '—' },
-      { label: 'Payment rails', value: v.product?.supportedRails?.join(', ') || '—' },
-    ];
-  };
-
-  if (isSubmitted) {
-    return (
-      <div className="flex-1 flex items-center justify-center p-6 bg-canvas w-full h-screen">
-        <motion.div
-          initial={reduceMotion ? { opacity: 0 } : { opacity: 0, y: 12, scale: 0.98 }}
-          animate={{ opacity: 1, y: 0, scale: 1 }}
-          transition={reduceMotion ? { duration: 0 } : { type: 'spring', stiffness: 260, damping: 26 }}
-          className="max-w-md w-full text-center p-12 border border-line shadow-sm rounded-2xl bg-canvas"
-        >
-          <div className="flex justify-center mb-8">
-            <motion.div
-              initial={reduceMotion ? false : { scale: 0, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              transition={{ delay: 0.1, type: 'spring', stiffness: 400, damping: 18 }}
-            >
-              <CheckCircle2 className="h-20 w-20 text-brand" />
-            </motion.div>
-          </div>
-          <h2 className="text-3xl font-bold mb-3 text-ink">Application submitted</h2>
-          <p className="text-base text-subtle mb-10 leading-relaxed">
-            A person on our team reviews every application. We&apos;ll email your primary contact with a
-            one-time invitation link once yours is approved — usually within two business days.
-          </p>
-          <Button asChild className="w-full bg-brand text-white hover:bg-brand-600 rounded-lg h-12 text-base font-medium">
-            <Link href="/login">Return to login</Link>
-          </Button>
-        </motion.div>
-      </div>
-    );
+    if (ok && !(step === 0 && emailTaken)) go(step + 1);
   }
 
+  const send = form.handleSubmit(async ({ companyProfile, product }) => {
+    setError('');
+    try {
+      const res = await fetch('/api/v1/applications', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ companyProfile, product }) });
+      if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || 'We could not send your application. Nothing was lost, so try again.');
+      setSentTo(companyProfile.businessEmail);
+    } catch (e) { setError(errorText(e, 'We could not send your application. Try again.')); }
+  }, (errors) => go(errors.companyProfile ? 0 : 1));
+
+  if (sentTo) return (
+    <main className="mx-auto max-w-[560px] px-5 py-20">
+      <span aria-hidden className="mb-6 grid size-11 place-items-center rounded-full bg-success-bg text-success"><Check className="size-5" /></span>
+      <h1 ref={heading} tabIndex={-1} className="text-3xl font-semibold tracking-[-0.025em] outline-none">We have your application</h1>
+      <p className="mt-3 text-base leading-relaxed text-subtle">A person on our team reads every application. If it is approved, we will email <span className="break-words font-medium text-ink">{sentTo}</span> a link to launch your anchor. The link works once and expires after 7 days.</p>
+      <p className="mt-3 text-base leading-relaxed text-subtle">To launch, you will need a support email address and Razorpay test keys.</p>
+      <Link href="/login" className={buttonVariants({ variant: 'outline', className: 'mt-8' })}>Go to sign in</Link>
+    </main>
+  );
+
+  const last = step === STEPS.length - 1;
   return (
-    <>
-      <SidebarSteps
-        currentStep={currentStep}
-        furthestStep={furthestStep}
-        onStepClick={handleStepClick}
-      />
+    <main className="mx-auto grid max-w-[1040px] gap-x-16 px-5 py-8 lg:grid-cols-[220px_minmax(0,1fr)] lg:py-14">
+      <nav aria-label="Application steps" className="mb-8 lg:mb-0">
+        <p className="mb-2 text-sm text-subtle lg:hidden">Step {step + 1} of {STEPS.length}</p>
+        <ol className="steps lg:sticky lg:top-10 lg:grid lg:gap-0 lg:[&>li]:pb-0">
+          {STEPS.map((s, i) => {
+            const on = i === step;
+            return (
+              <li key={s.title} data-done={(i < furthest && !on) || undefined} aria-current={on ? 'step' : undefined} className="lg:pb-7">
+                <button type="button" disabled={i > furthest} aria-label={s.title} onClick={() => go(i)} className="block w-full !min-h-0 text-left text-sm enabled:hover:text-ink max-lg:h-5"><span className="hidden pb-7 lg:block">{s.title}</span></button>
+              </li>
+            );
+          })}
+        </ol>
+      </nav>
 
-      <div className="flex-1 flex flex-col h-screen overflow-y-auto bg-canvas relative">
-
-        <div className="w-full max-w-5xl mx-auto px-8 py-16 lg:px-14 flex flex-col min-h-full">
-
-          {/* Form Container */}
-          <div className="flex-1 flex flex-col">
-            <FormProvider {...methods}>
-              {/* Submission is driven explicitly by the confirmation dialog — a stray
-                  Enter keypress inside a field must not bypass it. */}
-              <form onSubmit={(e) => e.preventDefault()} className="h-full flex flex-col">
-
-                {/* Step Content Rendering. react-hook-form keeps values across unmount,
-                    so `mode="wait"` is safe — nothing is lost between steps. */}
-                <div className="flex-1">
-                  <AnimatePresence mode="wait" initial={false}>
-                    <motion.div
-                      key={currentStep}
-                      initial={reduceMotion ? { opacity: 0 } : { opacity: 0, y: 8 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={reduceMotion ? { opacity: 0 } : { opacity: 0, y: -8 }}
-                      transition={{ duration: reduceMotion ? 0 : 0.28, ease: [0.22, 1, 0.36, 1] }}
-                    >
-                      {currentStep === 1 && <FounderProfile onEmailTakenChange={setEmailTaken} />}
-                      {currentStep === 2 && <BusinessProfile />}
-                      {currentStep === 3 && <ProductRails />}
-                      {currentStep === 4 && <ReviewSubmit onEditStep={(step) => setCurrentStep(step)} />}
-                    </motion.div>
-                  </AnimatePresence>
-                </div>
-
-                <AnimatePresence>
-                  {submitError && (
-                    <motion.p
-                      initial={{ opacity: 0, height: 0 }}
-                      animate={{ opacity: 1, height: 'auto' }}
-                      exit={{ opacity: 0, height: 0 }}
-                      className="mt-8 flex items-center gap-2 rounded-mock border border-destructive/30 bg-destructive-50 px-4 py-3 text-sm text-destructive"
-                    >
-                      <AlertCircle className="h-4 w-4 shrink-0" /> {submitError}
-                    </motion.p>
-                  )}
-                </AnimatePresence>
-
-                {/* Progress + Back/Continue row — dots sit right above the action buttons */}
-                <div className="mt-20 pt-10 border-t border-line pb-10 flex flex-col items-center gap-8">
-                  
-                  <div className="flex w-full max-w-sm items-center gap-4">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      disabled={currentStep === 1}
-                      onClick={() => currentStep > 1 && setCurrentStep(prev => prev - 1)}
-                      className="h-12 flex-1 rounded-pill border-line text-base font-semibold text-ink hover:bg-surface disabled:opacity-40"
-                    >
-                      <ChevronLeft className="mr-1.5 h-4 w-4" /> Back
-                    </Button>
-                    <Button
-                      type="button"
-                      onClick={currentStep < 4 ? validateAndProceed : openConfirm}
-                      disabled={isSubmitting}
-                      className="h-12 flex-2 rounded-pill bg-brand text-base font-semibold text-ink hover:bg-brand-600 transition-colors"
-                    >
-                      {currentStep < 4 ? 'Continue' : 'Review & submit'}
-                    </Button>
-                  </div>
-                </div>
-
-              </form>
-            </FormProvider>
-
-            <TrustStrip />
-          </div>
-
-        </div>
+      <div className="max-w-[640px]">
+        <h1 ref={heading} tabIndex={-1} className="text-3xl font-semibold tracking-[-0.025em] outline-none">{STEPS[step].title}</h1>
+        <p className="mt-2 text-base leading-relaxed text-subtle">{STEPS[step].desc}</p>
+        <FormProvider {...form}>
+          {/* Enter moves to the next step but never sends the application. */}
+          <form noValidate className="mt-9" onSubmit={(e) => { e.preventDefault(); if (!last) void next(); }}>
+            {step === 0 && <BusinessStep onEmailTakenChange={setEmailTaken} />}
+            {step === 1 && <ProductStep />}
+            {last && <ReviewStep onEdit={go} />}
+            {error && <Notice tone="danger" className="mt-8">{error}</Notice>}
+            <div className="mt-10 flex flex-wrap items-center gap-3 border-t border-line pt-6">
+              {last
+                ? <Button type="button" key="send" className="h-11 px-6 text-[15px]" busy={form.formState.isSubmitting} onClick={() => void send()}>Send application</Button>
+                : <Button type="submit" key="next" className="h-11 px-6 text-[15px]">Continue</Button>}
+              {step > 0 && <Button variant="ghost" className="h-11" onClick={() => go(step - 1)}>Back</Button>}
+            </div>
+          </form>
+        </FormProvider>
       </div>
-
-      <ConfirmSubmitModal
-        open={confirmOpen}
-        submitting={isSubmitting}
-        summary={confirmOpen ? confirmSummary() : []}
-        onCancel={() => setConfirmOpen(false)}
-        onConfirm={handleSubmit(onSubmit)}
-      />
-    </>
+    </main>
   );
 }

@@ -1,0 +1,79 @@
+---
+title: International QR payments (testnet)
+description: Pay a foreign QR code with USDC from a classic Stellar wallet through Gaian, as a capability separate from the INR anchor flow. Integration, corridors, security model, limitations and failure recovery.
+---
+
+import { Callout } from 'fumadocs-ui/components/callout';
+
+<Callout type="warn" title="Testnet only, separate from the INR anchor flow">
+  This capability is fenced to **Stellar testnet** and the provider's **sandbox**. There is no flag that enables mainnet or the production host; going live is a separate, reviewed change. It shares no tables, states or code path with SEP-24 deposits and withdrawals. It is off unless `QRPAY_ENABLED=true`.
+</Callout>
+
+## What it is
+A customer scans a local payment QR code (VietQR, PIX, …), sees the exact USDC amount, fees, recipient and a payment window, approves **one** USDC payment in their **classic (G…) wallet**, and the provider ([Gaian](https://developer.gaian.network)) pays the recipient in local currency. NordStern never holds the customer's key or funds. It brokers quote, order, validation and reconciliation.
+
+```
+customer app / SDK ──► business-server (/customer/pay/*) ──► QrPayProvider (Gaian sandbox, server-side HMAC)
+        │ wallet signs                │  Postgres: qr_payers, qr_payments, qr_payment_events
+        ▼                             │  reconcile worker (leases; polling; webhooks optional)
+   Stellar testnet (Horizon) ◄────────┘  operator console: /qr-payments (monitoring, audited review)
+```
+
+## Corridors
+| Country | Currency | Scheme | Status in this build |
+|---|---|---|---|
+| Vietnam | VND | VietQR | **Verified end to end** (browser to sandbox settlement) |
+| Philippines, Brazil, Argentina, Peru, Thailand, Indonesia, Colombia | PHP, BRL, ARS, PEN, THB, IDR, COP | QR Ph, PIX, Transfers 3.0, Yape/Plin, PromptPay, QRIS, Bre-B | Listed by the provider; **not exercised** here, shown with a warning |
+
+India is not a provider corridor. A customer cannot pay a QR in the country of their own nationality (the provider answers `ERR_COUNTRY_BLOCKED`).
+
+## Lifecycle
+`order_requested` → `awaiting_payment` → `submitting` → `submitted` → `onchain_confirmed` → `verifying` → `processing` → `completed`.
+Side exits: `order_unknown` (ambiguous creation), `submit_unknown` (ambiguous submission), `failed_unpaid`, `expired_unpaid`, `rejected` (nothing left the wallet), `needs_review` → `resolved` (funds left the wallet but did not settle; an operator decides).
+
+1. **Quote + order.** One claim row per `(customer, quote)` is written **before** the provider call. The order inherits the quote's expiry. The window is whatever the provider's `expiresAt` says (about 180 s observed, not a constant); an order with less than `QRPAY_MIN_SIGNING_SEC` (45 s) left is refused.
+2. **Sign.** The server hands the wallet the provider's unsigned transaction only while the window is open. The app and the SDK re-validate it independently first.
+3. **Submit.** The signed transaction is re-validated (same body hash, valid payer signature), its hash is persisted, and only then sent to Horizon.
+4. **Confirm.** The reconciler checks the **ledger** for exactly the expected payment before asking the provider to verify.
+5. **Verify and settle.** `verify` once, then poll the order until `completed`.
+
+## Security model
+- **Credentials and HMAC stay on the server.** The provider key pair comes from the environment (never the repo, DB, browser or API responses); every error and log line is scrubbed of keys, signatures and KYC data. The browser and the SDK only ever talk to the anchor's customer API.
+- **Provider XDR is hostile input.** Exact source (the paying wallet), one USDC payment with the **pinned issuer**, exact deposit address (optionally an allowlist), exact 7-decimal amount, exact text memo, fee cap, time bounds no later than the provider's `expiresAt`, enough time left, no signatures. Checked in the server, again in the customer app and the SDK (a generated copy of the same validator, drift-checked in CI), on the signed XDR before submission, and against the ledger before verification.
+- **Customer isolation.** Every route resolves the customer from the session; payments, orders and wallets are only visible to their owner. The paying wallet must be one of the customer's own proven classic wallets.
+- **Operator review** needs an owner/admin, a coded reason and a note, and is written to the hash-chained audit log.
+- **No mainnet by construction.** `assertTestnetOnly` refuses a non-testnet Horizon/passphrase, any USDC issuer other than Circle's testnet issuer, and any provider host other than the sandbox.
+
+## Failure recovery (what the system does, and what it never does)
+| Situation | Behaviour |
+|---|---|
+| Order creation times out / 5xx / lost response | **Never retried.** State `order_unknown`; recovered by *reading* the provider's order list (all pages): same user, rounded expiry = rounded quote expiry, exact fiat amount and currency, created after our claim, not already attributed. One match is adopted for tracking (it is **not payable**: we hold no transaction for it); several matches → operator review; none → *not* concluded until the quote expired **plus 60 s grace** and **three complete scans 30 s apart**; unreadable or incomplete lists never conclude; after 30 minutes a human decides. |
+| `409` "already submitted for this quote" | Treated as "the order exists": same read-only recovery. |
+| `429`, or our own budget refusing a call | Not executed. The customer sees the retry delay; a local limiter stays under the provider's 4 orders/minute (3), inside the per-customer lock, so it holds across several server instances. Every provider call (customer routes **and** the reconciler) first takes from a **shared Postgres allowance per API credential** (reads 50/min, writes 30/min by default, under the 5,000/h production-key budget); instances sharing a credential and a database share it, and `QRPAY_CREDENTIAL_SHARERS` divides it between separate databases that share one credential. A refused call is never sent; reads and writes have separate allowances so polling cannot starve a payment. |
+| Submission outcome unknown | Resolved by looking the **hash** up on Horizon; the signed transaction is never resubmitted. If it is absent after the order expiry plus 30 s it can never land (time bounds) and the payment fails unpaid. |
+| Ledger shows a different/late payment | `needs_review`; the provider is **not** asked to verify (a failed verify is terminal there). |
+| Provider fails after the funds left the wallet | `needs_review`. The customer is told plainly that funds sent incorrectly **may not be recoverable** and that no refund is promised. The provider has no refund API and none was observed for wrong-memo or underpaid payments in the sandbox. |
+| Webhooks never arrive | Irrelevant: the worker (every 5 s) and the customer's refresh poll the provider and the ledger. |
+| Server restart, several instances | State lives only in Postgres. Each reconcile pass leases rows (`FOR UPDATE SKIP LOCKED`), and every transition is a conditional UPDATE, so a crashed worker's lease expires and nothing is double-verified or double-submitted. |
+
+## Limitations and unverified behaviour
+- Testnet and sandbox only. Sandbox **identity check is direct, with test data**; the provider's hosted check and reuse of NordStern's own KYC (DIDIT) are **not** assumed and need provider partner approval.
+- Webhook deliveries for real orders were **not observed** in the sandbox (the test ping works and verifies). They are optional by design.
+- Verified failure semantics: wrong memo and underpayment fail the order terminally with funds kept by the provider; a payment after expiry **was accepted** by the provider when the transaction carried no time bounds (our validator forbids that); verifying an order with another order's hash fails that order.
+- Not exercised: overpayment, other corridors, the provider's XLM path-payment option, mainnet.
+- Classic wallets only (a Soroban transaction cannot carry the required memo). Passkey/contract wallets are not supported here.
+
+## Configuration
+| Variable | Meaning |
+|---|---|
+| `QRPAY_ENABLED=true` | Turns the capability on (testnet only). |
+| `QRPAY_PROVIDER` | `mock` (default, clearly labelled) or `gaian`. |
+| `GAIAN_SANDBOX_API_KEY`, `GAIAN_SANDBOX_SECRET_KEY` | Sandbox credentials (server environment only). |
+| `QRPAY_MIN_SIGNING_SEC` (45), `QRPAY_MIN_SUBMIT_SEC` (10) | Time the customer must have left to sign / submit. |
+| `QRPAY_MAX_PAYMENT_USDC` (25), `QRPAY_MAX_FEE_STROOPS` (10000), `QRPAY_MAX_ORDERS_PER_MIN` (3) | Safety caps. |
+| `QRPAY_PROVIDER_READS_PER_MIN` (50), `QRPAY_PROVIDER_WRITES_PER_MIN` (30), `QRPAY_CREDENTIAL_SHARERS` (1) | Shared provider-call allowance per credential (see Failure recovery). |
+| `QRPAY_RL_PARSE/CREATE/REFRESH/SUBMIT/READ_PER_MIN`, `QRPAY_RL_CUSTOMER_PROVIDER_PER_MIN` | Per-customer HTTP limits, per instance. |
+| `QRPAY_DEPOSIT_ADDRESSES` | Optional pin of the provider's shared deposit address(es). |
+
+## Testing
+Deterministic suites run in CI: validator corpus, Gaian client, 55 service scenarios on real Postgres (ambiguous creation, pagination, outage, concurrency, restarts, hostile XDRs, funds at risk), the HTTP routes, and the SDK client. Real-sandbox checks are opt-in: `QRPAY_LIVE=1` for the service tests, and `anchor-service/scripts/compat/qrpay-e2e` for the browser-to-settlement run (real Gaian sandbox, real Stellar testnet, a throwaway wallet whose key never enters the page).

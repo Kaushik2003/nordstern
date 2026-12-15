@@ -4,7 +4,7 @@ import { customerWallets } from '../db/schema.js';
 
 type ProofFields = {
   provenAt: Date;
-  proofType: 'signed_challenge';
+  proofType: 'signed_challenge' | 'contract_auth';
   proofNonce: string;
   proofSignature: string;
 };

@@ -1,121 +1,78 @@
 'use client';
 
 import { useState } from 'react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { UserPlus, Trash2, Loader2, X, Mail } from 'lucide-react';
-import { api, ApiError } from '@/lib/api';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { UserPlus } from 'lucide-react';
+import { api } from '@/lib/api';
+import { type Member } from '@/lib/members';
+import { words } from '@/lib/format';
 import { useAnchor } from '@/components/anchor-context';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Skeleton } from '@/components/ui/skeleton';
-import { Table, THead, TBody, TR, TH, TD } from '@/components/ui/table';
+import { RowsSkeleton } from '@/components/ui/skeleton';
+import { ConfirmButton, Dialog, DialogActions, errorText, Field, Input, LoadError, Notice, PageHeader, Section, Select } from '@/components/ui/kit';
 
-interface Member { id: string; role: string; userId: string; email: string; fullName: string | null }
 interface Invitation { id: string; email: string; role: string; status: string }
 const ROLES = ['owner', 'admin', 'member', 'billing'];
+const roleOptions = (current?: string) => (current && !ROLES.includes(current) ? [current, ...ROLES] : ROLES).map((r) => <option key={r} value={r}>{words(r)}</option>);
 
 export default function TeamPage() {
   const { orgId, role: myRole, loading } = useAnchor();
   const qc = useQueryClient();
   const canManage = myRole === 'owner' || myRole === 'admin';
   const [inviting, setInviting] = useState(false);
+  const base = `/organizations/${orgId}`;
+  const members = useQuery({ queryKey: ['members', orgId], queryFn: () => api.get<Member[]>(`${base}/members`), enabled: !!orgId });
+  const invites = useQuery({ queryKey: ['invites', orgId], queryFn: () => api.get<Invitation[]>(`${base}/invitations`), enabled: !!orgId });
+  const refresh = () => { qc.invalidateQueries({ queryKey: ['members', orgId] }); qc.invalidateQueries({ queryKey: ['invites', orgId] }); };
 
-  const members = useQuery({ queryKey: ['members', orgId], queryFn: () => api.get<Member[]>(`/organizations/${orgId}/members`), enabled: !!orgId });
-  const invites = useQuery({ queryKey: ['invites', orgId], queryFn: () => api.get<Invitation[]>(`/organizations/${orgId}/invitations`), enabled: !!orgId });
-
-  const setRole = useMutation({
-    mutationFn: ({ id, role }: { id: string; role: string }) => api.patch(`/organizations/${orgId}/members/${id}`, { role }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['members', orgId] }),
-  });
-  const remove = useMutation({
-    mutationFn: (id: string) => api.del(`/organizations/${orgId}/members/${id}`),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['members', orgId] }),
-  });
-  const revoke = useMutation({
-    mutationFn: (id: string) => api.post(`/organizations/${orgId}/invitations/${id}/revoke`),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['invites', orgId] }),
-  });
-
+  const setRole = useMutation({ mutationFn: ({ id, role }: { id: string; role: string }) => api.patch(`${base}/members/${id}`, { role }), onSuccess: refresh });
+  const remove = useMutation({ mutationFn: (id: string) => api.del(`${base}/members/${id}`), onSuccess: refresh });
+  const revoke = useMutation({ mutationFn: (id: string) => api.post(`${base}/invitations/${id}/revoke`), onSuccess: refresh });
   const pending = (invites.data ?? []).filter((i) => i.status === 'pending');
+  const failed = setRole.error ?? remove.error ?? revoke.error;
 
   return (
-    <div className="space-y-5">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-ink">Team</h1>
-          <p className="text-sm text-subtle">People who can access this anchor&apos;s console.</p>
-        </div>
-        {canManage && <Button variant="brand" size="sm" onClick={() => setInviting(true)}><UserPlus className="h-4 w-4" /> Invite</Button>}
+    <>
+      <PageHeader title="Team" desc="People who can open this console. Owners and admins can approve money decisions and manage the team.">
+        {canManage && <Button onClick={() => setInviting(true)}><UserPlus className="size-4" />Invite someone</Button>}
+      </PageHeader>
+      {failed && <Notice tone="danger" className="mb-5">{errorText(failed, 'That change was not saved.')}</Notice>}
+      <div className="space-y-12">
+        <Section title="Members" flush>
+          {loading || members.isLoading ? <RowsSkeleton rows={3} /> : members.isError && !members.data ? <LoadError what="the team" retry={members.refetch} /> : (
+            <ul className="divide-y divide-line border-t border-line">{(members.data ?? []).map((m) => (
+              <li key={m.id} className="flex flex-wrap items-center gap-3 px-0 py-3">
+                <div className="min-w-0 flex-1 basis-52 text-sm"><p className="truncate font-medium">{m.fullName ?? m.email}</p>{m.fullName && <p className="truncate text-subtle">{m.email}</p>}</div>
+                {canManage ? <>
+                  <Select aria-label={`Role of ${m.fullName ?? m.email}`} value={m.role} onChange={(e) => setRole.mutate({ id: m.id, role: e.target.value })} className="h-9 w-32">{roleOptions(m.role)}</Select>
+                  <ConfirmButton variant="ghost" size="sm" confirmVariant="destructive" title={`Remove ${m.fullName ?? m.email}?`} confirm="Remove" onConfirm={() => remove.mutate(m.id)} body="They lose access to this console straight away. You can invite them again later.">Remove</ConfirmButton>
+                </> : <span className="text-sm text-subtle">{words(m.role)}</span>}
+              </li>))}</ul>)}
+        </Section>
+        {pending.length > 0 && (
+          <Section title="Invitations sent" flush>
+            <ul className="divide-y divide-line border-t border-line">{pending.map((i) => (
+              <li key={i.id} className="flex items-center gap-3 px-0 py-3 text-sm"><div className="min-w-0 flex-1"><p className="truncate font-medium">{i.email}</p><p className="text-subtle">Invited as {words(i.role).toLowerCase()}</p></div>
+                {canManage && <Button variant="ghost" size="sm" busy={revoke.isPending && revoke.variables === i.id} onClick={() => revoke.mutate(i.id)}>Cancel invitation</Button>}</li>))}</ul>
+          </Section>)}
       </div>
-
-      <Card>
-        <CardHeader className="pb-2"><CardTitle className="text-base">Members</CardTitle></CardHeader>
-        <CardContent className="p-0">
-          {loading || members.isLoading ? (
-            <div className="space-y-2 p-4">{[0,1].map(i => <Skeleton key={i} className="h-10 w-full" />)}</div>
-          ) : (
-            <div className="overflow-x-auto">
-              <Table>
-                <THead><TR className="border-line"><TH className="pl-4">Member</TH><TH>Role</TH><TH></TH></TR></THead>
-                <TBody>
-                  {(members.data ?? []).map((m) => (
-                    <TR key={m.id}>
-                      <TD className="pl-4"><div><p className="font-medium text-ink">{m.fullName ?? m.email}</p><p className="text-xs text-subtle">{m.email}</p></div></TD>
-                      <TD>
-                        {canManage ? (
-                          <select value={m.role} onChange={(e) => setRole.mutate({ id: m.id, role: e.target.value })} className="rounded-md border border-input bg-background px-2 py-1 text-sm capitalize text-ink outline-none">
-                            {ROLES.map((r) => <option key={r} value={r} className="capitalize">{r}</option>)}
-                          </select>
-                        ) : <Badge tone="neutral">{m.role}</Badge>}
-                      </TD>
-                      <TD>{canManage && <div className="flex justify-end"><Button variant="ghost" size="sm" onClick={() => { if (confirm(`Remove ${m.email}?`)) remove.mutate(m.id); }}><Trash2 className="h-3.5 w-3.5 text-[var(--color-danger)]" /></Button></div>}</TD>
-                    </TR>
-                  ))}
-                </TBody>
-              </Table>
-            </div>
-          )}
-        </CardContent>
-      </Card>
-
-      {pending.length > 0 && (
-        <Card>
-          <CardHeader className="pb-2"><CardTitle className="text-base">Pending invitations</CardTitle></CardHeader>
-          <CardContent className="space-y-2">
-            {pending.map((i) => (
-              <div key={i.id} className="flex items-center justify-between rounded-lg border border-line px-3 py-2 text-sm">
-                <span className="flex items-center gap-2 text-ink"><Mail className="h-3.5 w-3.5 text-subtle" />{i.email}</span>
-                <div className="flex items-center gap-2"><Badge tone="warning">{i.role}</Badge>{canManage && <Button variant="ghost" size="sm" onClick={() => revoke.mutate(i.id)}>Revoke</Button>}</div>
-              </div>
-            ))}
-          </CardContent>
-        </Card>
-      )}
-
-      {inviting && <InviteDialog orgId={orgId!} onClose={() => setInviting(false)} onDone={() => { setInviting(false); qc.invalidateQueries({ queryKey: ['invites', orgId] }); }} />}
-    </div>
+      {inviting && <InviteDialog base={base} onClose={() => setInviting(false)} onDone={() => { setInviting(false); refresh(); }} />}
+    </>
   );
 }
 
-function InviteDialog({ orgId, onClose, onDone }: { orgId: string; onClose: () => void; onDone: () => void }) {
+function InviteDialog({ base, onClose, onDone }: { base: string; onClose: () => void; onDone: () => void }) {
   const [email, setEmail] = useState('');
   const [role, setRole] = useState('member');
-  const invite = useMutation({
-    mutationFn: () => api.post(`/organizations/${orgId}/invitations`, { email, role }),
-    onSuccess: onDone,
-  });
+  const invite = useMutation({ mutationFn: () => api.post(`${base}/invitations`, { email, role }), onSuccess: onDone });
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4" onClick={onClose}>
-      <div className="w-full max-w-md rounded-xl border border-line bg-canvas p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
-        <div className="mb-3 flex items-center justify-between"><h2 className="text-base font-semibold text-ink">Invite a teammate</h2><button onClick={onClose} className="rounded-md p-1 text-subtle hover:bg-surface"><X className="h-4 w-4" /></button></div>
-        <label className="block text-sm"><span className="font-medium text-ink">Email</span>
-          <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="teammate@company.com" className="mt-1 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm text-ink outline-none focus:ring-2 focus:ring-ring" /></label>
-        <label className="mt-3 block text-sm"><span className="font-medium text-ink">Role</span>
-          <select value={role} onChange={(e) => setRole(e.target.value)} className="mt-1 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm capitalize text-ink outline-none">{ROLES.map((r) => <option key={r} value={r}>{r}</option>)}</select></label>
-        {invite.isError && <p className="mt-2 text-sm text-[var(--color-danger)]">{invite.error instanceof ApiError ? invite.error.message : 'Failed'}</p>}
-        <div className="mt-4 flex justify-end gap-2"><Button variant="outline" size="sm" onClick={onClose}>Cancel</Button><Button variant="brand" size="sm" disabled={!email || invite.isPending} onClick={() => invite.mutate()}>{invite.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : null} Send invite</Button></div>
-      </div>
-    </div>
+    <Dialog title="Invite someone" onClose={onClose}>
+      <form onSubmit={(e) => { e.preventDefault(); invite.mutate(); }} className="space-y-4">
+        <Field label="Work email"><Input type="email" required autoFocus value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@company.com" /></Field>
+        <Field label="Role"><Select value={role} onChange={(e) => setRole(e.target.value)}>{roleOptions()}</Select></Field>
+        {invite.isError && <Notice tone="danger">{errorText(invite.error, 'The invitation was not sent.')}</Notice>}
+        <DialogActions><Button variant="outline" onClick={onClose}>Cancel</Button><Button type="submit" disabled={!email} busy={invite.isPending}>Send invitation</Button></DialogActions>
+      </form>
+    </Dialog>
   );
 }

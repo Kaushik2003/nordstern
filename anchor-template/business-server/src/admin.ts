@@ -5,7 +5,16 @@ import { ASSET_CODE, ASSET_ISSUER_PUBLIC, TREASURY_PUBLIC, IS_MAINNET, assetId, 
 import { rate } from './adapters/index.js';
 import { pool } from './db.js';
 import { releaseDeposit } from './sep24.js';
+import { listDepositReviews, redriveRelease, refundDeposit, RefundError } from './releases.js';
 import crypto from 'crypto';
+import { writeAudit } from './audit.js';
+import { pollerHealthy } from './poller.js';
+import { listOpenReviews, listOpenExcess, resolveReview, resolveExcess, ReviewError, REVIEW_REASONS, type Actor } from './withdrawalQuotes.js';
+import { listUnmatchedInbound } from './treasuryLedger.js';
+import { listPriceAudit, priceAuditSummary } from './priceAudit.js';
+import { BOUNDS, CONFIG_REASONS, ConfigError, currentPolicy, defaultPolicy, savePolicy } from './priceGuardConfig.js';
+import { guardApplies, priceGuard, quoteWithAssessment } from './pricing.js';
+import { qrpayAdminRouter } from './qrpay/routes.js';
 
 // ─── Admin API (operator dashboard) ────────────────────────────────────────────
 // Read-only, live data for the Next.js dashboard: treasury float, transaction
@@ -14,6 +23,7 @@ import crypto from 'crypto';
 // real auth/API-keys are a Phase E/F concern.
 
 export const adminRouter = Router();
+adminRouter.use('/qrpay', qrpayAdminRouter);
 
 const num = (v: any) => Number(v ?? 0);
 
@@ -73,7 +83,8 @@ adminRouter.get('/summary', async (_req, res) => {
     const [balances, records, q] = await Promise.all([
       getTreasuryBalances(),
       listTransactions({ sep: '24', order: 'desc' }),
-      rate.quote(),
+      // The console must still load when the rate feed is down (there is no constant fallback any more).
+      rate.quote().catch((err: Error) => ({ source: 'unavailable', unavailable: true, error: err.message, asOf: new Date().toISOString() })),
     ]);
     const txs = records.map(normalize);
     const completed = (t: any) => t.status === 'completed';
@@ -200,7 +211,8 @@ adminRouter.get('/summary', async (_req, res) => {
       health: {
         databaseStatus: dbUp ? 'up' : 'down',
         horizonConnectivity: balances ? 'up' : 'down',
-        workerStatus: 'up', // poller + release reconciler run in-process (see index.ts)
+        // The withdrawal poller has to have finished a round in the last three intervals.
+        workerStatus: pollerHealthy() ? 'up' : 'down',
       }
     });
   } catch (err) {
@@ -315,30 +327,8 @@ adminRouter.get('/users', async (_req, res) => {
   }
 });
 
-// Helper for writing to tamper-evident audit log
-async function writeAuditLog(action: string, detail: string, actor: string): Promise<void> {
-  const client = await pool.connect();
-  try {
-    await client.query('BEGIN');
-    const { rows } = await client.query('SELECT hash FROM nordstern.audit_logs ORDER BY seq DESC LIMIT 1');
-    const prevHash = rows[0]?.hash ?? '0000000000000000';
-    const at = Date.now();
-    const hashInput = prevHash + action + detail + actor + String(at);
-    const hash = crypto.createHash('sha256').update(hashInput).digest('hex').slice(0, 16);
-    
-    await client.query(
-      `INSERT INTO nordstern.audit_logs (action, detail, actor, hash, prev_hash)
-       VALUES ($1, $2, $3, $4, $5)`,
-      [action, detail, actor, hash, prevHash]
-    );
-    await client.query('COMMIT');
-  } catch (err) {
-    await client.query('ROLLBACK');
-    throw err;
-  } finally {
-    client.release();
-  }
-}
+// Tamper-evident audit log writer lives in ./audit.ts (shared with the money paths).
+const writeAuditLog = (action: string, detail: string, actor: string) => writeAudit(action, detail, actor);
 
 // ─── Phase E: Compliance Cases Endpoints ──────────────────────────────────────────
 adminRouter.get('/compliance/cases', async (_req, res) => {
@@ -584,14 +574,20 @@ adminRouter.post('/transactions/:id/retry', async (req, res) => {
   }
 });
 
+// REFUND of a DEPOSIT's fiat. Must never coexist with an on-chain delivery: refundDeposit proves (under the same lock the release takes,
+// consulting the chain) that nothing was or can be delivered, then tombstones the release so the reconciler / retry / re-drive can never
+// send it afterwards. Owner/admin only, with a reason and a note; audited. The operator then returns the fiat via the payment provider.
 adminRouter.post('/transactions/:id/refund', async (req, res) => {
   const { id } = req.params;
-  const { actor, reason } = req.body;
+  const { reason, note } = (req.body ?? {}) as { reason?: string; note?: string };
+  const actor = actorOf(req);
   try {
-    await patchTransaction(id, { status: 'error', message: reason || 'Refunded by operator' });
-    await writeAuditLog('transaction.refunded', `Refunded transaction ${id} (reason: ${reason || 'Operator intervention'})`, actor || 'admin');
-    res.json({ success: true });
+    const r = await refundDeposit(String(id), { actor, reason: String(reason ?? ''), note: String(note ?? '') });
+    await patchTransaction(String(id), { status: 'error', message: `Refunded by the operator: ${String(reason).slice(0, 80)}` }).catch(() => {});
+    await writeAuditLog('transaction.refunded', `Refunded transaction ${id} (reason: ${reason})`, actor.id);
+    res.json({ success: true, alreadyRefunded: r.alreadyRefunded });
   } catch (err) {
+    if (err instanceof RefundError) { res.status({ forbidden: 403, invalid: 400, delivered: 409, in_flight: 409, unverifiable: 503 }[err.code]).json({ error: err.message, code: err.code }); return; }
     res.status(500).json({ error: (err as Error).message });
   }
 });
@@ -631,5 +627,116 @@ adminRouter.post('/treasury/pause', async (req, res) => {
     res.status(500).json({ error: (err as Error).message });
   } finally {
     client.release();
+  }
+});
+
+// ─── Withdrawal payment reviews (R4) ───────────────────────────────────────────────
+// Payments the system will NOT pay automatically (partial, over-paid, late, before the quote, funds with no locked rate)
+// wait here for an operator. Reading needs any operator session; DECIDING needs an owner/admin, a coded reason and a
+// written note, and is recorded in the tamper-evident audit log in the same transaction. Duplicate and excess funds are
+// a SEPARATE ledger (/withdrawal-excess): they are never part of an agreed payout.
+const actorOf = (req: any): Actor => {
+  const op = req.operator as { sub?: string; role?: string } | undefined;
+  // With org scoping configured the role comes from platform-api. Without it (standalone dev) there is no role to check:
+  // allowed on testnet only — mainnet money decisions always need a verified owner/admin.
+  return { id: op?.sub ?? 'unknown', role: op?.role ?? (IS_MAINNET ? 'none' : 'owner') };
+};
+const reviewError = (res: any, err: unknown) => {
+  if (err instanceof ReviewError) {
+    const status = { not_found: 404, invalid: 400, forbidden: 403, not_open: 409, conflict: 409 }[err.code];
+    res.status(status).json({ error: err.message, code: err.code }); return;
+  }
+  res.status(500).json({ error: (err as Error).message });
+};
+
+adminRouter.get('/withdrawal-reviews', async (_req, res) => {
+  try { res.json({ reviews: await listOpenReviews(), reasons: REVIEW_REASONS }); }
+  catch (err) { res.status(500).json({ error: (err as Error).message }); }
+});
+
+adminRouter.post('/withdrawal-reviews/:operationId/resolve', async (req, res) => {
+  const body = (req.body ?? {}) as { action?: string; inrAmount?: string; reason?: string; note?: string };
+  if (body.action !== 'approve' && body.action !== 'reject') { res.status(400).json({ error: 'action must be "approve" or "reject"' }); return; }
+  try {
+    await resolveReview(String(req.params.operationId), {
+      action: body.action, reason: body.reason, note: body.note, actor: actorOf(req),
+      ...(body.inrAmount !== undefined ? { inrAmount: String(body.inrAmount) } : {}),
+    });
+    res.json({ ok: true });
+  } catch (err) { reviewError(res, err); }
+});
+
+adminRouter.get('/withdrawal-excess', async (_req, res) => {
+  try { res.json({ excess: await listOpenExcess(), unmatched: await listUnmatchedInbound(), reasons: REVIEW_REASONS }); }
+  catch (err) { res.status(500).json({ error: (err as Error).message }); }
+});
+
+adminRouter.post('/withdrawal-excess/:id/resolve', async (req, res) => {
+  const body = (req.body ?? {}) as { disposition?: string; refundTxHash?: string; reason?: string; note?: string };
+  if (body.disposition !== 'refunded' && body.disposition !== 'retained') { res.status(400).json({ error: 'disposition must be "refunded" or "retained"' }); return; }
+  try {
+    await resolveExcess(String(req.params.id), {
+      disposition: body.disposition, reason: body.reason, note: body.note, actor: actorOf(req),
+      ...(body.refundTxHash ? { refundTxHash: String(body.refundTxHash) } : {}),
+    });
+    res.json({ ok: true });
+  } catch (err) { reviewError(res, err); }
+});
+
+// Price-reference audit trail: what the independent reference said when each deposit order / withdrawal quote was locked.
+adminRouter.get('/price-audit', async (req, res) => {
+  try { res.json({ rows: await listPriceAudit(Number(req.query.limit ?? 100)) }); }
+  catch (err) { res.status(500).json({ error: (err as Error).message }); }
+});
+
+// ─── Price oracle (Reflector reference): monitoring + configuration ───────────────────────────────
+// READ-ONLY reference data and the guard's judgement of the anchor's own rate. Nothing here sets a price.
+adminRouter.get('/price-oracle', async (_req, res) => {
+  try {
+    const policy = currentPolicy();
+    let primary: { inrPerUsdc: string; source: string; stale: boolean } | null = null; let primaryError: string | null = null;
+    let assessment: Awaited<ReturnType<typeof quoteWithAssessment>>['assessment'] | null = null;
+    try { const r = await quoteWithAssessment(); primary = { inrPerUsdc: r.quote.inrPerUsdc, source: r.quote.source, stale: r.quote.stale === true }; assessment = r.assessment; }
+    catch (e) { primaryError = (e as Error).message; }
+    const snap = assessment ? null : await priceGuard.referenceSnapshot();
+    res.json({
+      applicable: guardApplies(), anchorNetwork: IS_MAINNET ? 'mainnet' : 'testnet',
+      policy, defaults: defaultPolicy(), bounds: BOUNDS, reasons: CONFIG_REASONS,
+      primary, primaryError,
+      reference: assessment?.reference ?? snap?.reference ?? null, referenceUnavailable: assessment ? (assessment.reference ? null : (assessment.verdict.reasons[0]?.code ?? 'unavailable')) : snap?.unavailableReason ?? null,
+      verdict: assessment?.verdict ?? null,
+      summary: await priceAuditSummary(24),
+      note: 'Reference data is read-only context. It never sets, replaces or falls back to a price.',
+    });
+  } catch (err) { res.status(500).json({ error: (err as Error).message }); }
+});
+
+adminRouter.post('/price-oracle/config', async (req, res) => {
+  const body = (req.body ?? {}) as { mode?: unknown; thresholds?: Record<string, unknown>; reason?: unknown; note?: unknown };
+  try {
+    const policy = await savePolicy({ ...(body.thresholds ?? {}), ...(body.mode !== undefined ? { mode: body.mode } : {}) }, { reason: body.reason, note: body.note, actor: actorOf(req) });
+    res.json({ ok: true, policy });
+  } catch (err) {
+    if (err instanceof ConfigError) { res.status(err.code === 'forbidden' ? 403 : 400).json({ error: err.message, code: err.code }); return; }
+    res.status(500).json({ error: (err as Error).message });
+  }
+});
+
+// ─── Deposits that could not be delivered (needs_review) ──────────────────────────────────────────────────
+// After bounded automatic attempts (the chain is checked every time) the release stops sending and lands here. An operator
+// either fixes the cause and re-drives (owner/admin, reasoned, audited; it adopts a landed transfer rather than double-sending)
+// or refunds the fiat through the existing refund action.
+adminRouter.get('/deposit-reviews', async (_req, res) => {
+  try { res.json({ reviews: await listDepositReviews() }); } catch (err) { res.status(500).json({ error: (err as Error).message }); }
+});
+adminRouter.post('/deposit-reviews/:id/redrive', async (req, res) => {
+  const b = (req.body ?? {}) as { reason?: string; note?: string };
+  try {
+    const out = await redriveRelease(String(req.params.id), { actor: actorOf(req), reason: String(b.reason ?? ''), note: String(b.note ?? '') });
+    res.json({ ok: true, outcome: out.kind });
+  } catch (err) {
+    const code = (err as { code?: string }).code;
+    if (code) { res.status({ forbidden: 403, invalid: 400, not_open: 409 }[code] ?? 500).json({ error: (err as Error).message, code }); return; }
+    res.status(500).json({ error: (err as Error).message });
   }
 });

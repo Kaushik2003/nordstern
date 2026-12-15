@@ -1,133 +1,68 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Info, Loader2, ImageIcon, Upload, Trash2, CheckCircle2 } from 'lucide-react';
+import { ImageIcon } from 'lucide-react';
 import { useAnchor } from '@/components/anchor-context';
 import { bizGet, bizPost } from '@/lib/api';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { words } from '@/lib/format';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { errorText, Mono, PageHeader, Row, Rows, Section } from '@/components/ui/kit';
 
 export default function SettingsPage() {
-  const { name, slug, assetCode, logoUrl: envLogo, status, role } = useAnchor();
+  const { name, slug, assetCode, network, logoUrl: envLogo, status, role } = useAnchor();
   const qc = useQueryClient();
-  const fileInput = useRef<HTMLInputElement>(null);
-  const [err, setErr] = useState('');
-  const [saved, setSaved] = useState(false);
-
-  // Live logo override (persisted server-side). Falls back to the provisioned env logo.
+  const file = useRef<HTMLInputElement>(null);
+  // The logo saved here wins over the one set when the anchor was launched.
   const { data } = useQuery({ queryKey: ['settings'], queryFn: () => bizGet<{ logoUrl: string | null }>('/admin/settings') });
-  const currentLogo = data?.logoUrl ?? envLogo ?? null;
+  const logo = data?.logoUrl ?? envLogo ?? null;
 
-  const persist = (logoUrl: string) =>
-    bizPost('/admin/settings/logo', { logoUrl }).then(() => {
-      qc.invalidateQueries({ queryKey: ['settings'] });
-      qc.invalidateQueries({ queryKey: ['summary'] });
-    });
-
-  // Upload the chosen file to Vercel Blob (via our route), then persist the returned URL.
-  const upload = useMutation({
-    mutationFn: async (file: File) => {
-      const fd = new FormData();
-      fd.append('file', file);
-      const res = await fetch('/api/logo-upload', { method: 'POST', body: fd });
-      const body = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(body?.error ?? 'Upload failed');
-      await persist(body.url as string);
+  // `null` removes the logo; a file goes to blob storage first and its URL is saved.
+  const save = useMutation({
+    mutationFn: async (picked: File | null) => {
+      let logoUrl = '';
+      if (picked) {
+        const body = new FormData();
+        body.append('file', picked);
+        const res = await fetch('/api/logo-upload', { method: 'POST', body });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(json?.error ?? 'The logo was not uploaded.');
+        logoUrl = json.url;
+      }
+      await bizPost('/admin/settings/logo', { logoUrl });
     },
-    onMutate: () => { setErr(''); setSaved(false); },
-    onSuccess: () => setSaved(true),
-    onError: (e) => setErr(e instanceof Error ? e.message : 'Upload failed'),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['settings'] }); qc.invalidateQueries({ queryKey: ['summary'] }); },
   });
-
-  const clear = useMutation({
-    mutationFn: () => persist(''),
-    onMutate: () => { setErr(''); setSaved(false); },
-    onSuccess: () => setSaved(true),
-  });
-
-  const busy = upload.isPending || clear.isPending;
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight text-ink">Settings</h1>
-        <p className="text-sm text-subtle">Your anchor&apos;s identity and configuration.</p>
-      </div>
-
-      {/* Logo — upload to Vercel Blob; used as the app logo and the browser favicon. */}
-      <Card>
-        <CardHeader className="pb-2"><CardTitle className="text-base">Logo</CardTitle></CardHeader>
-        <CardContent className="space-y-4">
-          <div className="flex items-center gap-5">
-            <div className="grid size-20 shrink-0 place-items-center overflow-hidden rounded-2xl border border-line bg-surface">
-              {currentLogo
-                ? <img src={currentLogo} alt="logo" className="h-full w-full object-contain" />
-                : <ImageIcon className="h-7 w-7 text-subtle" />}
+    <>
+      <PageHeader title="Settings" desc="How your anchor is identified. The logo can be changed at any time; the name and asset were fixed when the anchor was launched." />
+      <div className="space-y-12">
+        <Section title="Logo">
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-4">
+            <div className="grid size-20 shrink-0 place-items-center overflow-hidden rounded-card border border-line bg-surface">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              {logo ? <img src={logo} alt="Your logo" className="size-full object-contain" /> : <ImageIcon className="size-7 text-subtle" aria-hidden />}
             </div>
-            <div className="flex-1 space-y-2">
-              <div className="flex flex-wrap gap-2">
-                <input
-                  ref={fileInput}
-                  type="file"
-                  accept="image/png,image/svg+xml,image/jpeg,image/webp"
-                  className="hidden"
-                  onChange={(e) => { const f = e.target.files?.[0]; if (f) upload.mutate(f); e.target.value = ''; }}
-                />
-                <Button size="sm" variant="brand" disabled={busy} onClick={() => fileInput.current?.click()}>
-                  {upload.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />} Upload logo
-                </Button>
-                {currentLogo && (
-                  <Button size="sm" variant="outline" disabled={busy} onClick={() => clear.mutate()}>
-                    {clear.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />} Remove
-                  </Button>
-                )}
+            <div className="min-w-0 flex-1 basis-64">
+              <p className="max-w-[56ch] text-sm leading-relaxed text-subtle">Shown in your customer app, in this console and in the browser tab. Use a square SVG or transparent PNG, at least 256 pixels wide and under 2 MB.</p>
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <input ref={file} type="file" tabIndex={-1} aria-label="Logo file" accept="image/png,image/svg+xml,image/jpeg,image/webp" className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; if (f) save.mutate(f); e.target.value = ''; }} />
+                <Button size="sm" disabled={save.isPending} busy={save.isPending && save.variables !== null} onClick={() => file.current?.click()}>{logo ? 'Replace logo' : 'Upload logo'}</Button>
+                {logo && <Button size="sm" variant="outline" disabled={save.isPending} busy={save.isPending && save.variables === null} onClick={() => save.mutate(null)}>Remove</Button>}
+                <span role="status" className={`text-sm ${save.isError ? 'text-danger' : 'text-success'}`}>{save.isError ? errorText(save.error, 'The logo was not saved.') : save.isSuccess ? 'Saved. Reload to update the browser tab.' : ''}</span>
               </div>
-              {err && <p className="text-xs text-[var(--color-danger)]">{err}</p>}
-              {saved && !busy && <p className="flex items-center gap-1 text-xs text-[var(--color-success)]"><CheckCircle2 className="h-3.5 w-3.5" /> Saved. Refresh to update the favicon.</p>}
             </div>
           </div>
-
-          {/* Guidelines */}
-          <ul className="space-y-1 rounded-lg border border-line bg-surface/60 p-3 text-xs text-subtle">
-            <li>• <span className="font-medium text-ink">Square (1:1)</span> — it&apos;s shown in circular and rounded frames.</li>
-            <li>• <span className="font-medium text-ink">SVG or transparent PNG</span> preferred (JPG / WebP also accepted).</li>
-            <li>• At least <span className="font-medium text-ink">256×256px</span>, under 2 MB. It becomes your app logo and browser favicon.</li>
-          </ul>
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader className="pb-2"><CardTitle className="text-base">Business identity</CardTitle></CardHeader>
-        <CardContent className="space-y-3">
-          <Field label="Business name" value={name} />
-          <Field label="Anchor slug" value={<span className="font-mono text-sm">{slug}</span>} />
-          <Field label="Asset" value={assetCode} />
-        </CardContent>
-      </Card>
-
-      <div className="flex items-start gap-2 rounded-lg border border-line bg-surface px-4 py-3 text-sm text-subtle">
-        <Info className="mt-0.5 h-4 w-4 shrink-0" />
-        <span>Business name and colours are applied at launch (colours are fixed to the NordStern palette). Only the logo is editable live for now.</span>
+        </Section>
+        <Section title="Anchor">
+          <Rows>
+            <Row label="Business name">{name}</Row><Row label="Address name"><Mono>{slug}</Mono></Row><Row label="Asset">{assetCode}</Row><Row label="Network">{words(network)}</Row>
+            <Row label="Status">{status ? <Badge tone={status === 'active' ? 'success' : 'warning'}>{words(status)}</Badge> : '—'}</Row><Row label="Your role">{role ? words(role) : '—'}</Row>
+          </Rows>
+        </Section>
       </div>
-
-      <Card>
-        <CardHeader className="pb-2"><CardTitle className="text-base">Access</CardTitle></CardHeader>
-        <CardContent className="space-y-3">
-          <Field label="Anchor status" value={status ? <Badge tone={status === 'active' ? 'success' : 'warning'}>{status}</Badge> : '—'} />
-          <Field label="Your role" value={role ? <Badge tone="info">{role}</Badge> : '—'} />
-        </CardContent>
-      </Card>
-    </div>
-  );
-}
-
-function Field({ label, value }: { label: string; value: React.ReactNode }) {
-  return (
-    <div className="flex items-center justify-between border-b border-line/60 pb-3 last:border-0 last:pb-0">
-      <span className="text-sm text-subtle">{label}</span>
-      <span className="text-sm font-medium text-ink">{value}</span>
-    </div>
+    </>
   );
 }

@@ -1,0 +1,57 @@
+---
+title: Passkey smart wallets (testnet)
+description: How passkey wallets, SEP-45 login, sponsored gas, contract-account deposits, recovery and the testnet contract set fit together, and what is deliberately not supported yet.
+---
+
+import { Callout } from 'fumadocs-ui/components/callout';
+
+<Callout type="warn" title="Testnet only; unaudited components">
+  Smart wallets are available on **testnet only**. The Smart Account Kit, its wallet contracts and the relayer proxy are unaudited reference software. Contract-account **withdrawals**, mobile and mainnet are deferred; use classic wallets for withdrawals. B6, the Anchor Platform `amount_out`/expiry sync and live Cashfree verification remain release blockers.
+</Callout>
+
+## What it is
+A customer creates a **passkey** (WebAuthn) on their device and a **smart wallet**, a Soroban contract account (`C…`) controlled by that passkey, built with the [Smart Account Kit](https://github.com/stellar/smart-account-kit) on OpenZeppelin's smart-account contracts. No extension, no seed phrase, non-custodial: we never hold a signer.
+
+## Login: SEP-45 (SEP-10 is untouched)
+`G…`/`M…` accounts use SEP-10 exactly as before. A `C…` account uses SEP-45: the anchor returns Soroban authorisation entries for its `web_auth_verify` contract; the wallet signs one; the anchor issues a JWT whose `sub` is the `C…` address. Requires **Anchor Platform 5.0.1 or later** (pinned) and `stellar_network.type: rpc`. The SDK validates every spec-required check before the wallet signs: contract, function, arguments, server signature, expiry ledger and the simulated footprint.
+
+## Gasless wallet creation: relayer gateway
+`infrastructure/relayer`: the official relayer proxy over the hosted OpenZeppelin testnet relayer, behind an **authenticating gateway**. CORS is not authentication and the proxy's per-IP limit trusts a header any client can forge off Cloudflare (demonstrated), so the gateway requires a short-lived HMAC ticket that the business-server issues only to a signed-in customer, ignores client-supplied IP headers, and limits per customer (minute + day), per IP and globally. Credentials never reach the browser.
+
+## Deposits to a smart wallet
+The treasury sends the asset with a Stellar Asset Contract `transfer` (no trustline). Facts that shaped the design, all found against live testnet: Soroban transactions cannot carry a memo, so the signed transaction **hash is stored before sending** and recovery asks the chain about that exact hash; the reconciler waits 90 s for contract rows; an unconfirmed or undecodable status is "unconfirmed", never "failed", and is never resent; after bounded attempts a release becomes `needs_review` (customer's transaction set to `error` with a clear message, audit record), and an owner/admin re-drives it with a reason and a note or refunds the fiat. **No fiat is collected** unless the asset's contract is deployed (checked before the payment page; provisioning deploys or verifies it).
+
+## Recovery and exit
+Funds are never stranded: (1) the passkey can transfer assets to any classic account; (2) an **offline recovery key** is added by the passkey in its **own** context rule limited to calls on the asset's token contract: it can move that asset out but cannot add signers or reconfigure the wallet. (Putting a second signer in the default rule would require **both** signers for everything.) Demonstrated live: wallet created, backup key added, passkey transfer-out, passkey removed, backup key empties the wallet to a classic account (`anchor-service/scripts/compat/passkey-spike/recovery-demo.mjs`).
+
+## Testnet resets
+`infrastructure/testnet-contracts`: `check.mjs` reports what is missing; `ensure.mjs` redeploys it from vendored, sha256-pinned WASM (verifiers and the web-auth contract with its admin). The control-plane only advertises SEP-45 for an anchor whose web-auth contract is live. Archived (TTL-expired) contract state needs `stellar contract restore`.
+
+## Not supported yet
+Contract-account withdrawals (they cannot set a memo: need a muxed-address redesign), Gaian payments (classic payer account), mobile, mainnet, and a shared wallet origin across anchors (researched: `docs/architecture/PasskeyWalletOrigin.md`, recommendation: a dedicated `wallet.` origin used by popup). Current networks emit `V2` address credentials in simulations; the SDK's SDK-13 codec decodes the challenge Anchor Platform 5.0.1 returns (`V1`) and rejects anything else (fails closed).
+
+
+## Known limitation: passkey wallets are not portable across anchors
+
+A passkey wallet is bound to the WebAuthn **relying-party ID** (the origin) it was created on. Today each anchor serves its own
+customer app on its own domain, so a wallet created at `acme.anchors.example` **cannot be used at another anchor's domain**: the
+browser will not offer that passkey there, and the contract's signer is verified against that origin. Consequences:
+
+- A customer who deposits at two anchors with passkey wallets ends up with two separate wallets (two passkeys, two contract addresses).
+- Third-party apps built with the SDK get a wallet scoped to *their* origin, not the anchor's.
+- Moving funds between those wallets is an ordinary on-chain transfer (the recovery/transfer-out path), not an identity link.
+
+The fix is a single dedicated wallet origin (for example `wallet.nordstern.live`) that every anchor delegates signing to through a
+popup, analysed in `docs/architecture/PasskeyWalletOrigin.md` (recommendation D). **Its implementation is deliberately deferred**;
+until then smart wallets stay testnet-only and per-anchor. Classic (G...) wallets are unaffected.
+
+## Linking a passkey wallet to a customer profile
+
+A passkey wallet has no key to sign a challenge transaction with, so ownership is proven the way the chain defines it: the identity
+service issues a Soroban authorization entry for a no-op (`transfer(wallet, wallet, 0)` on the native asset contract, never
+submitted) with a random nonce and a short ledger expiry. The passkey signs it, and the identity service **simulates it in enforcing
+mode on the network**, which runs the wallet's own `__check_auth`. Only a signature the network accepts, over exactly that entry,
+creates the link (`proof_type = contract_auth`; single use; globally unique per wallet). The customer app also refuses to sign
+anything that is not exactly that no-op for the same wallet, so a hostile server cannot obtain a signature over a real transfer.
+Configure `WALLET_PROOF_SIM_ACCOUNT` (any existing testnet account) on platform-api; testnet only. Live check:
+`anchor-service/scripts/compat/passkey-spike/proof-live.mts`. Reproducible passkey, SEP-45, gasless creation and backup-signer recovery demos: `demo/local/passkey/`.

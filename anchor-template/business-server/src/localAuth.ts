@@ -52,25 +52,20 @@ function otpMatches(code: string, hash: string): boolean {
 
 // ─── Utility: Local Mailer (console/resend) ──────────────────────────────────
 async function sendOtpEmail(to: string, code: string) {
-  const brand = '#5a49c9';
-  const html = `
-  <div style="background:#f5f4f8;padding:32px 0;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif">
-    <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center">
-      <table role="presentation" width="480" cellpadding="0" cellspacing="0" style="background:#fff;border-radius:14px;overflow:hidden;border:1px solid #ececf2">
-        <tr><td style="padding:22px 28px;border-bottom:1px solid #f0eff5">
-          <span style="font-size:16px;font-weight:700;color:#1a1a24">Nord<span style="color:${brand}">Stern</span></span>
-        </td></tr>
-        <tr><td style="padding:26px 28px 28px">
-          <h1 style="margin:0 0 12px;font-size:19px;line-height:1.3;color:#1a1a24">Your sign-in code</h1>
-          <div style="font-size:14px;line-height:1.6;color:#4a4a58">
-            <p style="margin:0 0 10px">Use this one-time code to sign in:</p>
-            <p style="font-size:30px;font-weight:700;letter-spacing:6px;color:#1a1a24;margin:0">${code}</p>
-          </div>
-        </td></tr>
-      </table>
-      <p style="margin:16px 0 0;font-size:11px;color:#a4a4b0">Anchor infrastructure · testnet</p>
-    </td></tr></table>
-  </div>`;
+  // Same look as the platform's emails (platform/api/src/lib/mailer).
+  const html = `<!DOCTYPE html><html lang="en"><body style="margin:0;background:#f2f2f0">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f2f2f0;font-family:Helvetica,Arial,sans-serif;color:#000000"><tr><td align="center" style="padding:36px 16px">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;text-align:left">
+      <tr><td style="padding:0 4px 18px;font-size:18px;font-weight:700">NordStern</td></tr>
+      <tr><td><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td width="50%" height="6" bgcolor="#000000" style="font-size:0;line-height:6px">&nbsp;</td><td width="50%" height="6" bgcolor="#45278f" style="font-size:0;line-height:6px">&nbsp;</td></tr></table></td></tr>
+      <tr><td style="padding:30px 28px 32px;background:#ffffff;border:1px solid #cfcfca;border-top:0">
+        <h1 style="margin:0 0 14px;font-size:30px;line-height:1.1;font-weight:600;letter-spacing:-1px">Your sign-in code</h1>
+        <p style="margin:0 0 14px;font-size:16px;line-height:1.6;color:#44443f">Enter this code to sign in. It works once.</p>
+        <p style="margin:0;padding:18px 0;background:#f4f1fd;border-radius:4px;text-align:center;font-size:34px;font-weight:700;letter-spacing:6px;color:#45278f">${code}</p>
+      </td></tr>
+      <tr><td style="padding:18px 4px 0;font-size:13px;color:#44443f">If you did not ask for this code, you can ignore this email.</td></tr>
+    </table>
+  </td></tr></table></body></html>`;
 
   console.log(`[local-email] Sending OTP to ${to}: ${code}`);
 
@@ -102,7 +97,7 @@ async function sendOtpEmail(to: string, code: string) {
 // ─── Cookie Helpers ─────────────────────────────────────────────────────────
 const cookieOptions = {
   httpOnly: true,
-  secure: false, // In local dev we don't force secure/HTTPS
+  secure: process.env.COOKIE_SECURE === 'true',   // required over https: bootGuard.assertCookieSecurity() refuses to start otherwise
   sameSite: 'lax' as const,
   path: '/',
 };
@@ -147,7 +142,7 @@ export async function syncStrategyConfig() {
       riskScoreThreshold: 75,
       settlementBufferMin: 30,
       anchorName: process.env.ANCHOR_NAME || "My Local Anchor",
-      brandColor: process.env.ANCHOR_BRAND_COLOR || "#5a49c9",
+      brandColor: process.env.ANCHOR_BRAND_COLOR || "#45278f",
     };
 
     // Strategy configuration is seeded with id = 1 in baseline

@@ -1,0 +1,160 @@
+# ─── Isolated PUBLIC TESTNET DEMO overlay (single VM, own Postgres, real TLS) ───────────────────────────────────────────────
+#   docker compose -f infrastructure/docker/platform.yml -f infrastructure/docker/demo-testnet.yml --env-file .env.demo up -d --build
+# Differs from production.yml on purpose: Stellar TESTNET only (hard-set, not overridable), a LOCAL Postgres on its own volume (never RDS, so nothing is shared with
+# existing anchors), hostnames derived from DEMO_DOMAIN (e.g. testnet.nordstern.live) instead of the hard-coded production ones, and the founder/admin consoles run
+# on this VM. TLS: Let's Encrypt per-host certificates (TLS-ALPN-01), so a wildcard DNS record and port 443 are enough: no DNS-provider credentials.
+# Every secret is REQUIRED (the stack refuses to start on a default). Nothing but 80/443 is published.
+#
+# Anchor hostnames (created by the control-plane): <slug>.${DEMO_DOMAIN}  and  console-<slug>.${DEMO_DOMAIN}.   Platform: api./register./admin.${DEMO_DOMAIN}.
+# Secrets backend: REAL AWS Secrets Manager via the VM's instance role, under a DEDICATED prefix (SECRETS_PREFIX) so it cannot touch other anchors' secrets.
+# (LocalStack is ephemeral: a restart would wipe every anchor's credentials, so it is parked here.)
+
+x-demo-network: &demo-network
+  STELLAR_NETWORK: TESTNET
+  HORIZON_URL: https://horizon-testnet.stellar.org
+  NETWORK_PASSPHRASE: "Test SDF Network ; September 2015"
+  SOROBAN_RPC_URL: ${SOROBAN_RPC_URL:-https://soroban-testnet.stellar.org}
+
+services:
+  db:
+    environment:
+      POSTGRES_PASSWORD: ${DEMO_DB_PASSWORD:?set DEMO_DB_PASSWORD (>= 24 random chars)}
+    ports: !reset []
+
+  secrets:
+    profiles: ["localstack-disabled"]
+
+  traefik:
+    command:
+      - --providers.docker=true
+      - --providers.docker.exposedbydefault=false
+      - --providers.docker.network=nordstern-net
+      - --entrypoints.web.address=:80
+      - --entrypoints.websecure.address=:443
+      - --entrypoints.web.http.redirections.entrypoint.to=websecure
+      - --entrypoints.web.http.redirections.entrypoint.scheme=https
+      - --certificatesresolvers.le.acme.email=${ACME_EMAIL:?set ACME_EMAIL}
+      - --certificatesresolvers.le.acme.storage=/letsencrypt/acme.json
+      - --certificatesresolvers.le.acme.tlschallenge=true
+    ports: !override ["80:80", "443:443"]
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - letsencrypt:/letsencrypt
+
+  platform-migrate:
+    environment:
+      DATABASE_URL: postgres://anchor:${DEMO_DB_PASSWORD}@db:5432/platformdb
+
+  platform-api:
+    depends_on: !override
+      db: { condition: service_healthy }
+      platform-migrate: { condition: service_completed_successfully }
+      control-plane: { condition: service_started }
+      aggregator: { condition: service_started }
+    ports: !reset []
+    environment:
+      <<: *demo-network
+      NODE_ENV: production
+      DATABASE_URL: postgres://anchor:${DEMO_DB_PASSWORD}@db:5432/platformdb
+      JWT_ACCESS_SECRET: ${PLATFORM_JWT_ACCESS_SECRET:?set PLATFORM_JWT_ACCESS_SECRET (>= 32 chars)}
+      JWT_REFRESH_SECRET: ${PLATFORM_JWT_REFRESH_SECRET:?set PLATFORM_JWT_REFRESH_SECRET (>= 32 chars)}
+      SERVICE_SECRET: ${SERVICE_SECRET:?set SERVICE_SECRET}
+      AGGREGATOR_SERVICE_SECRET: ${AGGREGATOR_SERVICE_SECRET:?set AGGREGATOR_SERVICE_SECRET (>= 32 chars)}
+      CP_SERVICE_PASSWORD: ${CP_SERVICE_PASSWORD:?set CP_SERVICE_PASSWORD}
+      ADMIN_USERNAME: ${ADMIN_USERNAME:?set ADMIN_USERNAME}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set ADMIN_PASSWORD (>= 12 chars)}
+      COOKIE_SECURE: "true"
+      COOKIE_DOMAIN: ""                       # host-only cookies: each console/anchor host keeps its own session
+      APP_URL: https://register.${DEMO_DOMAIN:?set DEMO_DOMAIN, e.g. testnet.nordstern.live}
+      CONSOLE_URL: https://register.${DEMO_DOMAIN}
+      ANCHOR_DOMAIN_SUFFIX: ${DEMO_DOMAIN}
+      ANCHOR_PUBLIC_SCHEME: https
+      WALLET_PROOF_SIM_ACCOUNT: ${WALLET_PROOF_SIM_ACCOUNT:?set WALLET_PROOF_SIM_ACCOUNT (a funded testnet account)}
+      RESEND_API_KEY: ${RESEND_API_KEY:?set RESEND_API_KEY (OTP + onboarding email)}
+      SECRETS_BACKEND: aws
+      SECRETS_PREFIX: ${SECRETS_PREFIX:-nordstern-testnet-demo}
+      SECRETS_ENV: testnet
+      SECRETS_ENDPOINT: ""
+      AWS_ACCESS_KEY_ID: ""
+      AWS_SECRET_ACCESS_KEY: ""
+      AWS_REGION: ${AWS_REGION:-ap-south-1}
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.platform-api.rule=Host(`api.${DEMO_DOMAIN}`)
+      - traefik.http.routers.platform-api.entrypoints=websecure
+      - traefik.http.routers.platform-api.tls.certresolver=le
+      - traefik.http.services.platform-api.loadbalancer.server.port=4000
+
+  control-plane:
+    depends_on: !override
+      db: { condition: service_healthy }
+    ports: !reset []
+    environment:
+      <<: *demo-network
+      DB_PASSWORD: ${DEMO_DB_PASSWORD}
+      JWT_SECRET: ${CP_JWT_SECRET:?set CP_JWT_SECRET}
+      PLATFORM_JWT_ACCESS_SECRET: ${PLATFORM_JWT_ACCESS_SECRET}
+      SERVICE_SECRET: ${SERVICE_SECRET}
+      ANCHOR_DOMAIN_SUFFIX: ${DEMO_DOMAIN}
+      ANCHOR_PUBLIC_SCHEME: https
+      ANCHOR_TRAEFIK_ENTRYPOINT: websecure
+      ANCHOR_TRAEFIK_CERTRESOLVER: le
+      SEP45_WEB_AUTH_CONTRACT_ID: ${SEP45_WEB_AUTH_CONTRACT_ID:?set SEP45_WEB_AUTH_CONTRACT_ID (the live testnet web_auth contract)}
+      DIDIT_API_KEY: ${DIDIT_API_KEY:-}
+      DIDIT_WORKFLOW_ID: ${DIDIT_WORKFLOW_ID:-}
+      DIDIT_WEBHOOK_SECRET: ${DIDIT_WEBHOOK_SECRET:-}
+      SECRETS_PREFIX: ${SECRETS_PREFIX:-nordstern-testnet-demo}
+      SECRETS_ENV: testnet
+      SECRETS_ENDPOINT: ""
+      AWS_ACCESS_KEY_ID: ""
+      AWS_SECRET_ACCESS_KEY: ""
+      AWS_REGION: ${AWS_REGION:-ap-south-1}
+
+  aggregator:
+    depends_on: !override
+      db: { condition: service_healthy }
+    ports: !reset []
+    environment:
+      STELLAR_NETWORK: TESTNET
+      DATABASE_URL: postgres://anchor:${DEMO_DB_PASSWORD}@db:5432/aggregatordb
+      AGGREGATOR_SERVICE_SECRET: ${AGGREGATOR_SERVICE_SECRET}
+      ALLOW_PRIVATE_ANCHOR_HOSTS: "false"
+      TRUST_PROXY_HOPS: "1"
+      PUBLIC_CORS_ORIGINS: https://register.${DEMO_DOMAIN}
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.aggregator.rule=Host(`api.${DEMO_DOMAIN}`) && PathPrefix(`/aggregator/v1`)
+      - traefik.http.routers.aggregator.priority=100
+      - traefik.http.routers.aggregator.entrypoints=websecure
+      - traefik.http.routers.aggregator.tls.certresolver=le
+      - traefik.http.routers.aggregator.middlewares=aggregator-strip
+      - traefik.http.middlewares.aggregator-strip.stripprefix.prefixes=/aggregator
+      - traefik.http.services.aggregator.loadbalancer.server.port=3005
+
+  founder-console:
+    ports: !reset []
+    build:
+      args:
+        API_URL: http://platform-api:4000
+    labels: !override
+      - traefik.enable=true
+      - traefik.http.routers.founder.rule=Host(`register.${DEMO_DOMAIN}`)
+      - traefik.http.routers.founder.entrypoints=websecure
+      - traefik.http.routers.founder.tls.certresolver=le
+      - traefik.http.services.founder.loadbalancer.server.port=3000
+
+  admin-console:
+    ports: !reset []
+    build:
+      args:
+        API_URL: http://platform-api:4000
+        NEXT_PUBLIC_FOUNDER_URL: https://register.${DEMO_DOMAIN}
+    labels: !override
+      - traefik.enable=true
+      - traefik.http.routers.admin.rule=Host(`admin.${DEMO_DOMAIN}`)
+      - traefik.http.routers.admin.entrypoints=websecure
+      - traefik.http.routers.admin.tls.certresolver=le
+      - traefik.http.services.admin.loadbalancer.server.port=3000
+
+volumes:
+  letsencrypt:

@@ -12,10 +12,12 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "db:migrate": "tsx src/migrate.ts up",
-    "db:migrate:down": "tsx src/migrate.ts down"
+    "db:migrate:down": "tsx src/migrate.ts down",
+    "test:gaian-tools": "node --test scripts/gaian-g0/selftest.mjs scripts/gaian-g0/xdr.test.mjs scripts/gaian-g0/testnet.test.mjs"
   },
   "dependencies": {
     "@stellar/stellar-sdk": "^13.0.0",
+    "bignumber.js": "^9.3.1",
     "express": "^4.18.0",
     "node-pg-migrate": "^7.9.1",
     "pg": "^8.13.0",

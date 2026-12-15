@@ -8,7 +8,7 @@
  *  - STELLAR — official Stellar/SEP references we deliberately point at instead of
  *    duplicating protocol docs ourselves.
  *
- * Never hardcode a raw href in a component or in lib/content.ts — reference these
+ * Never hardcode a raw href in a component — reference these
  * so there is exactly one place to audit for dead links.
  */
 
@@ -22,10 +22,9 @@ const REGISTER_URL =
 const DOCS_ORIGIN =
   process.env.NEXT_PUBLIC_DOCS_URL ?? "https://docs.nordstern.live";
 
-/** Build a docs deep-link. `docs("engineering/architecture")` → …/docs/engineering/architecture */
+/** A page on the docs site, which serves from its root. `docs("engineering/architecture")` */
 export function docs(path = ""): string {
-  const clean = path.replace(/^\/+/, "");
-  return clean ? `${DOCS_ORIGIN}/docs/${clean}` : `${DOCS_ORIGIN}/docs`;
+  return path ? `${DOCS_ORIGIN}/${path}` : DOCS_ORIGIN;
 }
 
 /** Internal marketing routes (each backed by a real page under app/). */
@@ -33,50 +32,25 @@ export const ROUTES = {
   home: "/",
   about: "/about",
   contact: "/contact",
-  careers: "/careers",
-  pricing: "/pricing",
   security: "/security",
   privacy: "/privacy",
   terms: "/terms",
   cookies: "/cookies",
-  status: "/status",
   roadmap: "/roadmap",
-  customers: "/customers",
   integrations: "/integrations",
   architecture: "/architecture",
   identity: "/identity",
   anchorPlatform: "/anchor-platform",
   faq: "/faq",
-  blog: "/blog",
-  changelog: "/changelog",
   guides: "/guides",
-  download: "/download",
-} as const;
-
-/**
- * On-page section anchors. Root-relative (`/#build`) so they also work from a
- * sub-route: Next navigates home, then scrolls. IDs verified against the
- * rendered sections in app/page.tsx.
- */
-export const SECTIONS = {
-  top: "/#top",
-  platform: "/#platform",
-  audiences: "/#audiences",
-  outcomes: "/#outcomes",
-  mission: "/#mission",
-  build: "/#build",
-  mobileApp: "/#mobile-app",
-  trust: "/#trust",
-  resources: "/#resources",
-  faq: "/#faq",
-  cta: "/#cta",
 } as const;
 
 /** External apps/services. */
 export const EXTERNAL = {
   register: REGISTER_URL,
   docs: docs(),
-  ...siteConfig.links, // twitter, linkedin, github, discord
+  ...siteConfig.links, // twitter, github
+  evidence: `${siteConfig.links.github}/blob/main/docs/submission/EVIDENCE.md`,
   email: "hello@nordstern.live",
   sales: "sales@nordstern.live",
   support: "support@nordstern.live",
@@ -93,12 +67,7 @@ export const MAILTO = {
  * protocol specs. GitHub SEP files + developers.stellar.org roots are stable.
  */
 export const STELLAR = {
-  developers: "https://developers.stellar.org",
   anchorPlatform: "https://developers.stellar.org/platforms/anchor-platform",
-  horizon: "https://developers.stellar.org/docs/data/apis/horizon",
-  soroban: "https://developers.stellar.org/docs/build/smart-contracts/overview",
-  sdkJs: "https://github.com/stellar/js-stellar-sdk",
-  walletsKit: "https://stellarwalletskit.dev",
   sep: (n: 1 | 6 | 10 | 12 | 24 | 31 | 38) =>
     `https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-${String(
       n,

@@ -1,373 +1,141 @@
 'use client';
 
-import { useState, useEffect } from 'react';
-import { Button } from '@nordstern/shared-ui';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@nordstern/shared-ui';
-import { Input } from '@nordstern/shared-ui';
-import { Label } from '@nordstern/shared-ui';
-import { Keypair, Transaction, Networks } from '@stellar/stellar-sdk';
-import { Loader2, Play, Wallet, RefreshCw, Send, CheckCircle2, AlertCircle } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Keypair, Networks, Transaction } from '@stellar/stellar-sdk';
+import { Check } from 'lucide-react';
+import { Badge, Button, cn, errorText, Field, Input, Mono, PageHeader, Section } from '@nordstern/shared-ui';
+import { useMyAnchors } from '@/lib/session';
 
-interface LogMessage {
-  time: string;
-  type: 'info' | 'success' | 'error';
-  text: string;
+type Tone = 'info' | 'success' | 'error';
+interface Entry { time: string; tone: Tone; text: string }
+interface Anchor { asset: string; auth: string; transfer: string }
+
+const isLocal = (host: string) => /localhost|127\.0\.0\.1|sslip\.io/.test(host);
+const read = (toml: string, key: string) => new RegExp(`^\\s*${key}\\s*=\\s*"([^"]+)"`, 'm').exec(toml)?.[1];
+async function ok(res: Response, what: string) { if (!res.ok) throw new Error(`${what}. The anchor answered ${res.status}: ${(await res.text()).slice(0, 200)}`); return res; }
+
+function Step({ n, title, desc, done, children }: { n: number; title: string; desc: string; done?: boolean; children: React.ReactNode }) {
+  return (
+    <li className="px-0 py-5">
+      <div className="flex gap-4">
+        <span aria-hidden className={cn('w-5 shrink-0 text-[26px] font-semibold leading-none tracking-[-0.03em] tabular-nums', done ? 'text-subtle' : 'text-ink')}>{done ? <Check className="mt-1 size-5" /> : n}</span>
+        <div className="min-w-0 flex-1"><h2 className="text-base font-semibold tracking-[-0.01em]">{title}</h2><p className="mt-0.5 text-sm leading-relaxed text-subtle">{desc}</p><div className="mt-4 space-y-4">{children}</div></div>
+      </div>
+    </li>
+  );
 }
 
-export default function WalletSandbox() {
-  // Config state
-  const [subdomain, setSubdomain] = useState('manobendra-mandal-s-organization.anchors.localhost');
-  const [publicKey, setPublicKey] = useState('');
-  const [secretKey, setSecretKey] = useState('');
-  
-  // Dynamic metadata
-  const [currency, setCurrency] = useState('MANOBENDRAMA');
-  const [authUrl, setAuthUrl] = useState('');
-  const [sep24Url, setSep24Url] = useState('');
-  const [tomlLoaded, setTomlLoaded] = useState(false);
-
-  // Flow control
-  const [loading, setLoading] = useState(false);
-  const [logs, setLogs] = useState<LogMessage[]>([]);
+// Walks an anchor's public wallet protocol the way a customer's wallet would: find it, prove
+// you own an account, then open a purchase or sale. Throwaway testnet keys only.
+export default function TestWallet() {
+  const { data } = useMyAnchors();
+  const [domain, setDomain] = useState('');
+  const [keys, setKeys] = useState({ pub: '', secret: '' });
+  const [anchor, setAnchor] = useState<Anchor | null>(null);
+  const [funded, setFunded] = useState(false);
   const [jwt, setJwt] = useState('');
-  const [iframeUrl, setIframeUrl] = useState('');
-  const [txId, setTxId] = useState('');
-  const [txStatus, setTxStatus] = useState('');
+  const [flow, setFlow] = useState<{ url: string; id: string; status: string } | null>(null);
+  const [busy, setBusy] = useState('');
+  const [log, setLog] = useState<Entry[]>([]);
+  const poll = useRef<ReturnType<typeof setInterval>>(undefined);
 
-  // Auto-generate keys for developer convenience on mount
-  useEffect(() => {
-    generateNewKeys();
-  }, []);
+  const say = (text: string, tone: Tone = 'info') => setLog((l) => [{ time: new Date().toLocaleTimeString('en-IN'), tone, text }, ...l]);
+  const newKeys = () => { const k = Keypair.random(); setKeys({ pub: k.publicKey(), secret: k.secret() }); setFunded(false); setJwt(''); setFlow(null); };
+  useEffect(() => { newKeys(); return () => clearInterval(poll.current); }, []);
 
-  function log(text: string, type: LogMessage['type'] = 'info') {
-    const time = new Date().toLocaleTimeString();
-    setLogs((prev) => [{ time, type, text }, ...prev]);
+  // Start on the founder's own running anchor when there is one.
+  const own = data?.anchors.find((a) => a.status === 'active' && a.customerUrl)?.customerUrl;
+  useEffect(() => { if (own) setDomain((d) => d || own.replace(/^https?:\/\//, '').replace(/\/.*$/, '')); }, [own]);
+
+  async function run(name: string, fn: () => Promise<void>) {
+    setBusy(name);
+    try { await fn(); } catch (e) { say(errorText(e, 'That did not work.'), 'error'); } finally { setBusy(''); }
   }
 
-  function generateNewKeys() {
-    try {
-      const pair = Keypair.random();
-      setPublicKey(pair.publicKey());
-      setSecretKey(pair.secret());
-      log(`Generated new developer Stellar Keypair: ${pair.publicKey().slice(0, 8)}...`);
-    } catch (err: any) {
-      log(`Key generation failed: ${err.message}`, 'error');
-    }
-  }
-
-  // Step 1: Query stellar.toml
-  async function fetchToml() {
-    setLoading(true);
-    setTomlLoaded(false);
-    log(`Querying stellar.toml from http://${subdomain}/.well-known/stellar.toml...`);
-    try {
-      const res = await fetch(`http://${subdomain}/.well-known/stellar.toml`);
-      if (!res.ok) throw new Error(`toml fetch failed with status ${res.status}`);
-      const text = await res.text();
-      
-      // Basic TOML parser
-      const lines = text.split('\n');
-      let transferServer = '';
-      let webAuth = '';
-      let assetCode = 'USDC';
-
-      for (const line of lines) {
-        if (line.includes('TRANSFER_SERVER_SEP0024')) {
-          transferServer = line.split('=')[1].replace(/"/g, '').trim();
-        }
-        if (line.includes('WEB_AUTH_ENDPOINT')) {
-          webAuth = line.split('=')[1].replace(/"/g, '').trim();
-        }
-        if (line.includes('code=')) {
-          assetCode = line.split('=')[1].replace(/"/g, '').trim();
-        }
-      }
-
-      if (!transferServer || !webAuth) {
-        throw new Error('Could not parse TRANSFER_SERVER_SEP0024 or WEB_AUTH_ENDPOINT from toml');
-      }
-
-      setSep24Url(transferServer);
-      setAuthUrl(webAuth);
-      setCurrency(assetCode);
-      setTomlLoaded(true);
-      log(`Successfully loaded anchor metadata. Asset: ${assetCode}`, 'success');
-      log(`Web Auth endpoint: ${webAuth}`);
-      log(`Transfer server endpoint: ${transferServer}`);
-    } catch (err: any) {
-      log(`Failed to fetch anchor configuration: ${err.message}`, 'error');
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  // Step 2: Fund account via Friendbot
-  async function fundAccount() {
-    setLoading(true);
-    log(`Requesting testnet Friendbot funding for ${publicKey}...`);
-    try {
-      const res = await fetch(`https://friendbot.stellar.org?addr=${publicKey}`);
-      if (!res.ok) throw new Error('Friendbot failed. Account may already have funds.');
-      log(`Account funded successfully. Active on Stellar Testnet!`, 'success');
-    } catch (err: any) {
-      log(`Friendbot funding notice: ${err.message}`, 'info');
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  // Step 3: Run SEP-10 Auth Challenge & Sign Transaction
-  async function runAuth() {
-    setLoading(true);
-    log('Initiating SEP-10 authentication challenge flow...');
-    try {
-      // 1. Get Challenge XDR
-      const challengeRes = await fetch(`${authUrl}?account=${publicKey}`);
-      if (!challengeRes.ok) throw new Error(`Failed to request challenge XDR: ${await challengeRes.text()}`);
-      const challengeJson = await challengeRes.json();
-      const challengeXdr = challengeJson.transaction;
-      log('Received challenge transaction from anchor.');
-
-      // 2. Sign transaction locally using SDK
-      log('Signing challenge transaction with local secret key...');
-      const tx = new Transaction(challengeXdr, Networks.TESTNET);
-      const keypair = Keypair.fromSecret(secretKey);
-      tx.sign(keypair);
-      const signedXdr = tx.toXDR();
-
-      // 3. Post Signed Challenge back
-      log('Posting signed XDR challenge back to authenticate...');
-      const authRes = await fetch(authUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ transaction: signedXdr })
-      });
-      if (!authRes.ok) throw new Error(`Auth validation failed: ${await authRes.text()}`);
-      const authJson = await authRes.json();
-      setJwt(authJson.token);
-      log('✓ Authentication successful! JWT token acquired.', 'success');
-    } catch (err: any) {
-      log(`Authentication failed: ${err.message}`, 'error');
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  // Step 4: Initiate Deposit / Withdrawal Interactive flow
-  async function initiateInteractive(type: 'deposit' | 'withdraw') {
-    setLoading(true);
-    setIframeUrl('');
-    setTxStatus('');
-    log(`Initiating interactive ${type} flow...`);
-    try {
-      const endpoint = `${sep24Url}/transactions/${type}/interactive`;
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${jwt}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
-          asset_code: currency,
-          account: publicKey
-        })
-      });
-
-      if (!res.ok) throw new Error(`Interactive call failed: ${await res.text()}`);
-      const data = await res.json();
-      setIframeUrl(data.url);
-      setTxId(data.id);
-      log(`Interactive session created. Redirecting to transaction webview...`, 'success');
-      
-      // Start polling status
-      startStatusPoll(data.id);
-    } catch (err: any) {
-      log(`Failed to start interactive transaction: ${err.message}`, 'error');
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  // Poller to check transaction status
-  function startStatusPoll(id: string) {
-    const interval = setInterval(async () => {
-      try {
-        const res = await fetch(`${sep24Url}/transactions/transaction?id=${id}`, {
-          headers: { 'Authorization': `Bearer ${jwt}` }
-        });
-        if (!res.ok) return;
-        const data = await res.json();
-        const tx = data.transaction;
-        setTxStatus(tx.status);
-        if (tx.status === 'completed' || tx.status === 'error') {
-          clearInterval(interval);
-          log(`Transaction completed with final status: ${tx.status.toUpperCase()}`, 'success');
-        }
-      } catch {
-        // ignore errors
-      }
+  const find = () => run('find', async () => {
+    setAnchor(null); setJwt(''); setFlow(null);
+    const host = domain.trim().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+    const url = `${isLocal(host) ? 'http' : 'https'}://${host}/.well-known/stellar.toml`;
+    const toml = await (await ok(await fetch(url).catch(() => { throw new Error(`Could not reach ${url}. Check the address and that the anchor is running.`); }), 'Could not read the anchor’s file')).text();
+    const auth = read(toml, 'WEB_AUTH_ENDPOINT'), transfer = read(toml, 'TRANSFER_SERVER_SEP0024');
+    if (!auth || !transfer) throw new Error('The anchor’s file is missing its sign-in or transfer address.');
+    const asset = read(toml, 'code') ?? 'USDC';
+    setAnchor({ asset, auth, transfer });
+    say(`Found the anchor. It issues ${asset}.`, 'success');
+  });
+  const fund = () => run('fund', async () => {
+    const res = await fetch(`https://friendbot.stellar.org?addr=${keys.pub}`);
+    if (!res.ok) throw new Error('Friendbot did not fund the account. It may already have test XLM.');
+    setFunded(true); say('Added free test XLM to the account.', 'success');
+  });
+  const signIn = () => run('auth', async () => {
+    const challenge = await (await ok(await fetch(`${anchor!.auth}?account=${keys.pub}`), 'Could not get a sign-in request')).json();
+    const tx = new Transaction(challenge.transaction, Networks.TESTNET);
+    tx.sign(Keypair.fromSecret(keys.secret));
+    const res = await (await ok(await fetch(anchor!.auth, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ transaction: tx.toXDR() }) }), 'The anchor refused the signature')).json();
+    setJwt(res.token); say('Signed in. The anchor accepted this wallet’s signature.', 'success');
+  });
+  const start = (kind: 'deposit' | 'withdraw') => run(kind, async () => {
+    clearInterval(poll.current); setFlow(null);
+    const headers = { Authorization: `Bearer ${jwt}` };
+    const res = await (await ok(await fetch(`${anchor!.transfer}/transactions/${kind}/interactive`, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ asset_code: anchor!.asset, account: keys.pub }) }), `Could not start the ${kind === 'deposit' ? 'purchase' : 'sale'}`)).json();
+    setFlow({ url: res.url, id: res.id, status: 'incomplete' });
+    say(`Started a ${kind === 'deposit' ? 'purchase' : 'sale'}. Continue in the anchor’s page.`, 'success');
+    poll.current = setInterval(async () => {
+      const r = await fetch(`${anchor!.transfer}/transactions/transaction?id=${res.id}`, { headers }).catch(() => null);
+      if (!r?.ok) return;
+      const { status } = (await r.json()).transaction;
+      setFlow((f) => f && { ...f, status });
+      if (status === 'completed' || status === 'error') { clearInterval(poll.current); say(status === 'completed' ? 'Completed.' : 'The anchor stopped this transaction with an error.', status === 'completed' ? 'success' : 'error'); }
     }, 4000);
-  }
+  });
 
   return (
-    <div className="flex-1 space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h2 className="text-2xl font-bold tracking-tight">Wallet Sandbox</h2>
-          <p className="text-muted-foreground">
-            Test deposit and withdrawal flows against dynamic subdomains on Stellar Testnet.
-          </p>
-        </div>
-      </div>
-
-      <div className="grid gap-6 lg:grid-cols-12">
-        {/* Settings Panel */}
-        <div className="space-y-6 lg:col-span-5">
-          <Card>
-            <CardHeader>
-              <CardTitle>1. Anchor Subdomain</CardTitle>
-              <CardDescription>Specify which dynamic host to query.</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="space-y-2">
-                <Label htmlFor="subdomain">Home Domain</Label>
-                <Input
-                  id="subdomain"
-                  value={subdomain}
-                  onChange={(e) => setSubdomain(e.target.value)}
-                  placeholder="acme.anchors.localhost"
-                />
-              </div>
-              <Button onClick={fetchToml} disabled={loading} className="w-full">
-                {loading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCw className="mr-2 h-4 w-4" />}
-                Query stellar.toml
-              </Button>
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <div>
-                <CardTitle>2. Wallet Credentials</CardTitle>
-                <CardDescription>Sign transactions and receive/send tokens.</CardDescription>
-              </div>
-              <Button variant="outline" size="sm" onClick={generateNewKeys}>
-                Generate New
-              </Button>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="space-y-2">
-                <Label htmlFor="publicKey">Public Key (G...)</Label>
-                <Input
-                  id="publicKey"
-                  value={publicKey}
-                  onChange={(e) => setPublicKey(e.target.value)}
-                  className="font-mono text-xs"
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="secretKey">Secret Key (S...)</Label>
-                <Input
-                  id="secretKey"
-                  type="password"
-                  value={secretKey}
-                  onChange={(e) => setSecretKey(e.target.value)}
-                  className="font-mono text-xs"
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-4">
-                <Button onClick={fundAccount} disabled={loading} variant="outline" className="w-full">
-                  <Wallet className="mr-2 h-4 w-4" />
-                  Fund on Testnet
-                </Button>
-                <Button onClick={runAuth} disabled={loading || !tomlLoaded} className="w-full">
-                  <Send className="mr-2 h-4 w-4" />
-                  Authenticate
-                </Button>
-              </div>
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader>
-              <CardTitle>3. Initiate Transaction</CardTitle>
-              <CardDescription>Trigger interactive flows using authenticated sessions.</CardDescription>
-            </CardHeader>
-            <CardContent className="grid grid-cols-2 gap-4">
-              <Button
-                onClick={() => initiateInteractive('deposit')}
-                disabled={loading || !jwt}
-                variant="default"
-                className="w-full bg-up text-ink hover:bg-up/90"
-              >
-                <Play className="mr-2 h-4 w-4" />
-                Deposit
-              </Button>
-              <Button
-                onClick={() => initiateInteractive('withdraw')}
-                disabled={loading || !jwt}
-                variant="default"
-                className="w-full"
-              >
-                <Play className="mr-2 h-4 w-4" />
-                Withdraw
-              </Button>
-            </CardContent>
-          </Card>
-        </div>
-
-        {/* Logs and Iframe Panel */}
-        <div className="space-y-6 lg:col-span-7">
-          {iframeUrl ? (
-            <Card className="h-[620px] flex flex-col">
-              <CardHeader className="flex flex-row items-center justify-between pb-2 border-b">
-                <div>
-                  <CardTitle className="capitalize">Interactive Webview</CardTitle>
-                  <CardDescription>Transaction ID: <span className="font-mono text-xs">{txId}</span></CardDescription>
+    <>
+      <PageHeader title="Test wallet" desc="Try an anchor the way a customer’s wallet would. It uses a throwaway account on the Stellar test network." />
+      <div className="grid grid-cols-1 items-start gap-x-14 gap-y-12 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
+        <Section flush>
+          <ol className="divide-y divide-line">
+            <Step n={1} title="Find the anchor" desc="Reads the public file every anchor serves at its address." done={!!anchor}>
+              <form className="flex items-end gap-2" onSubmit={(e) => { e.preventDefault(); void find(); }}>
+                <Field label="Anchor address" className="min-w-0 flex-1"><Input value={domain} onChange={(e) => { setDomain(e.target.value); setAnchor(null); setJwt(''); }} placeholder="yourname.nordstern.live" autoCapitalize="none" spellCheck={false} /></Field>
+                <Button type="submit" variant={anchor ? 'outline' : 'default'} busy={busy === 'find'} disabled={!domain.trim() || !!busy}>Find</Button>
+              </form>
+            </Step>
+            <Step n={2} title="Get a test account" desc="We made a new key pair in this browser. It is gone when you leave the page." done={funded}>
+              <Mono className="block break-all rounded-md bg-surface px-3 py-2.5">{keys.pub || 'Creating…'}</Mono>
+              <div className="flex flex-wrap gap-2"><Button variant="outline" onClick={() => void fund()} busy={busy === 'fund'} disabled={!!busy || !keys.pub}>Add test XLM</Button><Button variant="ghost" onClick={newKeys} disabled={!!busy}>Make another</Button></div>
+              <details className="text-sm"><summary className="w-fit text-brand-700 underline-offset-4 hover:underline">Use your own test keys</summary>
+                <div className="mt-3 space-y-3">
+                  <Field label="Public key"><Input className="font-mono text-[13px]" value={keys.pub} onChange={(e) => { setKeys({ ...keys, pub: e.target.value.trim() }); setJwt(''); }} /></Field>
+                  <Field label="Secret key" hint="Testnet keys only. Never paste a key that holds real funds."><Input type="password" autoComplete="off" className="font-mono text-[13px]" value={keys.secret} onChange={(e) => { setKeys({ ...keys, secret: e.target.value.trim() }); setJwt(''); }} /></Field>
                 </div>
-                {txStatus && (
-                  <div className="flex items-center gap-1.5 px-3 py-1 rounded-pill text-xs font-semibold bg-success-50 text-success">
-                    <CheckCircle2 className="h-3.5 w-3.5" />
-                    {txStatus.toUpperCase()}
-                  </div>
-                )}
-              </CardHeader>
-              <div className="flex-1 bg-muted/20">
-                <iframe
-                  src={iframeUrl}
-                  className="w-full h-full border-none"
-                  title="Stellar Anchor Interactive Flow"
-                />
-              </div>
-            </Card>
-          ) : (
-            <Card className="h-[360px] flex flex-col">
-              <CardHeader>
-                <CardTitle>Activity Logger</CardTitle>
-                <CardDescription>Real-time updates of operations.</CardDescription>
-              </CardHeader>
-              <CardContent className="flex-1 overflow-y-auto font-mono text-xs space-y-2 bg-muted/30 p-4 rounded-md mx-6 mb-6">
-                {logs.length === 0 ? (
-                  <div className="text-muted-foreground text-center py-12">No activity logged yet. Click actions on the left.</div>
-                ) : (
-                  logs.map((log, i) => (
-                    <div key={i} className="flex gap-2 leading-relaxed">
-                      <span className="text-muted-foreground shrink-0">{log.time}</span>
-                      <span className={
-                        log.type === 'success' ? 'text-success font-medium' :
-                        log.type === 'error' ? 'text-destructive font-medium' :
-                        'text-foreground'
-                      }>
-                        {log.text}
-                      </span>
-                    </div>
-                  ))
-                )}
-              </CardContent>
-            </Card>
+              </details>
+            </Step>
+            <Step n={3} title="Sign in" desc="The wallet signs a message to prove it owns the account. Nothing is paid." done={!!jwt}>
+              <Button variant={anchor && !jwt ? 'default' : 'outline'} onClick={() => void signIn()} busy={busy === 'auth'} disabled={!anchor || !!busy}>Sign in with this account</Button>
+            </Step>
+            <Step n={4} title="Buy or sell" desc="Opens the anchor’s own page, as it appears inside a wallet.">
+              <div className="flex flex-wrap gap-2"><Button variant={jwt ? 'default' : 'outline'} onClick={() => void start('deposit')} busy={busy === 'deposit'} disabled={!jwt || !!busy}>Buy {anchor?.asset ?? 'USDC'}</Button><Button variant="outline" onClick={() => void start('withdraw')} busy={busy === 'withdraw'} disabled={!jwt || !!busy}>Sell {anchor?.asset ?? 'USDC'}</Button></div>
+            </Step>
+          </ol>
+        </Section>
+
+        <div className="space-y-12 lg:sticky lg:top-24">
+          {flow && (
+            <Section flush title="Anchor’s page" desc={<>Transaction <Mono>{flow.id}</Mono></>} action={<Badge tone={flow.status === 'completed' ? 'success' : flow.status === 'error' ? 'danger' : 'info'}>{flow.status.replace(/_/g, ' ')}</Badge>}>
+              <iframe src={flow.url} title="Anchor’s page" className="h-[600px] w-full border-t border-line" />
+            </Section>
           )}
+          <Section title="What happened" flush>
+            {log.length === 0 ? <p className="pb-5 text-sm text-subtle">Each request and its result will be listed here, newest first.</p> : (
+              <ol aria-live="polite" className="max-h-80 divide-y divide-line overflow-y-auto border-t border-line">
+                {log.map((l, i) => <li key={log.length - i} className="flex gap-4 px-0 py-2.5 text-sm"><time className="shrink-0 text-subtle tabular-nums">{l.time}</time><span className={cn('min-w-0 break-words', l.tone === 'success' && 'text-success', l.tone === 'error' && 'text-danger')}>{l.text}</span></li>)}
+              </ol>
+            )}
+          </Section>
         </div>
       </div>
-    </div>
+    </>
   );
 }

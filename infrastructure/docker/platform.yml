@@ -77,7 +77,7 @@ services:
       SERVICE_SECRET: ${SERVICE_SECRET:-dev-service-to-service-secret}
       MASTER_KEK: ${MASTER_KEK:?run anchor-service/scripts/setup-base.mjs and export MASTER_KEK}
       DOCKER_NETWORK: nordstern-net
-      AP_IMAGE: stellar/anchor-platform:latest
+      AP_IMAGE: stellar/anchor-platform:5.0.1
       BIZ_IMAGE: nordstern/business-server:dev
       ANCHOR_CONFIG_DIR: /anchor-configs
       ANCHOR_CONFIG_HOST_ROOT: ${ANCHOR_CONFIG_HOST_ROOT:?run anchor-service/scripts/setup-base.mjs and export ANCHOR_CONFIG_HOST_ROOT}
@@ -103,6 +103,9 @@ services:
       DIDIT_API_KEY: ${DIDIT_API_KEY:-}
       DIDIT_WORKFLOW_ID: ${DIDIT_WORKFLOW_ID:-}
       DIDIT_WEBHOOK_SECRET: ${DIDIT_WEBHOOK_SECRET:-}
+      # How long an approved KYC stays valid on every provisioned anchor (seconds). Empty keeps the business-server's
+      # 300 s TESTING default, which makes customers re-verify every 5 minutes. Set a deliberate value (e.g. 86400).
+      KYC_REVERIFY_TTL_SECONDS: ${KYC_REVERIFY_TTL_SECONDS:-}
       # SecretStore reader — pulls each anchor's PSP creds at container launch and
       # injects them (mirrors External Secrets Operator in prod). Same path as platform-api.
       SECRETS_PREFIX: nordstern
@@ -151,6 +154,14 @@ services:
     environment:
       PORT: 3005
       DATABASE_URL: postgres://anchor:anchor@db:5432/aggregatordb
+      # Registry writes (platform-api → POST /anchors) are authenticated; the aggregator fails
+      # closed without this. Dev default only — production.yml requires a real secret and the
+      # aggregator refuses to boot on mainnet with this default.
+      AGGREGATOR_SERVICE_SECRET: ${AGGREGATOR_SERVICE_SECRET:-dev-aggregator-service-secret-change-me}
+      STELLAR_NETWORK: ${STELLAR_NETWORK:-TESTNET}
+      # Dev anchors live on Docker DNS names / *.localhost (private). Ignored on mainnet and
+      # forced off in production.yml.
+      ALLOW_PRIVATE_ANCHOR_HOSTS: "true"
     networks: [nordstern-net]
 
   # ── One-shot schema push for the platform DB, then exits. ──
@@ -192,12 +203,20 @@ services:
       # founder's live anchor URLs ("my anchors" portfolio). Matches control-plane.
       ANCHOR_DOMAIN_SUFFIX: ${ANCHOR_DOMAIN_SUFFIX:-anchors.127.0.0.1.sslip.io}
       ANCHOR_PUBLIC_SCHEME: ${ANCHOR_PUBLIC_SCHEME:-http}
+      # Set COOKIE_SECURE=true (required, the API refuses to start otherwise) whenever ANCHOR_PUBLIC_SCHEME=https, e.g. a public testnet demo behind TLS.
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      COOKIE_DOMAIN: ${COOKIE_DOMAIN:-}
       # Network the provisioner runs on — surfaced to the redeem UI so custom
       # self-issued tokens are only offered on testnet (matches control-plane).
+      # Smart-wallet (C...) ownership proof (testnet only): any EXISTING testnet account, used only as the never-submitted
+      # simulation source. Unset => linking a passkey wallet to a customer profile is unavailable.
+      WALLET_PROOF_SIM_ACCOUNT: ${WALLET_PROOF_SIM_ACCOUNT:-}
+      SOROBAN_RPC_URL: ${SOROBAN_RPC_URL:-https://soroban-testnet.stellar.org}
       STELLAR_NETWORK: ${STELLAR_NETWORK:-TESTNET}
       # Integration wiring (this is what connects the three services):
       CONTROL_PLANE_URL: http://control-plane:3002
       AGGREGATOR_URL: http://aggregator:3005
+      AGGREGATOR_SERVICE_SECRET: ${AGGREGATOR_SERVICE_SECRET:-dev-aggregator-service-secret-change-me}
       CP_SERVICE_EMAIL: platform-service@nordstern.internal
       CP_SERVICE_PASSWORD: ${CP_SERVICE_PASSWORD:-dev-service-secret}
       # Shared secret for backend→platform service calls (e.g. business-server propagating

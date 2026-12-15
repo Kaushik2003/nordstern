@@ -1,35 +1,35 @@
 import type { Metadata, Viewport } from 'next';
 import { RootProvider } from 'fumadocs-ui/provider/next';
 import './global.css';
-import { clearSansText, clearSansDisplay } from '@/lib/fonts';
+import { archivo, clear } from '@/lib/fonts';
 
 export const metadata: Metadata = {
   metadataBase: new URL('https://docs.nordstern.live'),
   title: {
-    default: 'NordStern Docs — Launch a compliant Stellar anchor in India',
-    template: '%s · NordStern Docs',
+    default: 'NordStern documentation',
+    template: '%s | NordStern Docs',
   },
   description:
-    'Everything you need to launch and operate a compliant Stellar anchor in India — INR on/off-ramps, KYC, payment rails, and an operator console, fully managed by NordStern.',
+    'How to set up, run and build on a Stellar anchor with NordStern. Testnet pilot.',
   applicationName: 'NordStern Docs',
   openGraph: {
     type: 'website',
     siteName: 'NordStern Docs',
     title: 'NordStern Docs',
     description:
-      'Launch and operate a compliant Stellar anchor in India — the complete NordStern guide.',
+      'How to set up, run and build on a Stellar anchor with NordStern.',
   },
   twitter: {
     card: 'summary_large_image',
     title: 'NordStern Docs',
-    description: 'Launch and operate a compliant Stellar anchor in India.',
+    description: 'How to set up, run and build on a Stellar anchor with NordStern.',
   },
 };
 
 export const viewport: Viewport = {
   themeColor: [
-    { media: '(prefers-color-scheme: light)', color: '#fbfaff' },
-    { media: '(prefers-color-scheme: dark)', color: '#121016' },
+    { media: '(prefers-color-scheme: light)', color: '#f8f6ea' },
+    { media: '(prefers-color-scheme: dark)', color: '#000000' },
   ],
 };
 
@@ -37,7 +37,7 @@ export default function Layout({ children }: LayoutProps<'/'>) {
   return (
     <html
       lang="en"
-      className={`${clearSansText.variable} ${clearSansDisplay.variable}`}
+      className={`${clear.variable} ${archivo.variable}`}
       suppressHydrationWarning
     >
       <body className="flex flex-col min-h-screen font-sans antialiased">

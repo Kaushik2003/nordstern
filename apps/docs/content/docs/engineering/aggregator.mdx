@@ -11,7 +11,23 @@ The **Aggregator** (`anchor-template/aggregator-service`) is the registry and ro
 
 ## Dynamic Registry
 
-When the Control Plane successfully provisions a new anchor, the Platform API automatically registers the anchor with the Aggregator using `POST /anchors`. 
+When the Control Plane successfully provisions a new anchor, the Platform API automatically registers the anchor with the Aggregator using `POST /anchors`.
+
+<Callout type="info" title="Registration is authenticated and validated">
+  `POST /anchors` is **internal-only** and requires the shared `x-service-secret` (`AGGREGATOR_SERVICE_SECRET`; the service fails closed without it and, on mainnet, refuses to boot without a strong one). The payload is validated: `domain` must be a bare public hostname, `api_url` must be https on a public host **or** exactly that anchor's own `business-server-<slug>:3000`, issuers must be valid Stellar keys, and the declared `network` must match the aggregator's. Outbound fetches to anchors resolve DNS once, reject non-public addresses and **pin the connection** to the validated IPs (no DNS-rebinding window).
+</Callout>
+
+## Public read API (`/v1`)
+
+The Nordstern SDK consumes a separate, versioned, read-mostly API. Production exposes **only** `https://api.nordstern.live/aggregator/v1/*`; the legacy routes (including registration) stay internal.
+
+| Route | Purpose |
+|---|---|
+| `GET /v1/anchors`, `/v1/anchors/:id` | Network-scoped anchors with issuer-qualified assets and the anchor's `stellar.toml` URL |
+| `GET /v1/capabilities`, `/v1/health` | Aggregate assets/rails, liveness |
+| `POST /v1/quotes`, `GET /v1/quotes/:id` | Ranked **indicative** quotes (`binding: false`), decimal-string money, buy and sell, each anchor's own live rate and limits |
+
+Quotes are **INR only** (other currencies get `400 unsupported_currency`) and enforce the anchor's min/max (live limits, else the registration's; `limits.source: "unknown"` means none declared, not unlimited). See the [SDK docs](/sdk).
 
 The registry keeps track of:
 * The anchor domain, slug, and private internal container API URL (e.g. `http://business-server-<slug>:3000`).
@@ -27,8 +43,8 @@ The quote engine (`quote.ts`) calculates transaction quotes and stores them in `
 2. It calculates fees using the formula: `fee = fixed_amount + (transaction_amount * percentage)`.
 3. It resolves the FX rate.
 
-<Callout type="warn" title="Hardcoded FX Exchange Rate">
-  The Aggregator currently uses a hardcoded constant **`FX_RATE_INR_USDC = 88.50`** for quotes in local development. Live market FX feeds (such as CoinMarketCap quotes) are designed but disabled in this sandbox environment.
+<Callout type="info" title="No fallback FX rate">
+  The aggregator has **no default INR rate**. Both `/v1/quotes` and the legacy `/quote` take the rate from **each anchor's own** `GET /api/quote` (what that anchor will actually price with). An anchor that cannot supply one is left out and listed in the response's `unavailable` array; if no eligible anchor can be priced the call fails with `503 rate_unavailable`. Quotes are indicative either way.
 </Callout>
 
 ---
@@ -74,7 +90,7 @@ When a client starts a transaction via `POST /transactions/start` on the aggrega
 
 ## Traceability Links
 
-* Registry routing: [`anchor-template/aggregator-service/src/routes/`](file:///Users/manobendramandal/Desktop/code/nordstern/anchor-template/aggregator-service/src/routes/)
-* Routing scoring algorithm: [`anchor-template/aggregator-service/src/routing.ts`](file:///Users/manobendramandal/Desktop/code/nordstern/anchor-template/aggregator-service/src/routing.ts)
-* Quote calculations: [`anchor-template/aggregator-service/src/quote.ts`](file:///Users/manobendramandal/Desktop/code/nordstern/anchor-template/aggregator-service/src/quote.ts)
-* Health background checker: [`anchor-template/aggregator-service/src/health.ts`](file:///Users/manobendramandal/Desktop/code/nordstern/anchor-template/aggregator-service/src/health.ts)
+* Registry routing: [`anchor-template/aggregator-service/src/v1.ts`](../../../../../anchor-template/aggregator-service/src/v1.ts)
+* Routing scoring algorithm: [`anchor-template/aggregator-service/src/routing.ts`](../../../../../anchor-template/aggregator-service/src/routing.ts)
+* Quote calculations: [`anchor-template/aggregator-service/src/quote.ts`](../../../../../anchor-template/aggregator-service/src/quote.ts)
+* Health background checker: [`anchor-template/aggregator-service/src/health.ts`](../../../../../anchor-template/aggregator-service/src/health.ts)

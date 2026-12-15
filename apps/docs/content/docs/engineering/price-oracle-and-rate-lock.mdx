@@ -1,0 +1,70 @@
+---
+title: Price oracle & rate locks
+description: How the Reflector reference guard, deposit/withdrawal rate locks, the durable treasury ledger and payout idempotency fit together, and what is still unverified live.
+---
+
+import { Callout } from 'fumadocs-ui/components/callout';
+
+<Callout type="warn" title="Not verified against live systems">
+  Everything here is tested against faithful fakes and real Postgres. Two things must be verified live before any release: **B6** (the SDK against a provisioned anchor) and **Anchor Platform `amount_out` / expiry synchronisation** (the locked INR and expiry are not yet written to the AP transaction). Live Horizon and live Cashfree behaviour is likewise unexercised.
+</Callout>
+
+## Principles
+
+1. **The anchor's own rate is the only executable price.** There is no hardcoded fallback anywhere: a feed outage yields a bounded, flagged last-real value, then an explicit `unavailable`.
+2. **Reflector is read-only reference data.** It never sets, replaces or falls back to a price. A testnet anchor may show *mainnet* reference data, always labelled as such.
+3. **The guard only gates the creation of a new order.** It is consulted when a deposit order is minted or a withdrawal rate is locked, and never again. An order or quote already agreed is immune to oracle and feed outages.
+4. **Fail open on missing data, block only on positive evidence.** Unavailable, stale (> 10 minutes) or skewed references produce `degraded`, which proceeds. `enforce` can only block on a fresh reference showing a strong disagreement or a USDC depeg.
+5. **Advisory by default.** `enforce` is an explicit, audited opt-in.
+
+## Price guard
+
+| Mode | Behaviour |
+|---|---|
+| `off` | The oracle is not consulted. |
+| `advisory` (default) | Records the verdict (and audit metadata) and logs warnings. Never blocks. |
+| `enforce` | Refuses to **start** a new order on a fresh reference that disagrees by ≥ `blockBps` (default 300), or when USDC is ≥ `depegBlockBps` (default 100) from \$1. |
+
+Thresholds live in `anchor_settings` and are editable by an owner/admin in the operator console (**Pricing & Limits → Price oracle**). They are bounds-checked (`staleSec` can never exceed 600), need a coded reason and a note, are audit-logged with before/after, and apply without a restart. Corrupt stored config is ignored and the environment defaults apply.
+
+## Withdrawal rate lock
+
+1. The page (or native app) shows an **indicative** estimate. Nothing is locked; no address or memo is shown.
+2. An **explicit confirmation** (`POST /sep24/interactive/withdraw/confirm`, or `POST /customer/withdraw/:id/confirm` with `{"confirm": true}`) locks one immutable quote: rate, USDC, fee, final INR, expiry (`WITHDRAWAL_QUOTE_WINDOW_SEC`, default 900). Opening a page never locks.
+3. The customer sends exactly the quoted USDC with the memo before expiry. Timeliness is the **on-chain inclusion time**, never when the poller noticed.
+4. Only an exact, on-time payment is paid automatically, at the locked INR. Partial, over-paid, late, early, duplicate and unquoted payments are held for operator review; the system never reprices received funds.
+
+## Treasury ledger
+
+Every inbound USDC payment is ingested into `treasury_inbound` from a **database-persisted Horizon cursor**, one row per payment *operation* (a transaction can carry several). A page and its cursor commit together, so downtime or volume can delay but never skip a payment. Matching to quotes is by memo with **no age limit**, so arbitrarily late payments are found, classified `late` and queued; unmatched payments stay visible.
+
+## Payout idempotency
+
+`PayoutProvider.disburse()` is idempotent on `idempotencyKey` (the SEP-24 transaction id). A timeout, lost response, 5xx or any unclassified error parks the payout as `unknown`; it is never re-sent, and `status()` is asked what the PSP holds (`not_found` releases it for an idempotent retry). A `pending` result is polled, not re-sent.
+
+## Operator actions
+
+| Action | Who | Recorded |
+|---|---|---|
+| Approve / reject a held payment | owner, admin | coded reason, note ≥ 10 chars, audit log (atomic) |
+| Resolve excess / duplicate funds (refunded with tx hash, or retained) | owner, admin | same |
+| Change guard mode / thresholds | owner, admin | same, with before → after |
+
+Duplicates can never be paid out. An overpayment pays only the quoted USDC; the surplus is its own ledger entry.
+
+## Audit metadata
+
+Deposit orders (`razorpay_payments`) and withdrawal quotes carry the reference price, its timestamp, the deviation in basis points and the guard status and mode **as at the moment the rate was locked**. `GET /admin/price-audit` lists them; the console shows the recent history and a 24-hour summary.
+
+## Configuration
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `PRICE_GUARD_MODE` | `advisory` | `off` · `advisory` · `enforce` (unrecognised values fall back to `advisory`) |
+| `PRICE_GUARD_WARN_BPS` / `_BLOCK_BPS` | 100 / 300 | Rate-vs-reference thresholds |
+| `PRICE_GUARD_STALE_SEC` | 600 | Reference older than this is ignored (capped at 600) |
+| `PRICE_GUARD_DEPEG_WARN_BPS` / `_BLOCK_BPS` | 50 / 100 | USDC peg thresholds |
+| `REFLECTOR_RPC_URL` | public endpoint | Soroban RPC; use a dedicated provider in production |
+| `REFLECTOR_DEADLINE_MS` | 3000 | The most a new order waits for the guard |
+| `WITHDRAWAL_QUOTE_WINDOW_SEC` | 900 | Payment window after a withdrawal rate is locked |
+| `TREASURY_SCAN_LOOKBACK_DAYS` | 30 | First-run lookback (`0` = full history); the cursor is authoritative afterwards |

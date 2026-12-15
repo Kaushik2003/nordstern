@@ -1,90 +1,38 @@
 'use client';
 
-import { useMe } from '@/lib/session';
-import { useRouter, usePathname } from 'next/navigation';
 import { useEffect } from 'react';
-import { Sidebar } from '@/components/sidebar';
-import { Avatar, AvatarFallback, AvatarImage } from '@nordstern/shared-ui';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@nordstern/shared-ui';
-import { Button } from '@nordstern/shared-ui';
+import { usePathname, useRouter } from 'next/navigation';
+import { FlaskConical, LayoutDashboard } from 'lucide-react';
 import { api } from '@nordstern/shared-auth';
-import { Loader2, LogOut } from 'lucide-react';
+import { ConsoleShell, RowsSkeleton, type ShellNavSection } from '@nordstern/shared-ui';
+import { useMe, useMyAnchors } from '@/lib/session';
+
+// Organisation-level only. Treasury, transactions and customers belong to each anchor's own
+// operator console. Add an entry here when its page exists, not before.
+const sections: ShellNavSection[] = [{ items: [
+  { label: 'Anchors', href: '/overview', icon: LayoutDashboard },
+  { label: 'Test wallet', href: '/wallet', icon: FlaskConical },
+] }];
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
   const { data, isLoading, isError } = useMe();
+  const { data: mine } = useMyAnchors();
 
-  useEffect(() => {
-    if (isError) {
-      router.push(`/login?redirect=${encodeURIComponent(pathname)}`);
-    }
-  }, [isError, router, pathname]);
+  useEffect(() => { if (isError) router.push(`/login?redirect=${encodeURIComponent(pathname)}`); }, [isError, router, pathname]);
 
-  async function handleSignOut() {
-    try {
-      await api.post('/auth/logout');
-    } catch {
-      // Ignore errors on logout
-    }
+  async function signOut() {
+    await api.post('/auth/logout').catch(() => {});
     router.push('/login');
   }
 
-  if (isLoading || !data) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-background">
-        <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-      </div>
-    );
-  }
-
-  const user = data.user;
+  if (isLoading || !data) return <div className="mx-auto max-w-3xl py-24"><RowsSkeleton rows={4} /></div>;
+  const allTestnet = !!mine?.anchors.length && mine.anchors.every((a) => a.network === 'testnet');
 
   return (
-    <div className="flex min-h-screen w-full bg-background">
-      <Sidebar />
-      <div className="flex flex-1 flex-col overflow-hidden">
-        <header className="sticky top-0 z-30 flex h-16 items-center justify-between border-b bg-background px-6 shadow-sm">
-          <div className="flex items-center gap-4">
-            <h1 className="text-sm font-medium text-muted-foreground capitalize">
-              {pathname.split('/')[1] || 'Dashboard'}
-            </h1>
-          </div>
-          <div className="flex items-center gap-4">
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button variant="ghost" className="relative h-8 w-8 rounded-full">
-                  <Avatar className="h-8 w-8">
-                    <AvatarFallback className="bg-primary/10 text-primary">
-                      {(user.fullName || user.email).charAt(0).toUpperCase()}
-                    </AvatarFallback>
-                  </Avatar>
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent className="w-56" align="end" forceMount>
-                <DropdownMenuLabel className="font-normal">
-                  <div className="flex flex-col space-y-1">
-                    <p className="text-sm font-medium leading-none">{user.fullName || user.email}</p>
-                    <p className="text-xs leading-none text-muted-foreground">
-                      {user.email}
-                    </p>
-                  </div>
-                </DropdownMenuLabel>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem onClick={handleSignOut} className="cursor-pointer text-destructive focus:text-destructive">
-                  <LogOut className="mr-2 h-4 w-4" />
-                  <span>Log out</span>
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
-        </header>
-        <main className="flex-1 overflow-auto bg-muted/20 p-6">
-          <div className="mx-auto max-w-5xl">
-            {children}
-          </div>
-        </main>
-      </div>
-    </div>
+    <ConsoleShell name="Founder" context={data.organizations?.[0]?.name ?? 'Your organisation'} user={data.user.fullName || data.user.email} network={allTestnet ? 'testnet' : undefined} sections={sections} onSignOut={signOut}>
+      {children}
+    </ConsoleShell>
   );
 }

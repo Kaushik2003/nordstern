@@ -48,6 +48,10 @@ const schema = z.object({
   // testnet (custom tokens are minted, which is forbidden on mainnet). Mirrors the
   // control-plane's own STELLAR_NETWORK; defaults to testnet.
   STELLAR_NETWORK: z.string().default('TESTNET'),
+  // Smart-wallet (C...) ownership proof: a Soroban RPC to simulate the signed authorization against, and ANY existing
+  // testnet account to use as the (never-submitted) simulation source. Unset => contract-wallet linking is unavailable.
+  SOROBAN_RPC_URL: z.string().default('https://soroban-testnet.stellar.org'),
+  WALLET_PROOF_SIM_ACCOUNT: z.string().optional(),
 
   // ── SecretStore (PSP/banking credentials — NEVER stored in the DB) ──────────
   // One AWS Secrets Manager secret per anchor at `${SECRETS_PREFIX}/${SECRETS_ENV}/anchor/${slug}`
@@ -84,6 +88,11 @@ if (env.NODE_ENV === 'production') {
       'Set strong, unique values (see the deployment checklist).',
     );
   }
+}
+
+// A deployment that serves anchors/consoles over https must never issue cookies that browsers will also send over plain http.
+if ((env.ANCHOR_PUBLIC_SCHEME === 'https' || env.NODE_ENV === 'production') && !env.COOKIE_SECURE) {
+  throw new Error('Refusing to start: COOKIE_SECURE must be "true" when ANCHOR_PUBLIC_SCHEME=https or NODE_ENV=production (session cookies would be sent over plain http).');
 }
 
 export type Env = z.infer<typeof schema>;

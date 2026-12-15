@@ -2,14 +2,10 @@ import type { BadgeTone } from '@/components/ui/badge';
 
 // ─── Money & time formatting (one source of truth) ──────────────────────────────
 export const num = (v: string | number | null | undefined, dp = 2): string =>
-  v == null || v === '' ? '—' : Number(v).toLocaleString(undefined, { maximumFractionDigits: dp, minimumFractionDigits: dp });
+  v == null || v === '' ? '—' : Number(v).toLocaleString('en-IN', { maximumFractionDigits: dp, minimumFractionDigits: dp });
 
 export const inr = (v: string | number | null | undefined): string =>
   v == null || v === '' ? '—' : `₹${num(v)}`;
-
-// USD — the token side of an INR↔USDC anchor is dollar-denominated (USDC ≈ USD).
-export const usd = (v: string | number | null | undefined): string =>
-  v == null || v === '' ? '—' : `$${num(v)}`;
 
 // Which currency a transaction leg is in: an anchor bridges INR (fiat) ↔ the token (USDC/$).
 //   deposit  (on-ramp):  in = INR,   out = token
@@ -17,17 +13,17 @@ export const usd = (v: string | number | null | undefined): string =>
 export const legIsInr = (kind: string, leg: 'in' | 'out'): boolean =>
   kind === 'withdrawal' ? leg === 'out' : leg === 'in';
 
-// Format a transaction leg with the right symbol (₹ for the INR side, $ for the token side).
-export const legAmount = (kind: string, leg: 'in' | 'out', v: string | number | null | undefined): string =>
-  legIsInr(kind, leg) ? inr(v) : usd(v);
-
 // Format an on-chain amount with the anchor's asset code (e.g. "10.00 DIDITTEST"). The unit
 // is per-anchor, so always pass the code from useAnchor(); do NOT hardcode "USDC".
 export const assetAmt = (v: string | number | null | undefined, code: string): string =>
   v == null || v === '' ? '—' : `${num(v)} ${code}`;
 
+/** Seven decimals are exact on Stellar; trailing zeros past the second are noise. */
+export const exact = (v: string | number | null | undefined): string =>
+  v == null || v === '' ? '—' : Number(v).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 7 });
+
 export const dateTime = (v: string | null | undefined): string =>
-  v ? new Date(v).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '—';
+  v ? new Date(v).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }) : '—';
 
 // "just now", "3m ago", "2h ago", "5d ago" — for the live activity feed.
 export function relativeTime(ms: number): string {
@@ -51,20 +47,33 @@ export function txStatus(status: string): { tone: BadgeTone; label: string; stuc
   const s = status.toLowerCase();
   if (s === 'completed') return { tone: 'success', label: 'Completed', stuck: false };
   if (s === 'refunded') return { tone: 'neutral', label: 'Refunded', stuck: false };
-  if (s === 'error') return { tone: 'danger', label: 'Error', stuck: true };
+  if (s === 'error') return { tone: 'danger', label: 'Failed', stuck: true };
   if (s === 'expired') return { tone: 'danger', label: 'Expired', stuck: true };
-  if (s.startsWith('pending_user')) return { tone: 'warning', label: 'Awaiting user', stuck: false };
+  if (s.startsWith('pending_user')) return { tone: 'warning', label: 'Awaiting customer', stuck: false };
   if (s.startsWith('pending_anchor')) return { tone: 'info', label: 'Processing', stuck: false };
   if (s.startsWith('pending')) return { tone: 'info', label: 'Processing', stuck: false };
   if (s === 'incomplete') return { tone: 'neutral', label: 'Incomplete', stuck: false };
-  return { tone: 'neutral', label: status, stuck: false };
+  return { tone: 'neutral', label: words(status), stuck: false };
 }
 
-// Health string ("up"/"down"/percentage) → tone.
-export function healthTone(v: string | null | undefined): BadgeTone {
-  if (!v) return 'neutral';
-  const s = String(v).toLowerCase();
-  if (s === 'up' || s === 'ok' || s === 'healthy' || s.startsWith('100') || s.startsWith('99')) return 'success';
-  if (s === 'down' || s === 'error' || s === 'unhealthy') return 'danger';
-  return 'warning';
+/**
+ * How far each side of a transaction has got: 0 not happened, 0.5 being checked, 1 confirmed.
+ * The customer app's version is `sidesOf` in its lib/phase.ts.
+ */
+export function legSides(kind: string, status: string, stellarTx?: string | null): { bank: number; stellar: number } {
+  const s = status.toLowerCase();
+  if (s === 'completed') return { bank: 1, stellar: 1 };
+  const first = s === 'pending_stellar' ? 1 : s === 'pending_anchor' || s === 'pending_external' ? 0.5 : 0;
+  const onLedger = stellarTx ? 1 : 0;
+  return kind === 'withdrawal' ? { bank: 0, stellar: onLedger || first } : { bank: first, stellar: onLedger };
 }
+
+/** Customers buy and sell. "Deposit" and "withdrawal" are the protocol's words, not the operator's. */
+export const kindLabel = (kind: string): string => (kind === 'withdrawal' ? 'Sale' : 'Purchase');
+
+/** A transaction leg in its own currency: INR on the bank side, the anchor's asset on the Stellar side. */
+export const legAmount = (kind: string, leg: 'in' | 'out', v: string | number | null | undefined, code: string): string =>
+  legIsInr(kind, leg) ? inr(v) : assetAmt(v, code);
+
+/** snake_case codes from the server, as a sentence-case phrase. */
+export const words = (code: string): string => { const t = code.replace(/[_.]/g, ' '); return t.charAt(0).toUpperCase() + t.slice(1); };

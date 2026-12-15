@@ -26,7 +26,7 @@ export async function startSell(session: SettlementSession, amount: string, asse
 }
 
 // ── Customer-language transaction view ──────────────────────────────────────────
-export type Phase = 'awaiting_payment' | 'payment_received' | 'processing' | 'completing' | 'completed' | 'failed' | 'refunded';
+export type Phase = 'awaiting_payment' | 'payment_received' | 'processing' | 'on_hold' | 'completing' | 'completed' | 'failed' | 'refunded';
 
 export interface CustomerTx {
   id: string;
@@ -55,11 +55,20 @@ export async function myTransactions(): Promise<CustomerTx[]> {
   return body.transactions;
 }
 
-// Where to send the asset for a withdrawal (native "click to send").
-export async function withdrawInstructions(txId: string): Promise<{ treasury: string; memo: string; assetCode: string }> {
-  const r = await fetch(`/biz/customer/withdraw/${txId}`, { credentials: 'include' });
-  if (!r.ok) throw new Error('Could not load transfer details');
-  return r.json();
+export interface LockedWithdrawal {
+  locked: true; treasury: string; memo: string; assetCode: string;
+  quote: { amountUsdc: string; inrPerUsdc: string; feeInr: string; amountInr: string; lockedAt: string; expiresAt: string };
+}
+
+// Locking is an EXPLICIT customer act: opening a screen never locks a rate or reveals where to send.
+// Call this only from a "Confirm and lock rate" button. Idempotent (a repeat returns the same locked terms).
+export async function confirmWithdrawal(txId: string): Promise<LockedWithdrawal> {
+  const r = await fetch(`/biz/customer/withdraw/${txId}/confirm`, {
+    method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ confirm: true }),
+  });
+  const b = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(b.message ?? 'Could not lock the rate. Nothing was sent.');
+  return b as LockedWithdrawal;
 }
 
 // Native send: build the asset payment to the treasury with the required memo, sign it in the
@@ -95,7 +104,10 @@ function toPhase(kind: 'buy' | 'sell', status: string): Phase {
   const s = status.toLowerCase();
   if (s === 'completed') return 'completed';
   if (s === 'refunded') return 'refunded';
-  if (s === 'error' || s === 'expired') return 'failed';
+  // SEP-24 terminal failures: without these a refused transfer would show a spinner forever.
+  if (['error', 'expired', 'no_market', 'too_small', 'too_large'].includes(s)) return 'failed';
+  // A compliance review: the customer should know it is paused on purpose, not stuck.
+  if (s === 'on_hold') return 'on_hold';
   if (s === 'pending_stellar') return 'completing';
   if (s === 'pending_anchor' || s === 'pending_external') return 'processing';
   if (s.startsWith('pending_user')) return 'awaiting_payment';

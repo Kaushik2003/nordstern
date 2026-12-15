@@ -27,6 +27,7 @@ export function Screen({
     <SafeAreaView edges={edges} style={{ flex: 1, backgroundColor: c.canvas }}>
       {scroll ? (
         <ScrollView
+          keyboardShouldPersistTaps="handled"
           contentContainerStyle={[{ paddingBottom: 24 }, contentStyle]}
           showsVerticalScrollIndicator={false}>
           {children}
@@ -65,13 +66,13 @@ export function FlowHeader({
       }}>
       <View style={{ width: 38 }}>
         {!hideBack && (
-          <CircleButton onPress={onBack ?? (() => router.back())}>
+          <CircleButton accessibilityLabel="Back" onPress={onBack ?? (() => router.back())}>
             <Icon name="back" size={18} color={c.text} />
           </CircleButton>
         )}
       </View>
       {!!title && (
-        <AppText variant="title" style={{ position: 'absolute', left: 0, right: 0, textAlign: 'center' }}>
+        <AppText variant="title" style={{ flex: 1, paddingHorizontal: 10, textAlign: 'center' }}>
           {title}
         </AppText>
       )}

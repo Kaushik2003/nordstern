@@ -57,6 +57,16 @@ function ensureKit(): void {
   inited = true;
 }
 
+// ── Automated-test seam (TESTNET ONLY) ───────────────────────────────────────────────────────────────────────────────
+// Browser automation cannot drive a wallet extension. When the image is built with NEXT_PUBLIC_E2E_WALLET=testnet AND the wallet network is the
+// Stellar testnet, a test harness may expose `window.__NS_E2E_WALLET__ = { address, sign(xdr) }` (the key stays in the harness process). It is a no-op
+// in every other build and can never be active on mainnet.
+type E2eWallet = { address: string; sign: (xdr: string) => Promise<string> };
+function e2eWallet(): E2eWallet | null {
+  if (process.env.NEXT_PUBLIC_E2E_WALLET !== 'testnet' || typeof window === 'undefined' || NET_PASS.includes('Public Global')) return null;
+  return (window as unknown as { __NS_E2E_WALLET__?: E2eWallet }).__NS_E2E_WALLET__ ?? null;
+}
+
 // The address for a connection ESTABLISHED this session via connect() (the auth modal). We
 // gate checkConnected() on this — not on getAddress() — because a wallet like Freighter will
 // hand back a cached public key even for a site it has never been granted access to. Signing
@@ -69,6 +79,7 @@ let establishedAddress: string | null = null;
 // authModal() triggers the wallet's access grant (e.g. Freighter requestAccess), which
 // allowlists this site so subsequent signTransaction calls are permitted.
 export async function connect(): Promise<string> {
+  const t = e2eWallet(); if (t) { establishedAddress = t.address; return t.address; }
   ensureKit();
   const { address } = await StellarWalletsKit.authModal();
   if (!address) throw new Error('Connection cancelled');
@@ -91,6 +102,7 @@ export async function checkConnected(): Promise<string | null> {
 
 // Signs an XDR transaction with the connected wallet. Rejects if the user declines.
 export async function signTransaction(xdr: string): Promise<string> {
+  const t = e2eWallet(); if (t) return t.sign(xdr);
   ensureKit();
   const { signedTxXdr } = await StellarWalletsKit.signTransaction(xdr, { networkPassphrase: NET_PASS });
   return signedTxXdr;

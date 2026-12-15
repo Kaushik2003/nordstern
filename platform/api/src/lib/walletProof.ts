@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { Account, Keypair, Networks, Operation, TransactionBuilder, Transaction } from '@stellar/stellar-sdk';
+import { Account, Address, Asset, Contract, Keypair, Networks, Operation, StrKey, TransactionBuilder, Transaction, nativeToScVal, xdr } from '@stellar/stellar-sdk';
 
 // ─── Wallet ownership proof (Identity Phase 1) ───────────────────────────────────
 // A customer proves control of a Stellar address the SEP-10 way: the server issues a
@@ -89,4 +89,76 @@ export function verifySignedChallenge(
       return false;
     }
   });
+}
+
+
+// ─── Contract (C...) accounts: smart-wallet ownership proof ─────────────────────────────────────────────────────
+// A passkey smart wallet has no ed25519 key to sign a challenge transaction with, so ownership is proven the way
+// the chain itself defines it: the wallet must AUTHORISE a Soroban invocation of its own, and the network must accept
+// that authorisation (its `__check_auth` verifies the passkey). The challenge is a Soroban authorization entry for
+// the native asset contract's `transfer(C, C, 0)` (a no-op that moves nothing and is NEVER submitted). We issue the
+// entry (random nonce, short ledger expiry) and later verify, by simulating it in ENFORCING mode on the real network,
+// that the wallet signed exactly that entry. Testnet only (smart wallets are testnet-only).
+
+export const isContractAddress = (a: string) => StrKey.isValidContract(a);
+
+const nativeSac = (network: 'testnet' | 'mainnet') => Asset.native().contractId(networkPassphrase(network));
+
+function proofInvocation(address: string, network: 'testnet' | 'mainnet'): xdr.SorobanAuthorizedInvocation {
+  const self = new Address(address).toScVal();
+  return new xdr.SorobanAuthorizedInvocation({
+    function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(new xdr.InvokeContractArgs({
+      contractAddress: new Address(nativeSac(network)).toScAddress(), functionName: 'transfer',
+      args: [self, self, nativeToScVal(0n, { type: 'i128' })],
+    })),
+    subInvocations: [],
+  });
+}
+
+/** The unsigned challenge entry (base64). `nonce` is a decimal int64 string, `expiryLedger` the last valid ledger. */
+export function buildContractChallenge(address: string, nonce: string, expiryLedger: number, network: 'testnet' | 'mainnet'): string {
+  if (!isContractAddress(address)) throw new Error('invalid contract address');
+  return new xdr.SorobanAuthorizationEntry({
+    credentials: xdr.SorobanCredentials.sorobanCredentialsAddress(new xdr.SorobanAddressCredentials({
+      address: new Address(address).toScAddress(), nonce: xdr.Int64.fromString(nonce), signatureExpirationLedger: expiryLedger, signature: xdr.ScVal.scvVoid(),
+    })),
+    rootInvocation: proofInvocation(address, network),
+  }).toXDR('base64');
+}
+
+export function newContractNonce(): string { return (BigInt('0x' + crypto.randomBytes(7).toString('hex'))).toString(); }   // < 2^56, positive int64
+
+export type SimulateRpc = (txXdr: string) => Promise<{ error?: string } | undefined>;
+
+/**
+ * True iff `signedB64` is OUR entry (same address, nonce, expiry, and byte-identical invocation) now carrying a
+ * signature that the network accepts when the transfer is simulated in enforcing mode. Everything else fails closed.
+ */
+export async function verifyContractChallenge(
+  signedB64: string, address: string, nonce: string, expiryLedger: number, network: 'testnet' | 'mainnet',
+  o: { simulate: SimulateRpc; simulationSource: string },
+): Promise<boolean> {
+  if (network !== 'testnet' || !isContractAddress(address)) return false;
+  let entry: xdr.SorobanAuthorizationEntry;
+  try { entry = xdr.SorobanAuthorizationEntry.fromXDR(signedB64, 'base64'); } catch { return false; }
+  const cred = entry.credentials();
+  if (cred.switch().name !== 'sorobanCredentialsAddress') return false;
+  const a = cred.address();
+  if (a.address().toXDR('base64') !== new Address(address).toScAddress().toXDR('base64')) return false;
+  if (a.nonce().toString() !== nonce || a.signatureExpirationLedger() !== expiryLedger) return false;
+  if (a.signature().switch().name === 'scvVoid') return false;                                   // must actually be signed
+  if (entry.rootInvocation().toXDR('base64') !== proofInvocation(address, network).toXDR('base64')) return false;   // exactly our no-op, nothing else
+  try {
+    const self = new Address(address).toScVal();
+    const tx = new TransactionBuilder(new Account(o.simulationSource, '0'), { fee: '100', networkPassphrase: networkPassphrase(network) })
+      .addOperation(Operation.invokeHostFunction({
+        func: xdr.HostFunction.hostFunctionTypeInvokeContract(new xdr.InvokeContractArgs({
+          contractAddress: new Address(nativeSac(network)).toScAddress(), functionName: 'transfer', args: [self, self, nativeToScVal(0n, { type: 'i128' })],
+        })),
+        auth: [entry],
+      }))
+      .setTimeout(30).build();
+    const r = await o.simulate(tx.toXDR());
+    return !!r && !r.error;
+  } catch { return false; }
 }

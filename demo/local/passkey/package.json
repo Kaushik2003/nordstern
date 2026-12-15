@@ -1,0 +1,14 @@
+{
+  "name": "nordstern-demo-passkey",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Headless passkey (virtual WebAuthn authenticator) smart wallet + SEP-45 login against the local demo anchor. Testnet only.",
+  "type": "module",
+  "dependencies": {
+    "@stellar/stellar-sdk": "^17.5.0",
+    "esbuild": "^0.28.2",
+    "puppeteer-core": "^26.1.0",
+    "smart-account-kit": "^0.11.1",
+    "stellar-sdk-13": "npm:@stellar/stellar-sdk@^13.3.0"
+  }
+}

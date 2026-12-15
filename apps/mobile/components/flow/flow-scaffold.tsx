@@ -57,7 +57,7 @@ export function FlowScaffold({
 
         <ScrollView
           style={{ flex: 1 }}
-          contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 4, paddingBottom: 14 }}
+          contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 8, paddingBottom: 24 }}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}>
           {children}
@@ -68,7 +68,7 @@ export function FlowScaffold({
             style={{
               paddingHorizontal: 18,
               paddingTop: 12,
-              paddingBottom: 26,
+              paddingBottom: 20,
               backgroundColor: c.canvas,
               borderTopWidth: 1,
               borderTopColor: c.border,

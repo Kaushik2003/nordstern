@@ -1,0 +1,68 @@
+---
+title: Installation
+description: Requirements, building the package from the repository, bundler notes and supported runtimes.
+---
+
+import { Callout } from 'fumadocs-ui/components/callout';
+
+<Callout type="info" title="Not published yet">
+  `@nordstern/sdk` is marked `private` and has not been published to npm. Until it is, build it from the repository and depend on it by path.
+</Callout>
+
+## Requirements
+
+| | |
+|---|---|
+| Node.js | 18 or newer (uses global `fetch`, `AbortController`, `URL`) |
+| Browsers | Modern evergreen browsers (ES2022) |
+| Wallet | Anything that can implement the small [`WalletAdapter`](/sdk/authentication#wallet-adapter) interface (Freighter, Stellar Wallets Kit, …) |
+| React Native | **Not claimed.** It has not been tested. |
+
+## Build from the repository
+
+```bash
+cd packages/sdk
+npm install
+npm run build          # writes dist/ (ESM + CJS + .d.ts)
+```
+
+Then, from your application:
+
+```jsonc
+// package.json
+{ "dependencies": { "@nordstern/sdk": "file:../path/to/nordstern/packages/sdk" } }
+```
+
+Once published this becomes `npm install @nordstern/sdk`.
+
+## Runtime dependencies
+
+`@stellar/stellar-sdk` (all Stellar cryptography and transaction handling), `bignumber.js` (exact decimal arithmetic) and `zod` (runtime validation of every server response). Stellar's SDK is the large one; expect roughly 250 kB of JavaScript in a browser bundle.
+
+## Next.js and other bundlers
+
+`@stellar/stellar-base` probes for an **optional** native package (`sodium-native`) and falls back to a pure-JS implementation in browsers. Webpack reports that probe as a harmless "critical dependency" warning. To silence exactly that and nothing else:
+
+```ts title="next.config.ts"
+const config = {
+  webpack(cfg) {
+    cfg.ignoreWarnings = [...(cfg.ignoreWarnings ?? []), { module: /node_modules\/(require-addon|sodium-native)\// }];
+    return cfg;
+  },
+};
+export default config;
+```
+
+Create the client in **client-side code** (a client component or an effect). It uses `fetch` against browser-reachable URLs and your wallet extension.
+
+## Verify the install
+
+```ts
+import { Nordstern } from '@nordstern/sdk';
+
+const ns = new Nordstern({ aggregatorUrl: 'https://your-testnet-aggregator.example' });
+console.log(ns.config);            // { network: 'testnet', networkPassphrase: …, aggregatorUrl, horizonUrl, baseFeeStroops: 100 }
+console.log((await ns.anchors.list()).map((a) => a.id));
+```
+
+If the aggregator serves a different network than `testnet`, this throws `NetworkMismatchError` instead of quietly working against the wrong network.

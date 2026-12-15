@@ -1,67 +1,51 @@
 import type { Metadata } from "next";
-import { MarketingShell } from "@/components/marketing/marketing-shell";
-import { PageHero, Block, FeatureGrid, CtaBand } from "@/components/marketing/blocks";
+import { Columns, Page, Section } from "@/components/page";
 import { ROUTES } from "@/lib/links";
 
 export const metadata: Metadata = {
   title: "About",
-  description:
-    "NordStern builds the compliant anchor infrastructure that connects local banking rails to the global Stellar network — run as managed infrastructure so licensed businesses can launch fiat on/off-ramps.",
+  description: "NordStern runs the software behind a Stellar anchor, so a business in India can open one without building it.",
   alternates: { canonical: ROUTES.about },
 };
 
 export default function AboutPage() {
   return (
-    <MarketingShell>
-      <PageHero
-        eyebrow="Company"
-        title="Infrastructure for the internet of money."
-        lead="Every anchor needs the same stack — SEP servers, KYC, payment rails, treasury, and compliance workflows, wired together and kept running. NordStern operates it as managed infrastructure, so a licensed business can launch a fiat on/off-ramp on its local rails without building it from scratch."
-        primary={{ label: "Talk to us", href: ROUTES.contact }}
-        secondary={{ label: "See the platform", href: "/#platform" }}
-      />
-
-      <Block
-        eyebrow="Our thesis"
-        title="Being an anchor should be a business decision, not a two-year engineering project."
-        lead="A Stellar anchor is the on/off-ramp between fiat and the network. Doing it well means running protocol servers, KYC/AML, banking integrations, treasury, and compliance — expensive and repetitive to rebuild for every anchor. We run that once, well, on your behalf."
-      >
-        <FeatureGrid
-          items={[
-            {
-              icon: "bank",
-              title: "Bring your standing",
-              body: "You bring the license, the bank relationship, and the liquidity. We bring the technical and operational stack.",
-            },
-            {
-              icon: "shield",
-              title: "Compliance-first",
-              body: "FIU-IND reporting, sanctions screening, and an auditable trail are designed in — not bolted on later.",
-            },
-            {
-              icon: "layers",
-              title: "Built to generalise",
-              body: "One anchor done well, architected so the same infrastructure scales to many anchors on shared rails.",
-            },
-          ]}
-        />
-      </Block>
-
-      <Block tone="surface" eyebrow="What we value" title="How we build">
-        <FeatureGrid
-          items={[
-            { icon: "rocket", title: "Ship the real flow", body: "We finish end-to-end money flows before scaffolding features nobody uses yet." },
-            { icon: "users", title: "Users keep custody", body: "Funds stay in the user's own Stellar wallet. We render the experience, never take the keys." },
-            { icon: "code", title: "Everything is a seam", body: "KYC, payments, and banking are swappable adapters, because the regulatory landscape keeps moving." },
-          ]}
-        />
-      </Block>
-
-      <CtaBand
-        title="Want to launch an anchor with us?"
-        body="We onboard anchors by hand today — tell us about your license, bank, and target flows."
-        secondary={{ label: "Read the docs", href: "/#build" }}
-      />
-    </MarketingShell>
+    <Page
+      drawing="wallet"
+      title="We run the part every anchor has to build."
+      lead="An anchor turns rupees into tokens on Stellar and back. Each one needs the same servers, identity checks, bank connections and records. We build that once and run it for the businesses that need it."
+      primary={{ label: "Contact the team", href: ROUTES.contact }}
+      secondary={{ label: "Follow a deposit", href: "/#network" }}
+    >
+      <Section title="Who brings what">
+        <div className="split">
+          <div>
+            <h3>You bring</h3>
+            <ul>
+              <li>A bank account and the relationship behind it</li>
+              <li>The money that backs each deposit</li>
+              <li>Your licences and your own legal advice</li>
+              <li>The decisions: who you serve, your limits, what you approve</li>
+            </ul>
+          </div>
+          <div>
+            <h3>NordStern runs</h3>
+            <ul>
+              <li>The Stellar servers that wallets talk to</li>
+              <li>The app and payment pages your customers see</li>
+              <li>The console your team works in</li>
+              <li>The connections to payment and identity providers</li>
+            </ul>
+          </div>
+        </div>
+      </Section>
+      <Section tone="paper" title="How we work">
+        <Columns items={[
+          { name: "Finish one transfer first", text: "A deposit that goes all the way from a bank payment to a wallet is worth more than ten screens that stop halfway." },
+          { name: "Customers keep their keys", text: "They use their own wallet and sign there. We never ask for a key." },
+          { name: "Say what is simulated", text: "The pilot runs on Stellar’s test network, so no real money moves yet, and the screens say so." },
+        ]} />
+      </Section>
+    </Page>
   );
 }

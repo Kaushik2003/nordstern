@@ -64,9 +64,22 @@ const RELEASABLE = ['paid', 'releasing', 'released'];
 // clicks don't mint duplicate orders and can't move the locked amount). Only mints
 // a fresh order for a first request, or when the USDC amount changed while still
 // unpaid. INR is locked into the row here.
+// Reuse once payment has begun (locked), or for the same still-unpaid amount. ONE predicate for both
+// "would this mint a new order?" (callers decide whether they need a price at all) and createOrder itself.
+const isReusable = (prior: { status: string; amount_usdc: string } | undefined, usdcAmount: string): boolean =>
+  !!prior && (prior.status !== 'created' || prior.amount_usdc === usdcAmount);
+
+export async function wouldMintOrder(args: { transactionId: string; usdcAmount: string }): Promise<boolean> {
+  const prior = (await pool.query('SELECT status, amount_usdc FROM nordstern.razorpay_payments WHERE transaction_id = $1', [args.transactionId])).rows[0];
+  return !isReusable(prior, args.usdcAmount);
+}
+
 export async function createOrder(args: {
   transactionId: string; usdcAmount: string;
-  inrAmount: string; inrPerUsdc: string; rateSource: string;
+  /** Needed ONLY when a new order is minted; ignored when an existing order is reused. */
+  inrAmount?: string; inrPerUsdc?: string; rateSource?: string;
+  /** Audit-only: what the independent reference said when this rate was locked. Stored with the order; never used to price. */
+  audit?: { referenceInrPerUsdc: string | null; referenceAsOf: string | null; deviationBps: number | null; guardStatus: string; guardMode: string };
   account: string; destination: string;
 }): Promise<DepositOrder> {
   const prior = (await pool.query(
@@ -74,8 +87,7 @@ export async function createOrder(args: {
     [args.transactionId],
   )).rows[0];
 
-  // Reuse once payment has begun (locked), or for the same still-unpaid amount.
-  if (prior && (prior.status !== 'created' || prior.amount_usdc === args.usdcAmount)) {
+  if (isReusable(prior, args.usdcAmount)) {
     return {
       orderId: prior.order_id, keyId: RAZORPAY_KEY_ID, amountPaise: Number(prior.amount_paise),
       currency: 'INR', inrAmount: prior.amount_inr, inrPerUsdc: prior.inr_per_usdc,
@@ -83,6 +95,10 @@ export async function createOrder(args: {
     };
   }
 
+  // Minting needs a real price. Never mint from a missing/placeholder one (that could create a ₹0 order).
+  if (!args.inrAmount || !args.inrPerUsdc || !/^\d+(\.\d{1,2})?$/.test(args.inrAmount) || Number(args.inrAmount) <= 0) {
+    throw new Error('a priced quote is required to create a new payment order');
+  }
   const amountPaise = Math.round(Number(args.inrAmount) * 100);
   const order = await apiCreateOrder({
     amountPaise, receipt: args.transactionId,
@@ -92,23 +108,27 @@ export async function createOrder(args: {
   await pool.query(
     `INSERT INTO nordstern.razorpay_payments
        (transaction_id, order_id, amount_usdc, amount_inr, amount_paise,
-        inr_per_usdc, rate_source, status, account, destination, payment_id, updated_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, 'created', $8, $9, NULL, now())
+        inr_per_usdc, rate_source, status, account, destination, payment_id, updated_at,
+        reference_inr_per_usdc, reference_as_of, deviation_bps, guard_status, guard_mode)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, 'created', $8, $9, NULL, now(), $10, $11, $12, $13, $14)
      ON CONFLICT (transaction_id) DO UPDATE SET
        order_id = EXCLUDED.order_id, amount_usdc = EXCLUDED.amount_usdc,
        amount_inr = EXCLUDED.amount_inr, amount_paise = EXCLUDED.amount_paise,
        inr_per_usdc = EXCLUDED.inr_per_usdc, rate_source = EXCLUDED.rate_source,
        status = 'created', account = EXCLUDED.account, destination = EXCLUDED.destination,
-       payment_id = NULL, updated_at = now()`,
+       payment_id = NULL, updated_at = now(),
+       reference_inr_per_usdc = EXCLUDED.reference_inr_per_usdc, reference_as_of = EXCLUDED.reference_as_of,
+       deviation_bps = EXCLUDED.deviation_bps, guard_status = EXCLUDED.guard_status, guard_mode = EXCLUDED.guard_mode`,
     [
       args.transactionId, order.id, args.usdcAmount, args.inrAmount, amountPaise,
       args.inrPerUsdc, args.rateSource, args.account, args.destination,
+      args.audit?.referenceInrPerUsdc ?? null, args.audit?.referenceAsOf ?? null, args.audit?.deviationBps ?? null, args.audit?.guardStatus ?? null, args.audit?.guardMode ?? null,
     ],
   );
 
   return {
     orderId: order.id, keyId: RAZORPAY_KEY_ID, amountPaise, currency: 'INR',
-    inrAmount: args.inrAmount, inrPerUsdc: args.inrPerUsdc, rateSource: args.rateSource,
+    inrAmount: args.inrAmount, inrPerUsdc: args.inrPerUsdc, rateSource: args.rateSource ?? '',
     name: RAZORPAY_BUSINESS_NAME,
   };
 }
@@ -218,6 +238,7 @@ export class RazorpayDepositProvider implements DepositProvider {
 
   isPaid(args: { transactionId: string }): Promise<boolean> { return isPaid(args.transactionId); }
   createOrder(args: Parameters<NonNullable<DepositProvider['createOrder']>>[0]): Promise<DepositOrder> { return createOrder(args); }
+  wouldMintOrder(args: { transactionId: string; usdcAmount: string }) { return wouldMintOrder(args); }
   claimForRelease(transactionId: string) { return claimForRelease(transactionId); }
   markReleased(transactionId: string, hash: string) { return markReleased(transactionId, hash); }
   markReleaseFailed(transactionId: string, message: string) { return markReleaseFailed(transactionId, message); }

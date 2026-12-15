@@ -44,3 +44,9 @@ Thumbs.db
 .mcp.json
 # Personal Claude Code local settings (never commit)
 .claude/settings.local.json
+
+# QR-payment e2e state (throwaway testnet wallet)
+
+# local demo working dir (keys, config, logs)
+demo/local/.demo/
+demo/local/node_modules

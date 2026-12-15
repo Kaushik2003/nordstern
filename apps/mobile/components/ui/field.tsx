@@ -40,6 +40,7 @@ export function Field({
         {label}
       </AppText>
       <TextInput
+        accessibilityLabel={label}
         value={value}
         onChangeText={onChangeText}
         placeholder={placeholder}
@@ -51,8 +52,8 @@ export function Field({
         style={{
           color: c.text,
           fontFamily: mono ? Font.mono : Font.body,
-          fontSize: 15,
-          paddingVertical: 4,
+          fontSize: 16,
+          paddingVertical: 8,
           paddingHorizontal: 0,
         }}
       />

@@ -1,0 +1,55 @@
+---
+title: Nordstern SDK
+description: A TypeScript SDK for discovering Nordstern anchors, comparing indicative quotes, authenticating a wallet and running SEP-24 deposits and withdrawals on Stellar.
+---
+
+import { Callout } from 'fumadocs-ui/components/callout';
+
+`@nordstern/sdk` lets an application offer fiat on- and off-ramps through **Nordstern-provisioned Stellar anchors** without learning SEP-1, SEP-10, SEP-24 and the Stellar transaction rules itself.
+
+<Callout type="warn" title="Status: not yet verified against a live anchor">
+  The SDK is complete and heavily tested against in-process fakes and a loopback simulator, but **end-to-end verification against a real provisioned testnet anchor (milestone "B6") is still pending**, and the package is private and unpublished. Treat it as pre-release. See [Limitations](/sdk/limitations) and [Testing & example app](/sdk/testing-and-example).
+</Callout>
+
+## What it does
+
+| You want to… | You call |
+|---|---|
+| Find anchors and what they offer | `ns.anchors.list()` / `get()` |
+| Compare prices | `ns.quotes.compare()` |
+| Prove a wallet controls an account (SEP-10) | `ns.sessions.open()` |
+| Start a deposit or withdrawal (SEP-24) | `ns.deposits.start()` / `ns.withdrawals.start()` |
+| Send the on-chain payment for a withdrawal | `ns.withdrawals.pay()` |
+| Follow a transaction to its end | `ns.transactions.watch()` |
+| Recover a payment after a crash | `ns.withdrawals.recover()` |
+
+## How it fits together
+
+```
+ your app ──► @nordstern/sdk
+                │
+                ├─► Nordstern aggregator  (/v1: discovery + indicative quotes — a hint, never trusted blindly)
+                │
+                ├─► the anchor itself     (stellar.toml, SEP-10 auth, SEP-24 — direct, so KYC data never passes through Nordstern)
+                │
+                └─► Horizon               (balances, submit, look up a transaction by hash)
+ your wallet signs; the SDK never sees a private key
+```
+
+The aggregator tells the SDK *which* anchors exist and roughly what they charge. Everything that matters for security (authentication, the interactive KYC and payment pages, the payment transaction) happens **directly with the anchor and the Stellar network**, and the SDK checks it independently.
+
+## Design rules
+
+- **Wallets sign, the SDK never holds keys.** It hands a wallet a transaction it has already validated, then re-validates what comes back.
+- **KYC and fiat payment are the anchor's.** The SDK returns the anchor's interactive URL and never bypasses, pre-fills or automates it.
+- **Quotes are indicative.** The anchor sets the final price inside its own flow.
+- **Money is a decimal string**, assets are identified by code **and issuer**, fiat precision comes from ISO 4217.
+- **Financial writes are never silently retried.** An uncertain payment is resolved by looking it up, and reported as *unknown* (with its hash) when it cannot be settled.
+- **Testnet by default.** Mainnet needs an explicit opt-in.
+
+## Where to go next
+
+1. [Installation](/sdk/installation) and the [Quickstart](/sdk/quickstart)
+2. [Concepts](/sdk/concepts): networks, assets, money, quotes
+3. [Payments, persistence & recovery](/sdk/payments-and-recovery): **read this before you move money**
+4. [Security](/sdk/security) and [Limitations](/sdk/limitations)

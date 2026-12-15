@@ -1,111 +1,168 @@
-/* NordStern console — shared design tokens.
-   The palette is the one from frontend/landing: light, border-led, near-monochrome,
-   with NordStern purple as the sole accent. shadcn-style semantic tokens are mapped
-   onto that palette so shared components inherit the brand without changes.
-   Imported by each app's globals.css AFTER `@import "tailwindcss";`.
-   Do not `@import "tailwindcss"` here. */
+/* NordStern platform consoles (founder + admin).
+   Imported by each app's globals.css AFTER `@import "tailwindcss";`. */
 @theme {
-  /* --- shadcn semantic tokens, bridged to the landing palette --- */
-  --color-background: #ffffff; /* canvas */
-  --color-foreground: #0b0b0b; /* ink */
+  /* ── NordStern tokens. The same block ships in every app (each one builds in its own
+     Docker context); change it in all four. Reference: docs/design/DESIGN.md ── */
+  --color-paper:       #f2f2f0;
+  --color-canvas:      #ffffff;
+  --color-surface:     #ebebe8;
+  --color-surface-2:   #dfdfdb;
+  --color-line:        #cfcfca;
+  --color-line-strong: #8f8f89;
+  --color-noir:        #000000;
+  --color-noir-soft:   #1f1f1f;
 
-  --color-card: #ffffff;
-  --color-card-foreground: #0b0b0b;
-  --color-popover: #ffffff;
-  --color-popover-foreground: #0b0b0b;
+  --color-ink:    #000000;
+  --color-subtle: #44443f;
 
-  --color-primary: #0b0b0b; /* ink — the landing's primary button is bg-ink */
-  --color-primary-foreground: #ffffff;
-  --color-secondary: #f2f4f3; /* surface */
-  --color-secondary-foreground: #0b0b0b;
+  /* Action black. One filled button per view. */
+  --color-action:       #000000;
+  --color-action-hover: #2b2b2b;
 
-  /* NOTE: shadcn `muted` is a SURFACE (bg-muted), not text. The landing's
-     #5b5b5b body-copy grey belongs on muted-foreground. Do not swap these. */
-  --color-muted: #f2f4f3; /* surface */
-  --color-muted-foreground: #5b5b5b; /* the landing's body-copy grey */
-  --color-accent: #f2f4f3; /* surface */
-  --color-accent-foreground: #0b0b0b;
+  /* NordStern purple: selection, links, focus. Fixed for every anchor. */
+  --color-brand-50:  #f4f1fd;
+  --color-brand-100: #ece8fb;
+  --color-brand-200: #d8d0f8;
+  --color-brand-300: #ab9ff2;
+  --color-brand:     #ab9ff2;
+  --color-brand-600: #6b46d1;
+  --color-brand-700: #45278f;
+  --color-brand-800: #45278f;
+  --color-brand-ink: #1c1040;
 
-  /* `down` (below) is the money/chart coral. `destructive` is a UI-state colour that
-     has to carry error *text* on white, so it is darkened to clear WCAG AA (5.17:1
-     both as text-on-white and as white-on-fill; the coral only manages 3.15:1). */
-  --color-destructive: #c53d1f;
-  --color-destructive-foreground: #ffffff;
+  /* Status colours mean status and nothing else. All clear 4.5:1 on white and on their tint. */
+  --color-up:         #000000;
+  --color-down:       #9a2a1c;
+  --color-success:    #000000;
+  --color-success-bg: #dfdfdb;
+  --color-warning:    #6b4310;
+  --color-warning-bg: #f0e6cb;
+  --color-danger:     #9a2a1c;
+  --color-danger-bg:  #f5e1d8;
+  --color-info:       #45278f;
+  --color-info-bg:    #ece8fb;
 
-  --color-border: #e6e9e8; /* line */
-  --color-input: #e6e9e8; /* line */
-  --color-ring: #ab9ff2; /* brand — the landing's focus ring */
-
-  /* --- Brand: NordStern purple, the sole accent --- */
-  --color-brand-50: #f4f2fd;
-  --color-brand-100: #e9e5fb;
-  --color-brand-200: #d6cff7;
-  --color-brand-300: #bcb1f2;
-  --color-brand: #ab9ff2; /* DEFAULT accent */
-  --color-brand-600: #8b7ee0;
-  --color-brand-700: #6f5fd6;
-  --color-brand-800: #4b3f9e;
-
-  /* --- Neutral canvas + ink hierarchy (from frontend/landing) --- */
-  --color-canvas: #ffffff;
-  --color-surface: #f2f4f3;
-  --color-surface-2: #eaeeec;
-  --color-noir: #0a0a0a;
-  --color-noir-soft: #141414;
-
-  --color-ink: #0b0b0b;
-  --color-subtle: #9a9a9a;
-  --color-line: #e6e9e8;
-
-  /* --- Money semantics: fills, chart strokes, large numerals. These are the
-     landing's values and are NOT safe as small text on white (up manages only
-     2.33:1) — pair them with text-ink, or use the UI-state colours below. --- */
-  --color-up: #2ec08b;
-  --color-down: #f0654a;
-
-  /* --- UI state: carries small text, so each clears WCAG AA both on white and on
-     its own -50 tint (the pairing used by Badge and the error banners). --- */
-  --color-success: #047857; /* 5.48:1 on white, 5.21:1 on success-50 */
-  --color-success-50: #ecfdf5;
-  --color-warn: #b45309; /* 5.02:1 on white, 4.84:1 on warn-50 */
-  --color-warn-50: #fffbeb;
-  --color-destructive-50: #fdeeea; /* 4.58:1 with text-destructive */
-
-  /* --- Radii. Only additive names: leave Tailwind's rounded-sm/md/lg/xl scale
-     alone. (The landing remaps those onto an undefined --radius and silently
-     renders every one of them as square.) --- */
   --radius-pill: 999px;
-  --radius-card: 2rem; /* 32px */
-  --radius-mock: 1.25rem; /* 20px inner mockups */
-
-  /* --- Motion --- */
+  --radius-card: 6px;
+  --radius-mock: 6px;
+  /* Buttons, fields and menus are all 4px. Cards are 6px. Nothing else. */
+  --radius-md: 4px;
+  --radius-lg: 4px;
+  --radius-xl: 6px;
   --ease-out-expo: cubic-bezier(0.22, 1, 0.36, 1);
+  --color-success-50: #dfdfdb;
+  --color-warn: #6b4310;
+  --color-warn-50: #f0e6cb;
+  --color-destructive-50: #f5e1d8;
 
-  /* Clear Sans — the brand face. Every consumer (founder-console, admin-console)
-     binds --ff-clear-* via next/font/local in its root layout. The fallback inside
-     var() is a real family, not a bare var(): if the chain resolved to nothing the
-     whole declaration would be invalid at computed-value time and even the
-     ui-sans-serif below would be lost. */
-  --font-sans: var(--ff-clear-display, ui-sans-serif), ui-sans-serif, system-ui, sans-serif;
-  --font-clear-text: var(--ff-clear-text, ui-sans-serif), ui-sans-serif, system-ui, sans-serif;
+  /* shadcn names, mapped onto the tokens above. `muted` is a surface, not a text colour. */
+  --color-background: #ffffff;
+  --color-foreground: #000000;
+  --color-card: #ffffff;
+  --color-card-foreground: #000000;
+  --color-popover: #ffffff;
+  --color-popover-foreground: #000000;
+  --color-primary: #000000;
+  --color-primary-foreground: #ffffff;
+  --color-secondary: #ebebe8;
+  --color-secondary-foreground: #000000;
+  --color-muted: #ebebe8;
+  --color-muted-foreground: #44443f;
+  --color-accent: #ebebe8;
+  --color-accent-foreground: #000000;
+  --color-destructive: #9a2a1c;
+  --color-destructive-foreground: #ffffff;
+  --color-border: #cfcfca;
+  --color-input: #8f8f89;
+  --color-ring: #45278f;
+
+  /* Clear Sans for running text, Archivo for weights 500 and up (Clear Sans ships one weight, so
+     browsers used to fake every bold). The currency face supplies the rupee, dong and peso signs. */
+  --font-sans: var(--ff-sans), var(--ff-currency), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--ff-sans), var(--ff-currency), ui-sans-serif, system-ui, sans-serif;
+  --font-clear-text: var(--ff-sans), var(--ff-currency), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, monospace;
 }
 
-* {
-  border-color: var(--color-border);
+/* In the base layer, so a utility on the element always wins. */
+@layer base {
+  * { border-color: var(--color-line); }
+  html { -webkit-text-size-adjust: 100%; color-scheme: light; accent-color: var(--color-brand-700); }
+  body {
+    background: var(--color-paper);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    caret-color: var(--color-brand-700);
+    -webkit-font-smoothing: antialiased;
+  }
+  ::selection { background: var(--color-brand-200); color: var(--color-brand-ink); }
+  * { scrollbar-width: thin; scrollbar-color: var(--color-line-strong) transparent; }
+
+  button:not(:disabled), summary, select:not(:disabled), [role="button"] { cursor: pointer; }
+  :where(main, article, section, fieldset, dialog) { min-inline-size: 0; }
+  :where(main, article) :is(h1, h2, h3) { text-wrap: balance; }
+  :where(main, article) :is(h1, h2, p, dd, label) { overflow-wrap: anywhere; }
+  :where(table, output, time, dd, input[inputmode="decimal"]) { font-variant-numeric: tabular-nums; }
+  :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+    outline: 2px solid var(--color-brand-700);
+    outline-offset: 2px;
+    scroll-margin-block: 6rem;
+  }
 }
 
-body {
-  background: var(--color-background);
-  color: var(--color-foreground);
-  font-family: var(--font-sans);
-  -webkit-font-smoothing: antialiased;
+main :is(input, textarea, select)[aria-invalid="true"] { border-color: var(--color-danger); }
+
+@media (max-width: 640px) {
+  /* 16px stops iOS zooming into a focused field; 44px is the minimum touch target. */
+  :is(main, dialog, form) :is(input:not([type=checkbox],[type=radio],[type=range]), textarea, select) { font-size: 16px; }
+  main :where(button, summary):not(.ledger *) { min-height: 2.75rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; }
 }
 
-/* On-brand focus ring for keyboard users, matching the landing. */
-:where(a, button, input, select, textarea, [tabindex]):focus-visible {
-  outline: 2px solid var(--color-brand);
-  outline-offset: 2px;
+/* Detail-panel width, shared by the panel and the page it pushes aside. */
+:root { --panel-w: clamp(400px, 38vw, 540px); }
+
+/* Loading placeholders. */
+@keyframes skeleton { 50% { opacity: .55; } }
+.skeleton { background: var(--color-surface-2); border-radius: 8px; animation: skeleton 1.6s ease-in-out infinite; }
+
+/* Transform-only, so the table behind the panel never reflows mid-motion. */
+@keyframes panel-in { from { transform: translateX(24px); opacity: 0; } }
+@keyframes fade-in { from { opacity: 0; } }
+
+/* Menus and tooltips. */
+@keyframes pop-in { from { opacity: 0; transform: scale(.97); } }
+
+/* Tables on a phone: the first two cells head the record, the rest sit two to a line under their column names. */
+@layer components {
+  @media (max-width: 639px) {
+    .ledger, .ledger tbody { display: block; }
+    .ledger thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    .ledger tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; gap: 10px 20px; padding-block: 16px; }
+    .ledger tbody td { display: block; padding: 0 !important; min-width: 0 !important; max-width: none !important; overflow: visible; text-align: left !important; white-space: normal !important; overflow-wrap: anywhere; }
+    .ledger tbody td:nth-child(n + 3)::before { content: attr(data-label); display: block; margin-bottom: 1px; font-size: 13px; font-weight: 400; color: var(--color-subtle); }
+    .ledger tbody td button { min-height: 0; }
+    .ledger tbody td[colspan] { grid-column: 1 / -1; }
+  }
 }
 
-::-webkit-scrollbar { width: 8px; height: 8px; }
-::-webkit-scrollbar-thumb { background: var(--color-line); border-radius: 4px; }
+/* Where you are in a set of steps. The one progress style in every app: a 2px rule per step,
+   black when done, violet for the current one. Upright for lists that explain each step. */
+.steps { display: flex; gap: 6px; }
+.steps > li { flex: 1; min-width: 0; padding-top: 10px; background: linear-gradient(var(--color-line-strong) 0 0) 0 0 / 100% 2px no-repeat; font-size: 13px; color: var(--color-subtle); }
+.steps > li::before { content: ''; display: block; height: 2px; margin: -10px 0 10px; background: var(--color-ink); transform: scaleX(0); transform-origin: 0 50%; transition: transform .5s var(--ease-out-expo), background-color .3s; }
+.steps > li[data-done]::before { transform: none; }
+.steps > li[aria-current]::before { transform: none; background: var(--color-brand-600); }
+.steps > li[aria-current] { color: var(--color-ink); font-weight: 600; }
+.steps-upright { display: grid; }
+.steps-upright > li { position: relative; padding: 0 0 22px 20px; color: var(--color-subtle); }
+.steps-upright > li::before { content: ''; position: absolute; inset: 0 auto 0 0; width: 2px; background: var(--color-line-strong); transition: background-color .3s; }
+.steps-upright > li[data-done] { color: var(--color-ink); }
+.steps-upright > li[data-done]::before { background: var(--color-ink); }
+.steps-upright > li[aria-current] { color: var(--color-ink); }
+.steps-upright > li[aria-current]::before { background: var(--color-brand-600); }
+.steps-upright > li[data-stopped]::before { background: var(--color-danger); }
+.steps-upright > li:last-child { padding-bottom: 0; }

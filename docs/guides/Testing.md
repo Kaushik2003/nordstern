@@ -465,7 +465,7 @@ they are fixed** (see linked tests). If any still fakes data → **Fail**:
 | API keys | 2 demo seeds + **plaintext on list** | O-22 |
 | Webhook deliveries | Hardcoded 3-item mock | O-25 |
 | Aggregator registry | Seeds `globex` + `acme` | FAIL-SEED-AGG |
-| Aggregator FX | Hardcoded `FX_RATE_INR_USDC` (~88.5) | note during C-30/C-50 |
+| Aggregator FX | (removed) quotes use each anchor's own rate; unpriceable anchors are reported as `unavailable` | — |
 
 ---
 

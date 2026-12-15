@@ -1,0 +1,78 @@
+---
+title: Deposits & withdrawals (SEP-24)
+description: Starting interactive flows, trustlines, and paying a withdrawal safely.
+---
+
+import { Callout } from 'fumadocs-ui/components/callout';
+
+SEP-24 is *interactive*: the user does KYC and enters payment details **on the anchor's own page**. The SDK starts the flow, gives you that page's URL, and tracks the result. It does not, and must not, complete the interactive step for the user.
+
+## Starting a flow
+
+```ts
+const dep = await ns.deposits.start(session, { asset: usdc, amount: '10' });     // amount is optional
+const wd  = await ns.withdrawals.start(session, { asset: usdc });
+dep.url;                                   // show to the user (popup / webview). Treat as a secret.
+```
+
+Before anything is sent: the session must be for this network, unexpired and for the anchor's current home domain; the anchor's registry entry must list the asset's **code and issuer** (`UnsupportedAssetError` otherwise).
+
+After the anchor answers, the **interactive URL is validated**: https (or local/opted-in), **on the anchor's own host**, no embedded credentials. The transaction id must be a safe token. Anything else is `InvalidResponseError`.
+
+<Callout type="info">
+  `url` may contain a short-lived token. Don't log it, send it to analytics, or put it in a shareable link.
+</Callout>
+
+## Deposits and the trustline
+
+A deposit can't complete until the receiving account trusts the asset; the anchor parks it in `pending_trust`.
+
+```ts
+await ns.deposits.canReceive(session, usdc);                 // { accountExists, hasTrustline, authorized }
+await ns.deposits.addTrustline(session, usdc, { wallet });   // builds, verifies and submits a changeTrust; needs ~0.5 XLM reserve
+```
+
+`addTrustline` returns `{ status: 'already_trusted' }` without prompting if nothing is needed. As with payments, the transaction is built locally and re-verified (a `limit: 0` "remove trustline" or a different asset is refused), and the wallet's returned transaction must be identical.
+
+## Paying a withdrawal
+
+When the anchor reports `pending_user_transfer_start`, the user must send the asset to the anchor. **The anchor never supplies transaction XDR**; the SDK builds it.
+
+```ts
+const receipt = await ns.withdrawals.pay(session, wd, {
+  wallet,
+  approve: (s: PaymentSummary) => ui.confirm(s),        // show EVERYTHING in s, then return true/false
+  onBeforeSubmit: (r: PaymentRecord) => db.save(r),     // persist durably; throw = nothing is sent
+});
+```
+
+What `pay()` does, in order, and what stops it:
+
+1. **Re-fetches the anchor's instructions** and requires: status `pending_user_transfer_start`; the anchor's own deadline not passed; a valid receiving account that is **not your own**; a **memo** (type and value valid: text ≤ 28 bytes, id ≤ uint64, hash = 32 bytes base64); the expected **asset including issuer**; and an amount equal to what you requested (unless `allowAmountChange: true`).
+2. **Checks Horizon**: your account exists, trusts the asset (and is authorised), has enough balance and enough free XLM for the fee; the anchor's account exists and can hold the asset.
+3. **Asks you to approve** with the full [`PaymentSummary`](#the-approval-summary). **If the amount was chosen inside the anchor's page** (so you passed no `requestedAmount`), `approve` is *required*: there is nothing else to compare against.
+4. **Re-fetches the instructions** and refuses if anything changed while the user was deciding.
+5. **Builds the transaction locally** from a fresh sequence number, then **independently re-verifies the XDR**: source, single payment operation, destination, asset **and issuer**, amount, memo (type *and* value), fee, expiry, sequence.
+6. The **wallet signs**; the SDK checks the result is the *same* transaction (same hash) with a valid signature from the paying account.
+7. **`onBeforeSubmit(record)`** runs. Then it is submitted, and the outcome is settled as described in [Payments, persistence & recovery](/sdk/payments-and-recovery).
+
+### The approval summary
+
+`approve` receives every field a user must verify. **Show all of them**, unabbreviated:
+
+| Field | Why it matters |
+|---|---|
+| `from` | The account that pays and signs |
+| `destination` | Where the money goes (the anchor's account) |
+| `amount` + `asset.code` | How much of what |
+| `asset.issuer` | A same-ticker asset from another issuer is a different asset |
+| `memo.type`, `memo.value` | The anchor credits your payment by memo |
+| `networkFee` | In XLM |
+| `network` | `testnet` or `mainnet` |
+| `anchorId`, `anchorHomeDomain`, `transactionId` | Which anchor and transaction |
+
+The example app's `ApprovalDialog` shows exactly this (see [Testing & example app](/sdk/testing-and-example)).
+
+## Limitation you should know
+
+SEP-1 offers no way to pin an anchor's receiving account, so `destination` is **declared by the anchor**. The SDK validates it and shows it for approval, but cannot independently prove it belongs to that anchor. This is why `approve` matters.

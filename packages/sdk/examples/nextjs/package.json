@@ -1,0 +1,27 @@
+{
+  "name": "nordstern-sdk-example-nextjs",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Minimal Next.js + Freighter example for @nordstern/sdk (testnet).",
+  "scripts": {
+    "dev": "next dev -p 3100",
+    "build": "next build",
+    "start": "next start -p 3100",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@nordstern/sdk": "file:../..",
+    "@stellar/freighter-api": "^6.0.1",
+    "@stellar/stellar-sdk": "^13.3.0",
+    "next": "^15.3.3",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "smart-account-kit": "^0.11.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "typescript": "^5"
+  }
+}

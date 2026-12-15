@@ -1,20 +1,18 @@
 import * as React from 'react';
-import { cva, type VariantProps } from 'class-variance-authority';
 import { cn } from '../../lib/cn';
 
-const badgeVariants = cva('inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium', {
-  variants: {
-    variant: {
-      default: 'border-transparent bg-secondary text-secondary-foreground',
-      success: 'border-transparent bg-success-50 text-success',
-      warning: 'border-transparent bg-warn-50 text-warn',
-      brand: 'border-transparent bg-brand-50 text-brand-800',
-      outline: 'text-foreground',
-    },
-  },
-  defaultVariants: { variant: 'default' },
-});
+// A state is a mark and a word. The mark differs by shape as well as colour: solid is finished, half is
+// waiting on someone, violet is moving, a ring is nothing to do. Only a failure colours the words.
+const MARK = {
+  neutral: 'border-[1.5px] border-subtle', success: 'bg-ink', info: 'bg-brand-600', danger: 'bg-danger',
+  warning: 'border-[1.5px] border-ink bg-[linear-gradient(90deg,var(--color-ink)_50%,transparent_50%)]',
+};
+export type BadgeTone = keyof typeof MARK;
 
-export function Badge({ className, variant, ...props }: React.HTMLAttributes<HTMLDivElement> & VariantProps<typeof badgeVariants>) {
-  return <div className={cn(badgeVariants({ variant }), className)} {...props} />;
+export function Badge({ className, tone = 'neutral', children, ...props }: React.HTMLAttributes<HTMLSpanElement> & { tone?: BadgeTone }) {
+  return (
+    <span className={cn('inline-flex items-center gap-2 whitespace-nowrap text-[13px] font-medium leading-5', tone === 'danger' ? 'text-danger' : tone === 'neutral' ? 'text-subtle' : 'text-ink', className)} {...props}>
+      <span aria-hidden className={cn('size-2 shrink-0 rounded-full', MARK[tone])} />{children}
+    </span>
+  );
 }

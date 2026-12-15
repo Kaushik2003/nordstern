@@ -1,0 +1,71 @@
+---
+title: Tracking transactions
+description: get, watch, waitForTerminal and waitForStatus, the SEP-24 status model and terminal states.
+---
+
+import { Callout } from 'fumadocs-ui/components/callout';
+
+```ts
+const tx = await ns.transactions.get(session, w);                       // one validated snapshot
+
+for await (const t of ns.transactions.watch(session, w, { intervalMs: 3000, timeoutMs: 600_000, signal })) {
+  render(t.phase, t.status);                                            // yields each CHANGE; ends after the terminal one
+}
+
+const done  = await ns.transactions.waitForTerminal(session, w);                                  // final snapshot
+const ready = await ns.transactions.waitForStatus(session, w, ['pending_user_transfer_start']);   // wanted status OR a terminal one: check which
+```
+
+`ref` can be an `InteractiveTransaction` (from `start()`) or a bare id (then pass `{ asset }` so amounts can be typed).
+
+## Every snapshot is validated
+
+The anchor's answer must echo the id you asked for, be the right kind, belong to **your** account (`to` on deposits, `from` on withdrawals, when they carry a Stellar address), use a status from the SEP-24 vocabulary, and have amounts that fit their asset's precision. A stated asset with the right ticker but a **different issuer** is rejected. Anything else is `InvalidResponseError`, so you see a loud error instead of a blank screen.
+
+## Statuses
+
+| Status | Terminal | Phase | Meaning |
+|---|---|---|---|
+| `incomplete` | | `awaiting_payment` | Waiting for the user to finish the anchor's page |
+| `pending_user_transfer_start` | | `awaiting_payment` | Ready for the transfer (withdrawals: **send the payment now**) |
+| `pending_user_transfer_complete` | | `awaiting_payment`* | Withdrawal: payment received, funds ready to collect |
+| `pending_external` | | `processing` | Waiting on an external network or bank |
+| `pending_anchor` | | `processing` | Anchor is processing (e.g. verifying KYC) |
+| `on_hold` | | `processing` | On hold for review |
+| `pending_stellar` | | `completing` | Submitted to Stellar |
+| `pending_trust` | | `processing`* | Deposit needs a trustline |
+| `pending_user` | | `awaiting_payment` | Needs another user action |
+| `completed` | ✔ | `completed` | Done |
+| `refunded` | ✔ | `refunded` | Fully refunded |
+| `expired` | ✔ | `failed` | Abandoned |
+| `no_market` | ✔ | `failed` | No market to complete the deposit |
+| `too_small` | ✔ | `failed` | Below the anchor's minimum |
+| `too_large` | ✔ | `failed` | Above the anchor's maximum |
+| `error` | ✔ | `failed` | Catch-all error |
+
+`phase` is a coarse label **for display**. For any decision in code (stop polling, allow payment, show an error) use `status` and `terminal`. Unknown statuses are rejected, not guessed.
+
+<Callout type="warn" title="Starred mappings, and a bug in the customer app">
+  `pending_user_transfer_complete → awaiting_payment` and `pending_trust → processing` are inherited unchanged from the customer app's mapping (`anchor-client/lib/anchor.ts`) so the two stay in lock-step, but both look wrong for users and should be fixed together.
+  **Terminal failures:** SEP-24 defines `no_market`, `too_small` and `too_large` as final failures. The customer app's `toPhase` maps them to `processing`, so a customer would watch a spinner forever. The SDK maps them to `failed` and marks them `terminal`. A parity test reads the customer app's real function and fails if the two mappings drift beyond exactly these three differences.
+</Callout>
+
+## `watch()` behaviour
+
+| Aspect | Behaviour |
+|---|---|
+| Yields | The first snapshot and every change; with `emitUnchanged: true`, every poll. The terminal snapshot is yielded last, then iteration ends |
+| Interval | `intervalMs`, default 3000, **minimum 500** (the SDK will not hammer an anchor) |
+| Timeout | `timeoutMs`, default 10 minutes, maximum 24 hours. Hitting it throws `TimeoutError` and is **not** a terminal state: the transaction may still finish. Check again later |
+| Cancellation | `signal` aborts immediately, **including mid-sleep**; throws `AbortedError`. `break` out of `for await` also stops polling |
+| Transient failures | Network error, timeout, 5xx, 429 (honouring `Retry-After`): exponential back-off, up to `maxConsecutiveErrors` (default 5), then the last error is thrown |
+| Immediate stop | 404, a malformed response, a rejected session (401/403 → `SessionExpiredError`) |
+| Session expiry | If the session expires mid-watch, `SessionExpiredError`: authenticate again and resume watching |
+
+Watching a withdrawal to completion after paying:
+
+```ts
+const receipt = await ns.withdrawals.pay(session, wd, opts);
+const done = await ns.transactions.waitForTerminal(session, wd, { timeoutMs: 15 * 60_000 });
+if (done.status === 'completed') console.log('paid out', done.amountOut);
+```

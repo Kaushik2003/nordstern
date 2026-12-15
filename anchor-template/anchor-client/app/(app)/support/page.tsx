@@ -1,66 +1,52 @@
 'use client';
 
+import Link from 'next/link';
 import { useState } from 'react';
-import { Mail, ChevronDown, MessageCircle, ArrowRight } from 'lucide-react';
+import { ArrowRight, ChevronDown, Search } from 'lucide-react';
 import { useBrand } from '@/components/brand-context';
-import { Panel, reveal } from '@/components/ui';
 
-const FAQ = [
-  { q: 'How long does a buy take?', a: 'Most buys complete within a few minutes once your payment is confirmed. You can track progress live on the transaction screen.' },
-  { q: 'How do I get verified?', a: 'You complete a one-time identity check. Once verified, you can buy and sell right away — and you won’t need to verify again.' },
-  { q: 'Do I need a wallet?', a: 'Your account is your email. You can optionally link one or more wallets in your profile to send and receive.' },
-  { q: 'What are the fees?', a: 'Any fee is shown clearly before you confirm a buy or sell — no surprises.' },
+const tasks = [
+  { name:'Find a missing payment', action:'Open activity', href:'/transactions', keywords:'delayed buy sell transfer pending refund bank',
+    body:'Open the transfer and check its status and reference. A wallet receipt does not confirm a bank payout. If the transfer is pending, check the existing record before trying again.' },
+  { name:'Check a QR payment', action:'Open Pay abroad', href:'/pay', keywords:'scan merchant recipient expired international',
+    body:'Find the merchant under Recent payments. If you already approved a payment, check its status before starting another. Keep the payment reference if funds were sent and delivery failed.' },
+  { name:'Fix a missing balance', action:'Manage wallets', href:'/profile#wallets', keywords:'link address wallet trustline',
+    body:'Check that the wallet is linked on the correct network and supports the asset. If any linked wallet is unavailable, refresh the balance on Home.' },
+  { name:'Check identity verification', action:'Review identity', href:'/profile#identity', keywords:'kyc verify declined pending didit',
+    body:'Open Identity to check the result. If a review is pending, wait for the decision. Follow any requested steps if your check expired or was declined.' },
+  { name:'Which rate applies?', action:'See the current rate', href:'/home', keywords:'price fee quote expiry indicative',
+    body:'The rate on Home is indicative. When you buy, the payment page shows the final total. When you sell, the rate is fixed once you lock it, for the time shown.' },
 ];
 
 export default function SupportPage() {
   const brand = useBrand();
-  const email = brand.supportEmail || `support@${brand.slug}.example`;
-  const [open, setOpen] = useState<number | null>(0);
-
+  const [query,setQuery] = useState('');
+  const matches = tasks.filter(t => [t.name,t.body,t.keywords].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
   return (
-    <div className="mx-auto max-w-2xl space-y-5">
-      <div style={reveal(0.02)}>
-        <p className="text-[19px] font-semibold tracking-tight text-ink">Support</p>
-        <p className="text-[12px] text-subtle">We’re here to help with anything about {brand.name}.</p>
-      </div>
-
-      <Panel style={reveal(0.06)} className="flex items-center gap-4 p-5 sm:flex-row sm:items-center">
-        <span className="grid size-11 shrink-0 place-items-center rounded-2xl bg-brand-50 text-brand-700"><MessageCircle className="h-5 w-5" /></span>
-        <div className="min-w-0 flex-1">
-          <p className="text-sm font-semibold text-ink">Need a hand?</p>
-          <p className="text-[12.5px] text-subtle">Our team usually replies within a few hours.</p>
-        </div>
-        <a href={`mailto:${email}`}
-          className="inline-flex h-10 shrink-0 items-center gap-2 rounded-full bg-ink px-5 text-sm font-medium text-white transition-colors hover:bg-ink/90 active:scale-[0.98]">
-          <Mail className="h-4 w-4" /> <span className="hidden sm:inline">Email us</span>
-        </a>
-      </Panel>
-
-      <div style={reveal(0.1)}>
-        <h2 className="mb-3 px-1 text-lg font-semibold text-ink">Frequently asked</h2>
-        <Panel className="divide-y divide-black/[0.05] p-0">
-          {FAQ.map((f, i) => (
-            <div key={i}>
-              <button className="flex w-full items-center justify-between gap-4 px-5 py-4 text-left" onClick={() => setOpen(open === i ? null : i)}>
-                <span className="text-sm font-medium text-ink">{f.q}</span>
-                <ChevronDown className={`h-4 w-4 shrink-0 text-subtle transition-transform ${open === i ? 'rotate-180' : ''}`} />
-              </button>
-              {open === i && <p className="px-5 pb-4 text-sm leading-relaxed text-muted">{f.a}</p>}
-            </div>
-          ))}
-        </Panel>
-      </div>
-
-      <div style={reveal(0.14)}
-        className="flex flex-col items-center gap-4 rounded-mock border border-brand-100 bg-gradient-to-br from-brand-50 to-brand-100 p-6 text-center sm:flex-row sm:justify-between sm:text-left">
-        <div>
-          <p className="text-[15px] font-semibold text-ink">Still need help?</p>
-          <p className="mt-1 text-[12.5px] text-muted">Include your transaction reference from the activity screen so we can help faster.</p>
-        </div>
-        <a href={`mailto:${email}`}
-          className="inline-flex h-11 shrink-0 items-center gap-2 rounded-full bg-ink px-6 text-sm font-medium text-white transition-colors hover:bg-ink/90 active:scale-[0.98]">
-          Email {email} <ArrowRight className="h-4 w-4" />
-        </a>
+    <div className="help">
+      <div className="page-head"><h1>What do you need help with?</h1></div>
+      <div className="two-col">
+        <section>
+          <label className="search block"><Search size={17} aria-hidden />
+            <input type="search" className="field" aria-label="Search help" placeholder="Payment, wallet, identity…" value={query} onChange={e => setQuery(e.target.value)} />
+          </label>
+          <div className="mt-3">
+            {matches.map(task => (
+              <details key={task.name}>
+                <summary>{task.name}<ChevronDown size={18} aria-hidden /></summary>
+                <div><p>{task.body}</p><Link className="arrow-link mt-4" href={task.href}>{task.action} <ArrowRight size={15} /></Link></div>
+              </details>
+            ))}
+          </div>
+          {!matches.length && <p className="py-6 text-[15px] text-muted">No topic matches “{query}”. <button className="link" onClick={() => setQuery('')}>Show all topics</button></p>}
+        </section>
+        <aside>
+          <h2>Contact {brand.name}</h2>
+          {brand.supportEmail
+            ? <a className="link mt-3 inline-block break-all" href={`mailto:${brand.supportEmail}`}>{brand.supportEmail}</a>
+            : <p className="mt-3 text-[15px] leading-relaxed">{brand.name} has not added a support email yet.{brand.websiteUrl && <> Try <a className="link" href={brand.websiteUrl}>their website</a>.</>}</p>}
+          <p className="mt-3 text-[15px] leading-relaxed text-muted">Include the transfer reference and the time of the payment. Never share a private key, recovery phrase or sign-in code with anyone, including us.</p>
+        </aside>
       </div>
     </div>
   );

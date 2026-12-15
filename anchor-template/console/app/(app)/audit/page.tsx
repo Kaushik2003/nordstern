@@ -2,65 +2,36 @@
 
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Search, ShieldCheck, Link2 } from 'lucide-react';
 import { bizGet } from '@/lib/api';
-import { Card, CardContent } from '@/components/ui/card';
-import { Badge } from '@/components/ui/badge';
-import { Skeleton } from '@/components/ui/skeleton';
-import { dateTime } from '@/lib/format';
+import { useMemberNames } from '@/lib/members';
+import { dateTime, words } from '@/lib/format';
+import { RowsSkeleton } from '@/components/ui/skeleton';
+import { Empty, LoadError, Mono, PageHeader, SearchField, Section } from '@/components/ui/kit';
 
 interface Entry { seq: number; action: string; detail: string; actor: string; hash: string; prevHash: string; at: number }
 
 export default function AuditPage() {
-  const { data, isLoading } = useQuery({ queryKey: ['audit'], queryFn: () => bizGet<{ audit: Entry[] }>('/admin/compliance/audit'), refetchInterval: 30000 });
+  const nameOf = useMemberNames();
+  const { data, isLoading, error, refetch } = useQuery({ queryKey: ['audit'], queryFn: () => bizGet<{ audit: Entry[] }>('/admin/compliance/audit'), refetchInterval: 30000 });
   const [q, setQ] = useState('');
-
-  const entries = (data?.audit ?? []).filter((e) => {
-    if (!q) return true;
-    const s = q.toLowerCase();
-    return e.action.toLowerCase().includes(s) || e.actor.toLowerCase().includes(s) || e.detail.toLowerCase().includes(s);
-  });
+  const term = q.trim().toLowerCase();
+  const all = data?.audit ?? [];
+  const rows = all.filter((e) => !term || [e.action, words(e.action), nameOf(e.actor), e.actor, e.detail].some((v) => v.toLowerCase().includes(term)));
 
   return (
-    <div className="space-y-5">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight text-ink">Audit log</h1>
-        <p className="flex items-center gap-1.5 text-sm text-subtle">
-          <ShieldCheck className="h-3.5 w-3.5 text-[var(--color-success)]" /> Tamper-evident — each entry is hash-chained to the previous one.
-        </p>
-      </div>
-
-      <div className="flex items-center rounded-lg border border-input bg-background px-3">
-        <Search className="h-4 w-4 text-subtle" />
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search action, actor, or detail…" className="w-full bg-transparent px-2 py-2 text-sm text-ink outline-none" />
-      </div>
-
-      {isLoading ? (
-        <div className="space-y-2">{[0,1,2,3].map(i => <Skeleton key={i} className="h-16 w-full" />)}</div>
-      ) : !entries.length ? (
-        <Card><CardContent className="py-10 text-center text-sm text-subtle">{q ? 'No entries match your search.' : 'No audit activity yet. Operator and system actions will be recorded here.'}</CardContent></Card>
-      ) : (
-        <div className="space-y-2">
-          {entries.map((e) => (
-            <Card key={e.seq}>
-              <CardContent className="flex items-start gap-3 p-4">
-                <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-surface text-xs font-semibold text-subtle">{e.seq}</div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono text-sm font-medium text-ink">{e.action}</span>
-                    <Badge tone="neutral">{e.actor}</Badge>
-                  </div>
-                  <p className="mt-0.5 text-sm text-subtle">{e.detail}</p>
-                  <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-subtle">
-                    <span>{dateTime(new Date(e.at).toISOString())}</span>
-                    <span className="flex items-center gap-1 font-mono"><Link2 className="h-3 w-3" /> {e.prevHash?.slice(0, 8)} → {e.hash?.slice(0, 8)}</span>
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-          ))}
-        </div>
-      )}
-    </div>
+    <>
+      <PageHeader title="Audit log" desc="Every operator and system action, in order. Each entry carries the fingerprint of the one before it, so an edited or missing entry breaks the chain." />
+      <div className="mb-4"><SearchField label="Search the audit log" value={q} onChange={setQ} placeholder="Action, person or detail" /></div>
+      <Section flush>
+        {isLoading ? <RowsSkeleton rows={7} /> : error && !data ? <LoadError what="the audit log" retry={refetch} />
+          : !rows.length ? <Empty title={all.length ? 'No entries match' : 'No entries yet'}>{all.length ? 'Try a different word, or clear the search.' : 'Actions taken in this console will be recorded here.'}</Empty> : (
+            <ol className="divide-y divide-line">{rows.map((e) => (
+              <li key={e.seq} className="grid grid-cols-[2.5rem_1fr] gap-x-3 px-0 py-3.5 text-sm sm:grid-cols-[2.5rem_1fr_auto]">
+                <span className="text-subtle tabular-nums">{e.seq}</span>
+                <div className="min-w-0"><p className="font-medium">{words(e.action)}</p><p className="mt-0.5 break-words leading-relaxed text-subtle">{e.detail}</p><p className="mt-1.5 text-[13px] text-subtle">Fingerprint <Mono>{e.hash?.slice(0, 10)}</Mono>, follows <Mono>{e.prevHash?.slice(0, 10)}</Mono></p></div>
+                <p className="col-start-2 mt-1 text-[13px] text-subtle sm:col-start-3 sm:mt-0 sm:text-right"><span title={e.actor} className="text-ink">{nameOf(e.actor)}</span><span className="sm:block"><span className="sm:hidden">, </span>{dateTime(new Date(e.at).toISOString())}</span></p>
+              </li>))}</ol>)}
+      </Section>
+    </>
   );
 }

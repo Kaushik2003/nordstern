@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import { getBrand } from '@/lib/brand';
-import { clearSansText, clearSansDisplay } from '@/lib/fonts';
+import { sans, currency } from '@/lib/fonts';
 import './globals.css';
 
 // Render per request so getBrand() reads the RUNTIME per-anchor env (logo, display name).
@@ -21,7 +21,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   // deliberately NOT applied here (only the anchor's logo/name brand the console). This keeps
   // the operator surface consistent as a NordStern product across every anchor.
   return (
-    <html lang="en" className={`${clearSansText.variable} ${clearSansDisplay.variable}`}>
+    <html lang="en" className={`${sans.variable} ${currency.variable}`}>
       <body>{children}</body>
     </html>
   );

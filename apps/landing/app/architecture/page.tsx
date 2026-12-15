@@ -1,69 +1,62 @@
 import type { Metadata } from "next";
-import { MarketingShell } from "@/components/marketing/marketing-shell";
-import { PageHero, Block, FeatureGrid, LinkList, CtaBand } from "@/components/marketing/blocks";
-import { ROUTES, docs, STELLAR } from "@/lib/links";
+import { Links, Page, Rows, Section } from "@/components/page";
+import { EXTERNAL, ROUTES, docs } from "@/lib/links";
 
 export const metadata: Metadata = {
   title: "Architecture",
-  description:
-    "How NordStern is built: the Stellar Anchor Platform owns the protocol, our business server owns the decisions, and every external dependency (KYC, fiat rails, banking) is a swappable adapter.",
+  description: "What runs for each NordStern anchor, what all anchors share, and the rules the system follows.",
   alternates: { canonical: ROUTES.architecture },
 };
 
 export default function ArchitecturePage() {
   return (
-    <MarketingShell>
-      <PageHero
-        eyebrow="Architecture"
-        title="The platform owns the protocol. Your business logic stays yours."
-        lead="NordStern runs the Stellar Anchor Platform for SEP-1/10/12/24, a TypeScript business server for the decisions it delegates, and a control plane that provisions a dedicated stack per anchor. Every external rail is an adapter behind an interface."
-        primary={{ label: "Read the architecture docs", href: docs("engineering/architecture") }}
-        secondary={{ label: "See the platform", href: "/#platform" }}
-      />
-
-      <Block eyebrow="The layers" title="What runs, and who owns it">
-        <FeatureGrid
-          items={[
-            { icon: "layers", title: "Anchor Platform", body: "The upstream Stellar Anchor Platform handles SEP-1/10/12/24. We never reimplement the protocol.", href: STELLAR.anchorPlatform },
-            { icon: "code", title: "Business server", body: "A TypeScript/Express service answers the decisions the Platform delegates: addresses, fees, customers, and status.", href: docs("engineering/business-server") },
-            { icon: "grid", title: "Control plane", body: "Provisions keypairs, assets, per-anchor databases, and containers — the seed of multi-tenant onboarding.", href: docs("engineering/control-plane") },
-            { icon: "bank", title: "Fiat rails adapter", body: "UPI/IMPS collections and payouts sit behind a provider interface with a mock default.", href: docs("engineering/money-flow") },
-            { icon: "users", title: "Identity & KYC", body: "Didit verification behind a KycProvider seam; identity is proven, consented, and reusable.", href: ROUTES.identity },
-            { icon: "activity", title: "Observer & ledger", body: "The Stellar Observer matches on-chain payments by memo; state is authoritative in the Platform DB.", href: docs("reference/transaction-statuses") },
-          ]}
-        />
-      </Block>
-
-      <Block tone="surface" eyebrow="Principles" title="Why it's built this way">
-        <div className="max-w-2xl space-y-4 text-[15px] leading-relaxed text-muted">
-          <p>
-            The legal and banking model for Indian anchors is still settling, so
-            everything external — KYC, fiat-in, fiat-out, custody — is a swappable
-            adapter with a working mock default. A concrete vendor never leaks into
-            core flow logic.
-          </p>
-          <p>
-            Money movement is asynchronous and status-driven: state lives in the
-            Platform database and is advanced by Platform API patches and the
-            Observer, not by blocking request/response. Testnet is the default;
-            going live is a deliberate config change.
-          </p>
+    <Page
+      drawing="server"
+      title="One private set of servers for every anchor."
+      lead="Each anchor gets its own database, keys and apps. A small shared layer creates them, finds them and sends customers to them."
+      primary={{ label: "Read the architecture docs", href: docs("engineering/architecture") }}
+      secondary={{ label: "View the source", href: EXTERNAL.github }}
+    >
+      <Section title="What is yours, and what is shared">
+        <div className="estate">
+          <div className="own">
+            <h3>Created for each anchor</h3>
+            <ul>
+              <li><b>Anchor Platform</b><span>Stellar’s own server. It speaks to wallets and watches the network.</span></li>
+              <li><b>Business server</b><span>Your rates, limits, approvals and payouts.</span></li>
+              <li><b>Customer app</b><span>Where people buy, sell and follow a transfer.</span></li>
+              <li><b>Operator console</b><span>Where your team handles the day’s transfers.</span></li>
+              <li><b>Database and keys</b><span>Separate for every anchor.</span></li>
+            </ul>
+          </div>
+          <div className="shared">
+            <h3>Shared by all anchors</h3>
+            <ul>
+              <li><b>Founder and admin consoles</b><span>Applications, review and launch.</span></li>
+              <li><b>Control plane</b><span>Creates the servers, keys and database for a new anchor.</span></li>
+              <li><b>Aggregator</b><span>Lists anchors and compares their quotes for wallets and apps.</span></li>
+              <li><b>Customer identity</b><span>One sign-in and one identity check.</span></li>
+            </ul>
+          </div>
         </div>
-      </Block>
-
-      <Block eyebrow="Go deeper" title="Engineering references">
-        <LinkList
-          items={[
-            { label: "Architecture overview", href: docs("engineering/architecture-overview"), desc: "Services, ports, and data flow." },
-            { label: "Money flow", href: docs("engineering/money-flow"), desc: "How a deposit and withdrawal move end to end." },
-            { label: "Multi-tenancy", href: docs("engineering/multi-tenancy"), desc: "How one anchor generalises to many." },
-            { label: "Stellar Anchor Platform", href: STELLAR.anchorPlatform, desc: "The upstream protocol server we run." },
-            { label: "SEP-24 (interactive deposit/withdraw)", href: STELLAR.sep(24), desc: "The active flow the platform renders." },
-          ]}
-        />
-      </Block>
-
-      <CtaBand title="Build on the platform." secondary={{ label: "Explore the SDK", href: docs("developers") }} />
-    </MarketingShell>
+      </Section>
+      <Section tone="paper" title="Rules the system follows">
+        <Rows items={[
+          { name: "Stellar’s server owns the protocol", text: "We never rewrite the parts Stellar already maintains. Our code only makes the decisions that belong to a business." },
+          { name: "Providers can be replaced", text: "Payments, payouts, identity and rates each sit behind an interface with a labelled mock. Changing a provider does not change the transfer." },
+          { name: "A transfer is a stored record", text: "It moves forward when something is confirmed. Closing the page or restarting a server does not lose it." },
+          { name: "An unclear payout is never sent twice", text: "If a provider does not answer, we ask it what happened before doing anything else." },
+          { name: "Testnet unless someone decides otherwise", text: "Real money needs a deliberate change of settings and a review." },
+        ]} />
+      </Section>
+      <Section title="Reference">
+        <Links items={[
+          { label: "Architecture overview", href: docs("engineering/architecture-overview"), text: "Services, ports and how data moves." },
+          { label: "Control plane", href: docs("engineering/control-plane"), text: "How a new anchor is created." },
+          { label: "Several anchors at once", href: docs("engineering/multi-tenancy"), text: "How they are kept apart." },
+          { label: "Ports and services", href: docs("engineering/ports-and-services"), text: "Every service and where it listens." },
+        ]} />
+      </Section>
+    </Page>
   );
 }

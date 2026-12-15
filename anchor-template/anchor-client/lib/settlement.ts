@@ -1,5 +1,6 @@
 import * as Wallet from '@/lib/wallet';
 import { sep10Challenge, sep10Submit } from '@/lib/api';
+import { connectPasskey, isContractAddress, passkeyAvailableOnDevice, sep45Authorize } from '@/lib/passkey';
 
 // ── Settlement seam (future-proof) ──────────────────────────────────────────────
 // Blockchain settlement needs the destination wallet to authorise the transfer. Today
@@ -39,3 +40,14 @@ const selfCustodialSettler: Settler = {
 
 // The active settler. Replace with a ManagedWalletSettler later — nothing else changes.
 export const settler: Settler = selfCustodialSettler;
+
+// Passkey smart wallet (testnet only): a contract account. SEP-45 login; DEPOSITS only (selling/withdrawals use a classic wallet).
+export const passkeySettler: Settler = {
+  kind: 'self-custodial',
+  connect: () => connectPasskey(false).catch(() => connectPasskey(true)),
+  available: () => passkeyAvailableOnDevice(),
+  async authorize(walletAddress: string): Promise<SettlementSession> {
+    if (!isContractAddress(walletAddress)) throw new Error('Not a smart wallet address');
+    return { walletAddress, token: await sep45Authorize(walletAddress) };
+  },
+};

@@ -3,9 +3,9 @@ export const docsRoute = '/';
 export const docsImageRoute = '/og/docs';
 export const docsContentRoute = '/llms.mdx/docs';
 
-// fill this with your actual GitHub info, for example:
+// Used for the GitHub and edit links.
 export const gitConfig = {
-  user: 'Kaushik2003',
+  user: 'manovHacksaw',
   repo: 'nordstern',
   branch: 'main',
 };

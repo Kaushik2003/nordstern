@@ -1,0 +1,6 @@
+/* The tour hands off to "Inside a NordStern anchor": that section sits under the pinned stage (build.mjs pulls it up by
+   the stage's height), and while the phone settles into its map, everything else on the stage fades away. */
+#tour{position:relative;z-index:2}#network{position:relative;z-index:1}
+#tour #stage.revealing{background-color:rgb(248 246 234 / calc(1 - var(--reveal,0)))!important}
+#tour #stage.revealing>:is(#radiance,.deck,#tourIndex){opacity:calc(1 - var(--reveal,0))!important}
+#tour #stage.revealing:before,#tour #stage.revealing:after{opacity:0!important}

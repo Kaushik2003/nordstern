@@ -1,4 +1,5 @@
 import { pool } from './db.js';
+import { NETWORK } from './config.js';
 
 interface ScoringWeights {
   fee: number;
@@ -23,13 +24,28 @@ export interface RouteResult {
   reasoning: string;
 }
 
-export async function calculateBestRoute(
+/** A scored route plus the fee schedule it was scored with (used by /v1 quote maths). */
+export interface RankedRoute extends RouteResult {
+  feeFixed: number;
+  feePercent: number;
+  /** Raw `limits` JSON the anchor was registered with (units: asset). */
+  registryLimits: Record<string, unknown>;
+}
+
+/**
+ * Score every eligible anchor and return them best-first. `calculateBestRoute` (legacy
+ * single-route API) is exactly `rankRoutes()[0]`. `assetIssuer`, when given, must match the
+ * issuer the anchor declared at registration (an anchor that declared none can't be
+ * verified, so it is not eligible for an issuer-qualified request).
+ */
+export async function rankRoutes(
   amount: number,
   currency: string,
   asset: string,
   rail: string,
-  region?: string
-): Promise<RouteResult> {
+  region?: string,
+  assetIssuer?: string
+): Promise<RankedRoute[]> {
   // 1. Fetch active routing policy weights
   const policyRes = await pool.query(
     'SELECT weights FROM aggregator.routing_policies WHERE active = true LIMIT 1'
@@ -44,7 +60,8 @@ export async function calculateBestRoute(
   // 2. Fetch all active anchors
   const anchorsRes = await pool.query(
     `SELECT * FROM aggregator.anchors 
-     WHERE status = 'active' AND current_availability = true`
+     WHERE status = 'active' AND current_availability = true AND network = $1`,
+    [NETWORK]
   );
   
   if (anchorsRes.rows.length === 0) {
@@ -54,7 +71,8 @@ export async function calculateBestRoute(
   const eligibleAnchors = anchorsRes.rows.filter((anchor) => {
     const caps = anchor.capabilities;
     // Check asset compatibility
-    const supportsAsset = caps.supportedAssets?.includes(asset);
+    const supportsAsset = caps.supportedAssets?.includes(asset)
+      && (!assetIssuer || caps.assetIssuer === assetIssuer);
     // Check payment rail compatibility
     const supportsRail = caps.supportedRails?.includes(rail);
     // Check regional compatibility
@@ -69,7 +87,7 @@ export async function calculateBestRoute(
     throw new Error('No eligible anchors support the requested asset, rail, region, or amount limits');
   }
 
-  const scoredRoutes: RouteResult[] = [];
+  const scoredRoutes: RankedRoute[] = [];
 
   for (const anchor of eligibleAnchors) {
     const caps = anchor.capabilities;
@@ -115,7 +133,10 @@ export async function calculateBestRoute(
         uptimeScore,
         liquidityScore
       },
-      reasoning: ''
+      reasoning: '',
+      feeFixed: fixedFee,
+      feePercent: percentFee,
+      registryLimits: anchor.limits ?? {},
     });
   }
 
@@ -138,5 +159,18 @@ export async function calculateBestRoute(
 
   // Sort descending by score
   scoredRoutes.sort((a, b) => b.score - a.score);
-  return scoredRoutes[0];
+  return scoredRoutes;
+}
+
+export async function calculateBestRoute(
+  amount: number,
+  currency: string,
+  asset: string,
+  rail: string,
+  region?: string
+): Promise<RouteResult> {
+  const [best] = await rankRoutes(amount, currency, asset, rail, region);
+  // Legacy response shape: drop the internal fee-schedule fields.
+  const { feeFixed: _f, feePercent: _p, registryLimits: _l, ...route } = best;
+  return route;
 }

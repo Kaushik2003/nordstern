@@ -13,7 +13,10 @@ const h = vi.hoisted(() => ({
   patchTransaction: vi.fn(),
   fetchTransaction: vi.fn(),
   listTransactions: vi.fn(),
+  findPayments: vi.fn(),
 }));
+vi.mock('../stellar.js', () => ({ generateMemo: (id: string) => id.replace(/-/g, '').slice(0, 8).toUpperCase() }));
+vi.mock('../treasuryLedger.js', async (orig) => ({ ...(await orig<typeof import('../treasuryLedger.js')>()), ingestTreasury: h.findPayments }));
 
 vi.mock('../adapters/index.js', () => ({
   rate: { quote: h.quote },
@@ -38,6 +41,16 @@ const tx = (id: string) => ({
   destination_account: 'bank-' + id,
 });
 
+// A withdrawal that was rate-locked at ₹85 and whose exact on-time payment was accepted (the only automatic payout path).
+const fund = async (id: string, inr = '850.00') => {
+  const q = (await pool.query(
+    `INSERT INTO nordstern.withdrawal_quotes (transaction_id, amount_usdc, inr_per_usdc, gross_inr, fee_inr, amount_inr, rate_source, memo, expires_at)
+     VALUES ($1,'10.00','85','850.00','0.00',$2,'test',$3, now() + interval '15 minutes') RETURNING id`, [id, inr, id.toUpperCase()])).rows[0];
+  await pool.query(
+    `INSERT INTO nordstern.withdrawal_receipts (operation_id, stellar_tx_hash, transaction_id, quote_id, amount_usdc, paid_at, classification)
+     VALUES ($1,$1,$2,$3,'10.00', now(), 'accepted')`, ['hash-' + id, id, q.id]);
+};
+
 const rowOf = async (id: string) =>
   (await pool.query('SELECT status, reference FROM nordstern.withdrawal_payouts WHERE transaction_id=$1', [id])).rows[0];
 
@@ -52,8 +65,9 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-  await pool.query('TRUNCATE nordstern.withdrawal_payouts');
-  h.quote.mockReset().mockResolvedValue({ inrPerUsdc: '85' });
+  await pool.query('TRUNCATE nordstern.withdrawal_payouts, nordstern.withdrawal_receipts, nordstern.withdrawal_quotes CASCADE');
+  h.findPayments.mockReset().mockResolvedValue({ stored: 0, caughtUp: true });
+  h.quote.mockReset().mockRejectedValue(new Error('the rate feed must NOT be consulted at payout'));
   h.disburse.mockReset().mockResolvedValue({ status: 'completed', reference: 'PAYOUT_REF' });
   h.patchTransaction.mockReset().mockResolvedValue(undefined);
   h.fetchTransaction.mockReset().mockResolvedValue({ status: 'pending_anchor' });
@@ -61,21 +75,24 @@ beforeEach(async () => {
 });
 
 describe('withdrawal payout — at-most-once', () => {
-  it('happy path: disburses once and completes', async () => {
-    await processWithdrawal(tx('w1'));
+  it('happy path: disburses once, at the LOCKED amount, without consulting the rate feed', async () => {
+    await fund('w1'); await processWithdrawal(tx('w1'));
     expect(h.disburse).toHaveBeenCalledTimes(1);
     const r = await rowOf('w1');
     expect(r.status).toBe('completed');
     expect(r.reference).toBe('PAYOUT_REF');
+    expect(h.disburse.mock.calls[0]![0]).toMatchObject({ inrAmount: '850.00', usdcAmount: '10.00' });
+    expect(h.quote).not.toHaveBeenCalled();
   });
 
   it('DUPLICATE (re-listed) withdrawal never pays twice', async () => {
-    await processWithdrawal(tx('w2'));
+    await fund('w2'); await processWithdrawal(tx('w2'));
     await processWithdrawal(tx('w2')); // AP re-lists a completed withdrawal
     expect(h.disburse).toHaveBeenCalledTimes(1); // fiat moved exactly once
   });
 
   it('DUPLICATE (concurrent race) never pays twice', async () => {
+    await fund('w3');
     await Promise.all([processWithdrawal(tx('w3')), processWithdrawal(tx('w3'))]);
     expect(h.disburse).toHaveBeenCalledTimes(1);
     expect((await rowOf('w3')).status).toBe('completed');
@@ -97,7 +114,7 @@ describe('withdrawal payout — at-most-once', () => {
       .mockResolvedValueOnce({ status: 'failed', message: 'bank timeout' })
       .mockResolvedValue({ status: 'completed', reference: 'PAYOUT_2' });
 
-    await processWithdrawal(tx('w5'));                    // payout fails
+    await fund('w5'); await processWithdrawal(tx('w5'));                    // payout fails
     expect((await rowOf('w5')).status).toBe('failed');
 
     await processWithdrawal(tx('w5'));                    // next tick reclaims + retries
@@ -105,5 +122,6 @@ describe('withdrawal payout — at-most-once', () => {
     expect(r.status).toBe('completed');
     expect(r.reference).toBe('PAYOUT_2');
     expect(h.disburse).toHaveBeenCalledTimes(2);          // 1 failed + 1 successful; money moved once
+    expect(h.disburse.mock.calls[1]![0].inrAmount).toBe(h.disburse.mock.calls[0]![0].inrAmount);   // the retry pays the EXACT agreed amount
   });
 });

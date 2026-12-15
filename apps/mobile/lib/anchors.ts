@@ -59,7 +59,7 @@ export const ANCHORS: Anchor[] = [
     id: 'meridian',
     name: 'Meridian',
     tagline: 'Your anchor',
-    color: '#00B39F',
+    color: '#4A4A4A',
     initials: 'M',
     region: 'India',
     assets: ['INRC'],

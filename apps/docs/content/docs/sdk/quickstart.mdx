@@ -1,0 +1,77 @@
+---
+title: Quickstart
+description: Discover an anchor, compare quotes, authenticate a wallet, withdraw and track the transaction, in about 60 lines.
+---
+
+import { Callout } from 'fumadocs-ui/components/callout';
+
+This is the whole withdrawal journey. Each step is explained in its own page.
+
+```ts
+import {
+  Nordstern, OutcomeUnknownError, fiatAsset, money, stellarAsset,
+  type PaymentRecord, type WalletAdapter,
+} from '@nordstern/sdk';
+
+// 1. A client. testnet is the default; the aggregator URL is required (the SDK does not assume where it is).
+const ns = new Nordstern({ aggregatorUrl: 'https://your-testnet-aggregator.example' });
+
+// 2. Discover anchors and pick an asset: code AND issuer. A ticker alone is not an identity.
+const anchors = await ns.anchors.list({ rail: 'UPI' });
+const anchor = anchors.find((a) => a.available)!;
+const { code, issuer } = anchor.assets.find((a) => a.issuer)!;
+const usdc = stellarAsset(code, issuer!);
+
+// 3. Compare INDICATIVE quotes, ranked by what you receive after fees.
+const quotes = await ns.quotes.compare({ side: 'sell', send: money(usdc, '10'), fiat: fiatAsset('INR'), rail: 'UPI' });
+console.log(quotes[0]);                     // best first; quotes[0].indicative === true
+
+// 4. Authenticate (SEP-10). Your wallet signs a challenge the SDK has fully validated.
+const wallet: WalletAdapter = /* your Freighter / wallet-kit adapter */ myWallet;
+const session = await ns.sessions.open({ anchorId: quotes[0]!.anchorId, wallet });
+
+// 5. Start the withdrawal. The user completes KYC and payout details in the ANCHOR'S page.
+const w = await ns.withdrawals.start(session, { asset: usdc, amount: '10' });
+openInPopup(w.url);                         // treat this URL as a secret (it may embed a token)
+
+// 6. Wait until the anchor is ready to receive the on-chain payment.
+const ready = await ns.transactions.waitForStatus(session, w, ['pending_user_transfer_start']);
+if (ready.status !== 'pending_user_transfer_start') throw new Error(`ended as ${ready.status}`);
+
+// 7. Pay. The SDK builds and verifies the transaction; the wallet only signs.
+try {
+  const receipt = await ns.withdrawals.pay(session, w, {
+    wallet,
+    approve: (summary) => showFullSummaryAndAsk(summary),                  // destination, amount, issuer, memo, fee, network…
+    onBeforeSubmit: (record: PaymentRecord) => db.savePaymentRecord(record), // MUST persist durably; if it throws, nothing is sent
+  });
+  console.log('on-chain:', receipt.hash);
+} catch (e) {
+  if (e instanceof OutcomeUnknownError) {
+    // Do NOT pay again. e.hash identifies the payment; see "Payments, persistence & recovery".
+  } else throw e;
+}
+
+// 8. Follow it to the end.
+for await (const tx of ns.transactions.watch(session, w)) {
+  console.log(tx.phase, tx.status);         // phase is for display; use status / terminal for logic
+}
+```
+
+<Callout type="warn" title="Before you ship">
+  Steps 6–7 move real value on mainnet. Read [Payments, persistence & recovery](/sdk/payments-and-recovery) first: it explains what `onBeforeSubmit` and `recover()` are for and what the SDK does **not** protect against.
+</Callout>
+
+## A deposit, in short
+
+```ts
+const d = await ns.deposits.start(session, { asset: usdc, amount: '10' });
+openInPopup(d.url);                          // the user pays fiat in the anchor's page
+for await (const tx of ns.transactions.watch(session, d)) {
+  if (tx.status === 'pending_trust') await ns.deposits.addTrustline(session, usdc, { wallet });   // the account must trust the asset first
+}
+```
+
+## Try it without a deployed anchor
+
+A loopback simulator and a ready-made Next.js app are in the repository: see [Testing & example app](/sdk/testing-and-example).

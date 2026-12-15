@@ -144,3 +144,49 @@ describe('customerService.verifyWalletChallenge — proof, replay, uniqueness', 
     expect(walletsRepo.addProven).not.toHaveBeenCalled();
   });
 });
+
+// ── Smart-wallet (C...) ownership: the same bond rules as classic wallets ─────────────────────────────────
+import { StrKey, xdr } from '@stellar/stellar-sdk';
+import { buildContractChallenge } from '../../lib/walletProof.js';
+describe('customerService smart-wallet linking', () => {
+  const W = StrKey.encodeContract(Buffer.alloc(32, 3));
+  const deps = (o: { sim?: any; available?: boolean } = {}) => ({ available: () => o.available ?? true, latestLedger: async () => 6_000_000, proof: () => ({ simulationSource: Keypair.random().publicKey(), simulate: o.sim ?? (async () => ({})) }) });
+  const signed = (b64: string) => { const e = xdr.SorobanAuthorizationEntry.fromXDR(b64, 'base64'); e.credentials().address().signature(xdr.ScVal.scvVec([])); return e.toXDR('base64'); };
+  const active = (nonce: string) => ({ id: 'c1', nonce, network: 'testnet', kind: 'contract', expiryLedger: 6_000_060 });
+
+  it('issues a challenge entry bound to the wallet and records its nonce + expiry', async () => {
+    walletsRepo.findByAddressAnyCustomer.mockResolvedValue(null); challengesRepo.create.mockResolvedValue({});
+    const out = await customerService.createContractWalletChallenge(ALICE, W, deps());
+    expect(out.entryXdr).toBeTypeOf('string'); expect(challengesRepo.create).toHaveBeenCalledWith(ALICE, W, expect.any(String), 'testnet', expect.any(Date), { expiryLedger: 6_000_060 });
+  });
+  it('refuses on deployments without the proof configured, for classic addresses, and for another customer\'s wallet', async () => {
+    await expect(customerService.createContractWalletChallenge(ALICE, W, deps({ available: false }))).rejects.toThrow(/not available/);
+    await expect(customerService.createContractWalletChallenge(ALICE, Keypair.random().publicKey(), deps())).rejects.toThrow();
+    walletsRepo.findByAddressAnyCustomer.mockResolvedValue({ customerId: BOB });
+    await expect(customerService.createContractWalletChallenge(ALICE, W, deps())).rejects.toThrow(/already linked/);
+  });
+  it('links only when the network accepts the signed entry; consumes the challenge once; records the proof type', async () => {
+    walletsRepo.findByAddressAnyCustomer.mockResolvedValue(null); challengesRepo.findActive.mockResolvedValue(active('42'));
+    walletsRepo.addProven.mockResolvedValue({ address: W });
+    await customerService.verifyContractWallet(ALICE, W, signed(buildContractChallenge(W, '42', 6_000_060, 'testnet')), null, deps());
+    expect(challengesRepo.consume).toHaveBeenCalledOnce();
+    expect(walletsRepo.addProven).toHaveBeenCalledWith(ALICE, W, null, 'testnet', expect.objectContaining({ proofType: 'contract_auth', proofNonce: '42' }));
+  });
+  it('does NOT link (and does not consume) when the signature is rejected by the network, unsigned, or for another nonce', async () => {
+    challengesRepo.findActive.mockResolvedValue(active('42'));
+    await expect(customerService.verifyContractWallet(ALICE, W, signed(buildContractChallenge(W, '42', 6_000_060, 'testnet')), null, deps({ sim: async () => ({ error: 'auth' }) }))).rejects.toThrow(/Could not verify/);
+    await expect(customerService.verifyContractWallet(ALICE, W, buildContractChallenge(W, '42', 6_000_060, 'testnet'), null, deps())).rejects.toThrow(/Could not verify/);
+    await expect(customerService.verifyContractWallet(ALICE, W, signed(buildContractChallenge(W, '7', 6_000_060, 'testnet')), null, deps())).rejects.toThrow(/Could not verify/);
+    expect(walletsRepo.addProven).not.toHaveBeenCalled(); expect(challengesRepo.consume).not.toHaveBeenCalled();
+  });
+  it('a classic challenge cannot be redeemed through the smart-wallet path, and a replayed one is refused', async () => {
+    challengesRepo.findActive.mockResolvedValue({ id: 'c2', nonce: 'x', network: 'testnet', kind: 'classic', expiryLedger: null });
+    await expect(customerService.verifyContractWallet(ALICE, W, 'AAAA', null, deps())).rejects.toThrow(/No active verification/);
+    challengesRepo.findActive.mockResolvedValue(active('42')); challengesRepo.consume.mockResolvedValue(false);
+    await expect(customerService.verifyContractWallet(ALICE, W, signed(buildContractChallenge(W, '42', 6_000_060, 'testnet')), null, deps())).rejects.toThrow(/already used/);
+  });
+  it('a wallet bonded to another customer in the meantime is refused at write time', async () => {
+    challengesRepo.findActive.mockResolvedValue(active('42')); walletsRepo.findByAddressAnyCustomer.mockResolvedValue({ customerId: BOB });
+    await expect(customerService.verifyContractWallet(ALICE, W, signed(buildContractChallenge(W, '42', 6_000_060, 'testnet')), null, deps())).rejects.toThrow(/already linked/);
+  });
+});

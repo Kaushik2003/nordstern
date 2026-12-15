@@ -1,5 +1,5 @@
 import {
-  Keypair, Networks, Horizon, Asset, TransactionBuilder, BASE_FEE, Operation,
+  Keypair, Networks, Horizon, Asset, TransactionBuilder, BASE_FEE, Operation, Contract, rpc,
 } from '@stellar/stellar-sdk';
 import {
   IS_PUBLIC_NETWORK, EXTERNAL_ASSET_CODE, EXTERNAL_ASSET_ISSUER, MIN_TREASURY_XLM
@@ -49,6 +49,28 @@ async function fund(kp: Keypair): Promise<void> {
   if (!res.ok) throw new Error(`Friendbot failed for ${kp.publicKey()}: ${await res.text()}`);
 }
 
+// ── Stellar Asset Contract (SAC) ─────────────────────────────────────────────────────
+// Passkey smart wallets (C… accounts) hold a classic asset only through its SAC. A founder-issued token has none until it
+// is deployed once; Circle's USDC already has one. Provisioning deploys (own asset) or verifies (external asset) it, so a
+// smart-wallet deposit can never be accepted for an asset that cannot be delivered.
+const SOROBAN_RPC_URL = process.env.SOROBAN_RPC_URL ?? 'https://soroban-testnet.stellar.org';
+export async function assetContractDeployed(asset: Asset, server: Pick<rpc.Server, 'getLedgerEntries'> = new rpc.Server(SOROBAN_RPC_URL)): Promise<boolean> {
+  const r = await server.getLedgerEntries(new Contract(asset.contractId(NETWORK_PASSPHRASE)).getFootprint());
+  return r.entries.length > 0;
+}
+/** Idempotently deploy the asset's SAC (testnet/any funded signer). Resolves once visible on-chain; throws if it never appears. */
+export async function ensureAssetContract(asset: Asset, signer: Keypair, deps: { server?: any; sleep?: (ms: number) => Promise<void> } = {}): Promise<{ deployed: boolean; created: boolean }> {
+  const server = deps.server ?? new rpc.Server(SOROBAN_RPC_URL); const sleep = deps.sleep ?? wait;
+  if (await assetContractDeployed(asset, server)) return { deployed: true, created: false };
+  const acc = await server.getAccount(signer.publicKey());
+  let tx = new TransactionBuilder(acc, { fee: BASE_FEE, networkPassphrase: NETWORK_PASSPHRASE }).addOperation(Operation.createStellarAssetContract({ asset })).setTimeout(60).build();
+  tx = await server.prepareTransaction(tx); tx.sign(signer);
+  const sent = await server.sendTransaction(tx);
+  if (sent.status === 'ERROR') throw new Error('SAC deployment rejected by the network');
+  for (let i = 0; i < 20; i++) { await sleep(2000); if (await assetContractDeployed(asset, server)) return { deployed: true, created: true }; }
+  throw new Error(`SAC for ${asset.getCode()} did not appear on-chain after deployment`);
+}
+
 /**
  * Fund all three accounts, create the distribution→issuer trustline, and mint the
  * initial supply to the distribution account. Idempotency is the caller's job
@@ -80,6 +102,8 @@ export async function provisionAssetOnChain(kps: AnchorKeypairs, assetCode: stri
     .setTimeout(30).build();
   mintTx.sign(kps.issuer);
   await horizon.submitTransaction(mintTx);
+  // Smart-wallet (passkey) customers need the asset's SAC; deploy it now so deposits to them are deliverable.
+  await ensureAssetContract(asset, kps.distribution);
 }
 
 /**

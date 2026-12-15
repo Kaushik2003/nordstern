@@ -1,9 +1,9 @@
 // Single source of truth for what NordStern can actually serve today.
 //
 // The onboarding form and the Zod schema both import from here, so a founder can
-// never select an option the schema would reject (and vice versa). Everything not
-// marked `available` still renders — dimmed, with a "Soon" chip — because showing
-// the roadmap is the point. Flip `available` to true when a market goes live.
+// never select an option the schema would reject (and vice versa). Options that are not
+// `available` are named in one line of text instead of filling the form with dead controls.
+// Flip `available` to true when a market opens and it becomes selectable.
 
 export interface Option {
   value: string;
@@ -65,5 +65,4 @@ export const allAvailable = (options: Option[], values: string[]): boolean =>
   values.every((v) => isAvailable(options, v));
 
 /** Shared copy so the banner, the tooltips and the validation errors stay in sync. */
-export const EXPANDING_SOON = "We're live in India today. We're expanding to other countries soon.";
-export const COMING_SOON_LABEL = 'Soon';
+export const EXPANDING_SOON = 'India is the only market available today.';

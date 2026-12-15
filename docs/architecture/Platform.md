@@ -30,7 +30,7 @@ independent anchor operators without NordStern ever taking custody of funds.
 9. [NordStern internal services (aggregator, ledger, KYC)](#9-nordstern-internal-services)
 10. [Routing engine](#10-routing-engine)
 11. [Admin dashboard — anchor configuration surface](#11-admin-dashboard)
-12. [Mobile app (on-ramp only)](#12-mobile-app)
+12. [Mobile app (on-ramp only)](#12-mobile-app-on-ramp-only)
 13. [Security & threat model](#13-security--threat-model)
 14. [Scalability: 10 → 1000 anchors](#14-scalability)
 15. [Disaster recovery](#15-disaster-recovery)

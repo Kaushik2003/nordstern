@@ -24,7 +24,7 @@ docker build -t nordstern/anchor-client:dev     "$REPO_ROOT/anchor-template/anch
 docker build -t nordstern/operator-console:dev  "$REPO_ROOT/anchor-template/console"
 
 echo "▸ Pulling the Anchor Platform image…"
-docker pull stellar/anchor-platform:latest
+docker pull stellar/anchor-platform:5.0.1
 
 echo "▸ Starting the connected platform stack (infrastructure/docker/platform.yml)…"
 docker compose --env-file "$ANCHOR_SERVICE/.env.base" \

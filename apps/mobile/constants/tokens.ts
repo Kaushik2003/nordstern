@@ -37,14 +37,14 @@ export type ColorTokens = {
 };
 
 export const dark: ColorTokens = {
-  canvas: '#1A1A1A',
+  canvas: '#15141D',
   surface: '#211F29',
   surface2: '#2A2733',
   border: 'rgba(152,151,156,0.24)',
 
   text: '#FFFFFF',
-  text2: '#98979C',
-  text3: 'rgba(152,151,156,0.6)',
+  text2: '#C3BFCE',
+  text3: '#ABA6BA',
 
   brand50: '#F5F2FF',
   brand100: '#E2DFFE',
@@ -54,8 +54,8 @@ export const dark: ColorTokens = {
   brand900: '#3C315B',
   brandText: '#AB9FF2',
 
-  success: '#2EC08B',
-  successFill: 'rgba(46,192,139,0.16)',
+  success: '#FFFFFF',
+  successFill: 'rgba(255,255,255,0.16)',
   warning: '#F2B84B',
   warningFill: 'rgba(242,184,75,0.16)',
   error: '#FF4444',
@@ -73,7 +73,7 @@ export const light: ColorTokens = {
 
   text: '#1A1A1A',
   text2: '#6B6770',
-  text3: 'rgba(60,49,91,0.5)',
+  text3: '#686278',
 
   brand50: '#F5F2FF',
   brand100: '#E2DFFE',
@@ -81,10 +81,10 @@ export const light: ColorTokens = {
   brand500: '#AB9FF2',
   brand700: '#8B7EE0',
   brand900: '#3C315B',
-  brandText: '#8B7EE0', // AA contrast on light
+  brandText: '#514198', // AA contrast on light
 
-  success: '#1F9D74',
-  successFill: 'rgba(46,192,139,0.16)',
+  success: '#000000',
+  successFill: 'rgba(0,0,0,0.08)',
   warning: '#B97A1B',
   warningFill: 'rgba(242,184,75,0.16)',
   error: '#D92D2D',

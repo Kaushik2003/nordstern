@@ -2,100 +2,47 @@
 
 import { use, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
-import { ArrowLeft, CheckCircle2, Clock, XCircle, LifeBuoy } from 'lucide-react';
+import { ArrowLeft } from 'lucide-react';
 import { useBrand } from '@/components/brand-context';
-import { Panel, Badge, Skeleton, Button, reveal, type Tone } from '@/components/ui';
+import { EmptyState, Notice, Skeleton, buttonClass } from '@/components/ui';
+import { Receipt, Technical, TransferRows, TransferStatus } from '@/components/receipt';
 import { myTransaction, type CustomerTx } from '@/lib/anchor';
-import { inr, dateTime } from '@/lib/format';
-
-const PHASE: Record<string, { label: string; tone: Tone }> = {
-  completed: { label: 'Completed', tone: 'success' },
-  awaiting_payment: { label: 'Awaiting payment', tone: 'warning' },
-  processing: { label: 'Processing', tone: 'info' },
-  completing: { label: 'Almost done', tone: 'info' },
-  failed: { label: 'Failed', tone: 'danger' },
-  refunded: { label: 'Refunded', tone: 'neutral' },
-};
+import { isFinal } from '@/lib/phase';
 
 export default function TransactionDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const brand = useBrand();
-  const router = useRouter();
   const [tx, setTx] = useState<CustomerTx | null | undefined>(undefined);
-  const [advanced, setAdvanced] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const final = tx ? isFinal(tx.phase) : tx === null;
 
+  // Refresh until the transfer reaches a final status. A failed refresh keeps the last known state.
   useEffect(() => {
+    if (final) return;
     let alive = true;
-    const load = () => myTransaction(id).then((t) => { if (alive) setTx(t); }).catch(() => { if (alive) setTx(null); });
-    load();
-    // Keep refreshing while non-terminal.
-    const iv = setInterval(() => { if (tx && ['completed', 'failed', 'refunded'].includes(tx.phase)) return; load(); }, 4000);
+    const load = () => myTransaction(id).then((t) => { if (alive) { setTx(t); setFailed(false); } }).catch(() => { if (alive) setFailed(true); });
+    void load();
+    const iv = setInterval(load, 4000);
     return () => { alive = false; clearInterval(iv); };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id]);
+  }, [id, final]);
 
-  if (tx === undefined) return <div className="mx-auto max-w-md space-y-4"><Skeleton className="h-8 w-32" /><Skeleton className="h-40 w-full" /></div>;
-  if (tx === null) return (
-    <div className="mx-auto max-w-md space-y-4">
-      <BackBtn onClick={() => router.push('/transactions')} />
-      <Panel className="p-16 text-center text-sm text-muted">This transaction couldn’t be found.</Panel>
-    </div>
-  );
-
-  const p = PHASE[tx.phase] ?? { label: tx.phase, tone: 'neutral' as Tone };
-  const done = tx.phase === 'completed';
-  const failed = tx.phase === 'failed' || tx.phase === 'refunded';
-  const StatusIcon = done ? CheckCircle2 : failed ? XCircle : Clock;
-  const statusColor = done ? 'text-[var(--color-success)]' : failed ? 'text-[var(--color-danger)]' : 'text-[var(--color-warning)]';
-  const asset = tx.assetCode ?? brand.assetCode;
+  const simulated = brand.network === 'testnet';
+  const asset = tx?.assetCode ?? brand.assetCode;
 
   return (
-    <div className="mx-auto max-w-md space-y-5">
-      <BackBtn onClick={() => router.push('/transactions')} />
-
-      <div className="flex flex-col items-center gap-2 py-2 text-center" style={reveal(0.04)}>
-        <StatusIcon className={`h-14 w-14 ${statusColor}`} />
-        <p className="text-2xl font-bold tracking-tight text-ink">
-          {tx.kind === 'buy' ? 'Bought' : 'Sold'} {tx.assetAmount} {asset}
-        </p>
-        <Badge tone={p.tone}>{p.label}</Badge>
-      </div>
-
-      <Panel style={reveal(0.08)} className="space-y-3 p-5 sm:p-6">
-        <Row label={tx.kind === 'buy' ? 'You paid' : 'You received'} value={inr(tx.inrAmount)} />
-        <Row label="Amount" value={`${tx.assetAmount ?? '—'} ${asset}`} />
-        <Row label="Reference" value={tx.reference ?? '—'} mono />
-        <Row label="Started" value={dateTime(tx.createdAt)} />
-        {tx.completedAt && <Row label="Completed" value={dateTime(tx.completedAt)} />}
-      </Panel>
-
-      <Link href="/support"><Button variant="outline" size="block"><LifeBuoy className="h-4 w-4" /> Get help with this</Button></Link>
-
-      {/* Technical details, hidden unless expanded. */}
-      <div className="text-center">
-        <button onClick={() => setAdvanced(!advanced)} className="text-xs text-subtle transition-colors hover:text-muted">{advanced ? 'Hide' : 'Advanced'} details</button>
-      </div>
-      {advanced && (
-        <Panel className="space-y-1 p-4 font-mono text-[11px] text-muted">
-          <div className="break-all">id: {tx.id}</div>
-          <div>status: {tx.rawStatus}</div>
-          {tx.stellarId && <div className="break-all">chain ref: {tx.stellarId}</div>}
-          {tx.destination && <div className="break-all">wallet: {tx.destination}</div>}
-        </Panel>
-      )}
-    </div>
-  );
-}
-
-function BackBtn({ onClick }: { onClick: () => void }) {
-  return <button onClick={onClick} className="flex items-center gap-1 text-sm text-muted transition-colors hover:text-ink"><ArrowLeft className="h-4 w-4" /> Activity</button>;
-}
-function Row({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
-  return (
-    <div className="flex items-center justify-between border-b border-line/60 pb-3 last:border-0 last:pb-0">
-      <span className="text-sm text-muted">{label}</span>
-      <span className={`font-medium text-ink ${mono ? 'font-mono text-sm' : ''}`}>{value}</span>
+    <div className="slip space-y-5">
+      <Link href="/transactions" className="inline-flex min-h-11 items-center gap-2 text-sm font-medium text-muted hover:text-ink"><ArrowLeft size={16} /> Activity</Link>
+      {failed && <Notice tone="warning">We could not refresh this transfer. Retrying automatically.</Notice>}
+      {tx === undefined ? <Skeleton className="h-96 w-full !rounded-card" />
+        : tx === null ? <EmptyState title="We could not find this transfer" desc="It may belong to another account or to a wallet you have since unlinked." />
+        : <>
+          <Receipt>
+            <TransferStatus tx={tx} asset={asset} simulated={simulated} />
+            <TransferRows tx={tx} asset={asset} fiatLabel={tx.phase !== 'completed' ? 'Amount' : tx.kind === 'buy' ? 'You paid' : simulated ? 'Simulated payout' : 'You received'} />
+            <Technical tx={tx} />
+          </Receipt>
+          <Link href="/support" className={buttonClass('outline', 'block')}>Get help with this transfer</Link>
+        </>}
     </div>
   );
 }

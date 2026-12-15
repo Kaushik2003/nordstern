@@ -1,40 +1,32 @@
 ---
 title: Introduction
-description: Welcome to NordStern — compliant Stellar Anchor Infrastructure as a Service.
+description: What NordStern runs for a Stellar anchor, and where to start reading.
 ---
 
-## What is NordStern?
+A Stellar **anchor** takes rupees and sends the same value as tokens on the Stellar network. Later it takes the tokens back and returns rupees.
 
-**NordStern** is a B2B infrastructure platform that enables businesses to launch and operate a compliant **Stellar Anchor** in India. An anchor acts as a bridge between fiat currency (INR) and the blockchain network:
+NordStern runs the software an anchor needs. You bring the bank account, the money behind each deposit, and your own licences and legal advice. Everything here runs on Stellar's test network with simulated bank transfers, so no real money moves.
 
-1. **Accept deposits:** Receive INR from users via UPI/IMPS and issue equivalent 1:1 backed digital tokens (e.g. USDC) to their wallets.
-2. **Process redemptions:** Accept digital tokens from users' wallets and pay out equivalent INR to their traditional bank accounts.
+## What happens in a transfer
 
-Instead of spending months building and maintaining complex protocols, regulatory integrations, and operational tools, you bring your bank relationships and compliance standing, and NordStern provides the plug-and-play technology.
+1. **Deposit.** A customer pays rupees by UPI or bank transfer. Once the payment is confirmed, the anchor sends tokens to the customer's wallet.
+2. **Withdrawal.** The customer sends tokens back with a reference. Once they arrive, the anchor pays rupees to the customer's bank account.
 
----
+## What NordStern runs
 
-## Why NordStern?
+| Part | What it does |
+| --- | --- |
+| Anchor Platform | Stellar's own server. It answers wallets and watches the network. |
+| Business server | Applies your rates and limits, and decides when to release or pay out. |
+| Customer app | Where people buy, sell and follow a transfer. |
+| Operator console | Where your team handles transfers, customers, rates and records. |
 
-* **Accelerated Time-to-Market:** Skip implementing complex Stellar Ecosystem Proposals (SEPs).
-* **Compliance-First Design:** Pre-wired for local KYC verification and payment aggregation rails.
-* **Non-Custodial Model:** You control your funds and cryptography. NordStern never takes custody of user keys or pools treasury balances.
-* **White-Label Console:** Hand over operations to your team immediately with a ready-to-use Operator Dashboard.
+Each anchor gets its own database and keys. Customers sign with their own wallet, so neither you nor NordStern holds their key.
 
----
+## Where to start
 
-## Who is this Documentation for?
-
-* **Fintech Founders & Product Managers:** To understand onboarding, licensing, and launch checklists.
-* **Operations & Compliance Teams:** To learn how to manage transactions, handle KYC checks, and monitor treasury balances.
-* **Integration Engineers:** To connect external apps, receive webhooks, and customize payment gateways.
-
----
-
-## What's Next?
-
-Dive into the guides that match your goal:
-
-* **[Become an Anchor](/founders/overview):** Learn how to apply for an anchor invitation, activate your workspace, and launch.
-* **[Manage your Anchor](/operator/dashboard):** Read the guide on operating the dashboard, monitoring compliance, and configuring pricing rules.
-* **[Integrate APIs](/developers/overview):** Connect your custom user experiences using our webhooks and API schemas.
+- **[Open an anchor](/founders/overview).** Apply, get reviewed, and launch on testnet.
+- **[Run an anchor](/operator/dashboard).** Follow transfers and set your rates and limits.
+- **[Build on one](/sdk).** Compare quotes and start a transfer from your own app.
+- **[Read how it works](/engineering/architecture-overview).** Services, ports and how money moves.
+- **[Check what is not settled](/getting-started/compliance).** Legal questions that need your own advisers.

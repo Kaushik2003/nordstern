@@ -13,5 +13,5 @@ export default function Entry() {
     if (loading) return;
     router.replace(customer ? '/home' : '/login');
   }, [customer, loading, router]);
-  return <div className="grid min-h-screen place-items-center"><Spinner className="h-6 w-6 text-brand" /></div>;
+  return <div className="grid min-h-screen place-items-center"><Spinner className="h-6 w-6 text-brand-700" /></div>;
 }

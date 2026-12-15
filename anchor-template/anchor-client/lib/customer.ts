@@ -36,5 +36,8 @@ export const customer = {
     req<WalletChallenge>('POST', '/wallets/challenge', { address, network }),
   verifyWallet: (address: string, signedXdr: string, label?: string) =>
     req<Wallet>('POST', '/wallets/verify', { address, signedXdr, label }),
+  // Smart wallets (C...): the wallet authorises a no-op Soroban call and the network must accept it (testnet only).
+  contractWalletChallenge: (address: string) => req<{ address: string; network: 'testnet'; entryXdr: string; expiresAt: string }>('POST', '/wallets/contract-challenge', { address }),
+  verifyContractWallet: (address: string, signedEntryXdr: string, label?: string) => req<Wallet>('POST', '/wallets/contract-verify', { address, signedEntryXdr, label }),
   removeWallet: (id: string) => req<{ ok: true }>('DELETE', `/wallets/${id}`),
 };

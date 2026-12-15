@@ -1,0 +1,76 @@
+---
+title: Errors
+description: The error model, every error code, and what to do about each.
+---
+
+Every SDK failure is a `NordsternError` with a stable machine-readable **`code`**. Branch on `err.code` or `instanceof`, never on message text.
+
+```ts
+import { isNordsternError, OutcomeUnknownError, PaymentFailedError } from '@nordstern/sdk';
+
+try { await ns.withdrawals.pay(session, wd, opts); }
+catch (e) {
+  if (!isNordsternError(e)) throw e;
+  switch (e.code) {
+    case 'outcome_unknown':   /* e.hash — DO NOT pay again; recover() */ break;
+    case 'payment_failed':    /* e.reason — definitely not paid; safe to retry */ break;
+    case 'wallet_rejected':   /* the user declined or the wallet failed */ break;
+    default: log(e.toJSON());
+  }
+}
+```
+
+**Errors are sanitised.** They carry the method, path (no query string), HTTP status, and the server's own error code and message. Never request headers, bodies, tokens, signed XDR or full URLs. `err.toJSON()` is safe to log; `err.cause` keeps the original low-level error for debugging (don't ship it to telemetry blindly).
+
+## Reference
+
+### Transport
+
+| Code | Class | When | Retry? |
+|---|---|---|---|
+| `network_error` | `NetworkError` | Could not reach the server | Reads are retried automatically (max 2); writes never |
+| `timeout` | `TimeoutError` | A request or a `watch()` exceeded its time | Reads auto-retry. `watch()` timeout is **not** a terminal state |
+| `aborted` | `AbortedError` | Your `AbortSignal` fired | Never retried |
+| `invalid_response` | `InvalidResponseError` | The server answered with something this SDK does not accept (bad JSON/shape, unknown status or currency, mismatched asset, bad arithmetic, unsafe URL, too large) | No: this is a server or tampering problem |
+| `rate_limited` | `RateLimitedError` (`retryAfterMs`) | HTTP 429 | After `retryAfterMs` |
+| `service_unavailable` | `ServiceUnavailableError` | 502/503/504 | Yes, later |
+| `not_found` | `NotFoundError` | 404 | No |
+| `api_error` | `ApiError` | Any other non-2xx (`context.status`, `context.apiCode`) | Depends |
+
+### Request and configuration
+
+| Code | Class | When |
+|---|---|---|
+| `invalid_parameter` | `InvalidParameterError` | Bad input caught **before** anything is sent (a number instead of a decimal string, unknown fiat code, wrong direction, bad id…) |
+| `network_mismatch` | `NetworkMismatchError` (`expected`, `actual`) | The aggregator, an anchor, `stellar.toml`, a challenge or Horizon is on another network than the client |
+| `no_eligible_anchor` | `NoEligibleAnchorError` | No anchor supports that asset, rail or region |
+| `amount_out_of_limits` | `AmountOutOfLimitsError` (`context.details`) | Outside every eligible anchor's limits |
+| `unsupported_asset` | `UnsupportedAssetError` | The anchor does not list that asset **code and issuer** |
+
+### Authentication
+
+| Code | Class | `reason` | When |
+|---|---|---|---|
+| `auth_error` | `AuthError` | `invalid_challenge` | The challenge failed validation (wallet was **not** asked to sign) |
+| | | `challenge_expired` | Expired, or the wallet took too long |
+| | | `tampered_signature` | The wallet returned a different transaction or a bad signature |
+| | | `rejected_by_anchor` | The anchor refused the signed challenge (400/401/403) |
+| | | `invalid_token` | The token isn't for your account, has no expiry, or is expired |
+| | | `anchor_misconfigured` | Missing `SIGNING_KEY`/endpoint, or an endpoint not on the anchor's own host |
+| `wallet_rejected` | `WalletRejectedError` | | The wallet declined, failed, or provided no account |
+| `session_expired` | `SessionExpiredError` | | The session is expired (authenticate again) or the anchor rejected it |
+
+### Payments
+
+| Code | Class | Meaning | Safe to pay again? |
+|---|---|---|---|
+| `invalid_state` | `TransactionStateError` (`status`) | The transaction isn't payable now (wrong status, passed deadline, or instructions changed) | After it becomes payable |
+| `payment_failed` | `PaymentFailedError` (`reason`, `hash?`) | **Definitely not paid** (see reasons below) | **Yes** |
+| `outcome_unknown` | `OutcomeUnknownError` (`hash`) | **Cannot tell** | **NO**: `recover()` |
+| `duplicate_payment` | `DuplicatePaymentError` (`hash?`) | An earlier payment for this transaction is unresolved | **NO**: resolve first |
+
+`PaymentFailedError.reason`: `verification_failed`, `tampered_signature`, `declined`, `not_recorded`, `amount_mismatch`, `account_not_found`, `no_trustline`, `insufficient_balance`, `insufficient_xlm`, `rejected` (network rejection, with result codes in the message), `failed_on_chain`, `expired`.
+
+## Reads vs writes
+
+Safe reads (`GET`) are retried automatically on network errors, 429 and 502/503/504, with capped exponential back-off and jitter. **Writes are never retried**: a duplicate payment or duplicate interactive transaction is worse than an error. Quotes are the one `POST` marked safe to retry, because they only create a short-lived indicative quote.

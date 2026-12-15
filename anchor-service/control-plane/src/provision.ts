@@ -3,13 +3,13 @@ import { pool } from './db.js';
 import { requireAuth, AuthedRequest } from './auth.js';
 import { encryptSecret } from './crypto.js';
 import {
-  generateKeypairs, provisionAssetOnChain, assetCodeFromSlug, verifyExternalTreasury,
+  generateKeypairs, provisionAssetOnChain, assetCodeFromSlug, verifyExternalTreasury, ensureAssetContract,
 } from './stellar.js';
 import { generateAnchorConfig } from './config-gen.js';
 import {
   createAnchorStack, createAnchorDb, dropAnchorDb, removeStack, waitHealthy, anchorDbName,
 } from './orchestrator.js';
-import { Keypair } from '@stellar/stellar-sdk';
+import { Asset, Keypair } from '@stellar/stellar-sdk';
 import {
   ASSET_MODEL, EXTERNAL_ASSET_CODE, EXTERNAL_ASSET_ISSUER,
   TREASURY_SECRET, assertExternalAssetConfig,
@@ -255,6 +255,8 @@ async function runProvision(anchor: any): Promise<void> {
   if (isExternal) {
     await setStatus(id, 'provisioning', 'Verifying external treasury');
     await verifyExternalTreasury(distributionKp.publicKey());
+    // Smart-wallet customers need the asset's SAC. Circle USDC normally has one; deploy-if-missing is idempotent.
+    await ensureAssetContract(new Asset(EXTERNAL_ASSET_CODE, EXTERNAL_ASSET_ISSUER), distributionKp);
   } else {
     await setStatus(id, 'provisioning', 'Funding accounts & issuing asset on Stellar');
     const kps = {

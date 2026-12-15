@@ -76,6 +76,18 @@ customerRouter.post('/wallets/verify',
   }),
 );
 
+// Smart wallets (C...): the wallet authorises a no-op Soroban call and the network must accept it (testnet only).
+customerRouter.post('/wallets/contract-challenge',
+  requireCustomer,
+  validateBody(z.object({ address: z.string() })),
+  ah(async (req, res) => { res.json(await customerService.createContractWalletChallenge(req.customer!.id, req.body.address)); }),
+);
+customerRouter.post('/wallets/contract-verify',
+  requireCustomer,
+  validateBody(z.object({ address: z.string(), signedEntryXdr: z.string(), label: z.string().max(100).optional() })),
+  ah(async (req, res) => { res.status(201).json(await customerService.verifyContractWallet(req.customer!.id, req.body.address, req.body.signedEntryXdr, req.body.label ?? null)); }),
+);
+
 // Deprecated: linking without ownership proof is no longer accepted.
 customerRouter.post('/wallets', requireCustomer, (_req, res) => {
   res.status(400).json({ error: { code: 'proof_required', message: 'Linking a wallet now requires ownership proof. Use /wallets/challenge then /wallets/verify.' } });

@@ -3,7 +3,8 @@ import {
   Keypair, Horizon, Memo, TransactionBuilder, BASE_FEE, Operation, Asset,
 } from '@stellar/stellar-sdk';
 import { ASSET_CODE, ASSET_ISSUER_PUBLIC, HORIZON_URL, NET_PASS, SEP_SERVER_URL } from './config.js';
-import { rate } from './adapters/index.js';
+import BigNumber from 'bignumber.js';
+import { isPlainDecimal, quoteWithAssessment } from './pricing.js';
 import { pool } from './db.js';
 
 // ─── Browser helper API + SEP proxy ────────────────────────────────────────────
@@ -17,9 +18,10 @@ export const walletRouter = Router();
 // movement — just the live INR↔asset rate so the UI can show "you pay ₹X / you get Y".
 walletRouter.get('/api/quote', async (req, res) => {
   try {
-    const q = await rate.quote();
-    const inrPerUnit = Number(q.inrPerUsdc);
-    const amount = Number(req.query.amount);
+    const { quote: q, assessment } = await quoteWithAssessment();
+    const inrPerUnit = new BigNumber(q.inrPerUsdc);
+    const rawAmount = req.query.amount;
+    const amount = isPlainDecimal(rawAmount) ? new BigNumber(rawAmount) : new BigNumber(NaN);   // plain decimals only (no 1e400, hex, Infinity)
     const side = (req.query.side as string) === 'sell' ? 'sell' : 'buy';
     // Surface the anchor's operational min/max (asset units) so the Buy/Sell screen can
     // validate AS THE USER TYPES — instead of only failing later inside the SEP-24 gate.
@@ -27,6 +29,7 @@ walletRouter.get('/api/quote', async (req, res) => {
       .query('SELECT config FROM nordstern.strategy_config ORDER BY version DESC LIMIT 1')
       .then((r) => r.rows[0]?.config ?? null)
       .catch(() => null);
+    const v = assessment.verdict;
     const body: Record<string, unknown> = {
       assetCode: ASSET_CODE,
       assetIssuer: ASSET_ISSUER_PUBLIC,   // so the UI can show WHICH issuer's asset this is
@@ -34,11 +37,16 @@ walletRouter.get('/api/quote', async (req, res) => {
       source: q.source,
       minAmount: strategy?.minDeposit ?? null,
       maxAmount: strategy?.maxDeposit ?? null,
+      // ADVISORY METADATA ONLY. `reference` is independent market data (never the price used); `guard` says how
+      // it compares. Both are additive: clients that don't know them ignore them.
+      reference: assessment.reference,
+      guard: { status: v.status, mode: v.mode, blocked: v.blocked, deviationBps: v.deviationBps, depegBps: v.depegBps, reasons: v.reasons },
+      ...(q.stale ? { stale: true } : {}),
     };
-    if (Number.isFinite(amount) && amount > 0) {
-      // buy: enter asset amount → INR to pay. sell: enter asset amount → INR received.
-      body.assetAmount = amount.toFixed(2);
-      body.inrAmount = (amount * inrPerUnit).toFixed(2);
+    if (amount.isFinite() && amount.gt(0)) {
+      // buy: enter asset amount → INR to pay. sell: enter asset amount → INR received. Exact decimal maths, rounded to paise.
+      body.assetAmount = amount.decimalPlaces(2, BigNumber.ROUND_HALF_UP).toFixed(2);
+      body.inrAmount = amount.times(inrPerUnit).decimalPlaces(2, BigNumber.ROUND_HALF_UP).toFixed(2);
       body.side = side;
     }
     res.json(body);

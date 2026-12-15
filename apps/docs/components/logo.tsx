@@ -1,12 +1,12 @@
 /**
- * NordStern nav lockup — comet mark + wordmark.
+ * NordStern nav lockup: comet mark + wordmark.
  * The mark ships in two tones (dark ring for light UI, light ring for dark UI);
  * we render both and let CSS swap them with the Fumadocs `.dark` class so the
  * logo always contrasts with the surface.
  */
 export function Logo() {
   return (
-    <span className="inline-flex items-center gap-2 font-clear-display">
+    <span className="inline-flex items-center gap-2 wordmark">
       {/* light theme: dark-ring mark */}
       <img
         src="/brand/logo-dark.png"
@@ -23,7 +23,7 @@ export function Logo() {
         height={26}
         className="hidden h-[26px] w-[26px] object-contain dark:block"
       />
-      <span className="text-[17px] font-semibold tracking-tight text-fd-foreground">
+      <span className="text-[17px] font-bold tracking-tight text-fd-foreground">
         NordStern
       </span>
     </span>

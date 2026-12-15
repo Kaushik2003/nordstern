@@ -9,7 +9,7 @@ The Platform API (`platform/api`) is a Node/Express server acting as the metadat
 
 ## Authentication & Authorization Model
 
-The API enforces strict segmentation through three separate **realms** using separate host-only cookies (see [Identity & OTP](../auth-and-security/identity-and-otp)):
+The API enforces strict segmentation through three separate **realms** using separate host-only cookies (see [Identity & OTP](../getting-started/security-model)):
 * **Operator Realm:** Access-control for organization founders and operational staff.
 * **Admin Realm:** Access-control for internal NordStern system administrators.
 * **Customer Realm:** Access-control for end-users doing buy/sell operations.
@@ -59,6 +59,6 @@ Authenticated by `x-service-secret` header. Allows anchors to query or update ce
 
 ## Traceability Links
 
-* Endpoints: [`platform/api/src/api/v1/`](file:///Users/manobendramandal/Desktop/code/nordstern/platform/api/src/api/v1/)
-* Auth verification middleware: [`platform/api/src/middleware/requireAuth.ts`](file:///Users/manobendramandal/Desktop/code/nordstern/platform/api/src/middleware/requireAuth.ts), [`requireAdmin.ts`](file:///Users/manobendramandal/Desktop/code/nordstern/platform/api/src/middleware/requireAdmin.ts), [`requireCustomer.ts`](file:///Users/manobendramandal/Desktop/code/nordstern/platform/api/src/middleware/requireCustomer.ts)
-* Internal route validation: [`platform/api/src/api/v1/internal.routes.ts`](file:///Users/manobendramandal/Desktop/code/nordstern/platform/api/src/api/v1/internal.routes.ts#L18-L23)
+* Endpoints: [`platform/api/src/api/v1/`](../../../../../platform/api/src/api/v1)
+* Auth verification middleware: [`platform/api/src/middleware/requireAuth.ts`](../../../../../platform/api/src/middleware/requireAuth.ts), [`requireAdmin.ts`](../../../../../platform/api/src/middleware/requireAdmin.ts), [`requireCustomer.ts`](../../../../../platform/api/src/middleware/requireCustomer.ts)
+* Internal route validation: [`platform/api/src/api/v1/internal.routes.ts`](../../../../../platform/api/src/api/v1/internal.routes.ts#L18-L23)

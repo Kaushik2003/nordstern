@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
-import { MarketingShell } from "@/components/marketing/marketing-shell";
-import { PageHero, Prose } from "@/components/marketing/blocks";
+import { Page, Prose } from "@/components/page";
 import { ROUTES, EXTERNAL } from "@/lib/links";
 
 export const metadata: Metadata = {
@@ -12,8 +11,7 @@ export const metadata: Metadata = {
 
 export default function CookiesPage() {
   return (
-    <MarketingShell>
-      <PageHero eyebrow="Legal" title="Cookie Policy" lead="Last updated: 11 July 2026" />
+    <Page title="Cookie Policy" lead="Last updated: 11 July 2026">
       <Prose>
         <p>
           This Cookie Policy explains how NordStern uses cookies and similar
@@ -52,6 +50,6 @@ export default function CookiesPage() {
           <em>This page is a general description and not legal advice.</em>
         </p>
       </Prose>
-    </MarketingShell>
+    </Page>
   );
 }

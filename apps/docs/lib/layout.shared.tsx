@@ -14,7 +14,7 @@ export function baseOptions(): BaseLayoutProps {
     },
     links: [
       {
-        text: 'Launch an anchor',
+        text: 'Apply for a pilot',
         url: REGISTER_URL,
         external: true,
       },

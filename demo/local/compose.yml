@@ -1,0 +1,54 @@
+# NordStern local TESTNET demo: Postgres + Anchor Platform 5.0.1 + business-server. Stellar TESTNET only.
+# The compose file contains only throwaway LOCAL-DEMO values (JWT secrets for a stack that listens on localhost);
+# every Stellar key comes from demo/local/.demo/.env.testnet, generated for you and git-ignored.
+name: nordstern-demo
+services:
+  db:
+    image: postgres:15
+    environment: { POSTGRES_USER: anchor, POSTGRES_PASSWORD: anchor, POSTGRES_DB: anchordb_demo }
+    ports: ["127.0.0.1:5433:5432"]
+    healthcheck: { test: ["CMD-SHELL","pg_isready -U anchor -d anchordb_demo"], interval: 3s, retries: 20 }
+  anchor-platform-demo:
+    image: stellar/anchor-platform:5.0.1
+    command: ["-s","-p","-o"]
+    depends_on: { db: { condition: service_healthy } }
+    ports: ["127.0.0.1:8080:8080","127.0.0.1:8085:8085"]
+    volumes: ["${DEMO_DIR:?run up.sh}/cfg/demo:/config:ro"]
+    environment:
+      STELLAR_ANCHOR_CONFIG: /config/anchor-platform.yaml
+      SECRET_SEP10_SIGNING_SEED: ${SIGNING_SECRET:?run up.sh (writes .demo/.env.testnet)}
+      SECRET_SEP10_JWT_SECRET: local-demo-sep10-jwt-secret-0123456789abcdef0123
+      SECRET_SEP45_JWT_SECRET: local-demo-sep45-jwt-secret-0123456789abcdef0123
+      SECRET_DATA_USERNAME: anchor
+      SECRET_DATA_PASSWORD: anchor
+      SECRET_SEP24_INTERACTIVE_URL_JWT_SECRET: local-demo-sep24-int-secret-0123456789abcdef01
+      SECRET_SEP24_MORE_INFO_URL_JWT_SECRET: local-demo-sep24-more-secret-0123456789abcdef01
+      SECRET_SEP6_MORE_INFO_URL_JWT_SECRET: local-demo-sep6-more-secret-0123456789abcdef012
+  business-server-demo:
+    image: nordstern-demo/business-server:local
+    build: { context: ../../anchor-template/business-server }
+    depends_on: { db: { condition: service_healthy } }
+    ports: ["127.0.0.1:3000:3000"]
+    environment:
+      PORT: 3000
+      ANCHOR_SLUG: demo
+      PLATFORM_API_URL: http://anchor-platform-demo:8085
+      DATABASE_URL: postgres://anchor:anchor@db:5432/anchordb_demo
+      ASSET_CODE: ${ASSET_CODE:?}
+      ASSET_ISSUER_PUBLIC: ${ASSET_ISSUER_PUBLIC:?}
+      TREASURY_PUBLIC: ${DISTRIBUTION_PUBLIC:?}
+      TREASURY_SECRET: ${DISTRIBUTION_SECRET:?}
+      PUBLIC_BASE_URL: http://localhost:9000
+      SEP_SERVER_URL: http://anchor-platform-demo:8080
+      HORIZON_URL: https://horizon-testnet.stellar.org
+      NETWORK_PASSPHRASE: "Test SDF Network ; September 2015"
+      # SIMULATED rails (labelled): mock KYC, mock fiat deposit, mock payout. The production launch gate refuses these.
+      KYC_PROVIDER: mock
+      ALLOW_MOCK_KYC: "true"
+      DEPOSIT_PROVIDER: mock
+      PAYOUT_PROVIDER: mock
+      FEE_PROVIDER: mock-fixed
+      RATE_INR_USD: "90"
+      # LIVE Reflector reference (read-only, mainnet oracle contracts, nothing is submitted): advisory mode only warns.
+      PRICE_GUARD_MODE: advisory
+      WITHDRAWAL_QUOTE_WINDOW_SEC: "900"

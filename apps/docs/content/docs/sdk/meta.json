@@ -1,0 +1,19 @@
+{
+  "title": "TypeScript SDK",
+  "pages": [
+    "index",
+    "installation",
+    "quickstart",
+    "concepts",
+    "authentication",
+    "deposits-and-withdrawals",
+    "payments-and-recovery",
+    "tracking",
+    "errors",
+    "security",
+    "limitations",
+    "api-reference",
+    "testing-and-example",
+    "troubleshooting"
+  ]
+}

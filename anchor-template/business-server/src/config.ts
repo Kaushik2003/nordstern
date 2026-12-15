@@ -107,3 +107,52 @@ export const OPERATOR_EMAIL   = process.env.OPERATOR_EMAIL   ?? '';
 export const LOCAL_JWT_SECRET = process.env.LOCAL_JWT_SECRET ?? '';
 export const RESEND_API_KEY   = process.env.RESEND_API_KEY   ?? '';
 export const EMAIL_FROM       = process.env.EMAIL_FROM       ?? 'NordStern <onboarding@resend.dev>';
+
+// ─── Price guard (independent sanity check of the anchor's own rate) ───────────────
+// Reflector (on-chain oracle) data is READ-ONLY REFERENCE: it never sets, replaces or falls back to an
+// executable price. The guard is consulted only when a NEW rate is created/locked; in-flight transactions
+// are never gated by it. `advisory` (default) logs and annotates; `enforce` is opt-in and can only refuse
+// to START a new order, and only on positive evidence from a FRESH (<= PRICE_GUARD_STALE_SEC) reference.
+const envNum = (k: string, d: number) => { const n = Number(process.env[k]); return process.env[k] !== undefined && process.env[k] !== '' && Number.isFinite(n) && n >= 0 ? n : d; };
+const envMode = (): 'off' | 'advisory' | 'enforce' => {
+  const m = (process.env.PRICE_GUARD_MODE ?? 'advisory').toLowerCase();
+  return m === 'off' || m === 'enforce' ? m : 'advisory';   // anything unrecognised falls back to the SAFE default, never to enforce
+};
+export const PRICE_GUARD = {
+  mode: envMode(),
+  warnBps: envNum('PRICE_GUARD_WARN_BPS', 100),
+  blockBps: envNum('PRICE_GUARD_BLOCK_BPS', 300),
+  staleSec: envNum('PRICE_GUARD_STALE_SEC', 600),
+  depegWarnBps: envNum('PRICE_GUARD_DEPEG_WARN_BPS', 50),
+  depegBlockBps: envNum('PRICE_GUARD_DEPEG_BLOCK_BPS', 100),
+  jumpWarnBps: envNum('PRICE_GUARD_JUMP_WARN_BPS', 100),
+};
+// A public Soroban RPC (read-only simulation, no key). Configurable: use your own/paid endpoint in production.
+// Public endpoints vary a lot in latency/rate limits (measured: this one ~1s for 6 calls; mainnet.sorobanrpc.com 4-45s).
+// Treat the default as a convenience and point REFLECTOR_RPC_URL at a dedicated provider in production.
+export const REFLECTOR_RPC_URL = process.env.REFLECTOR_RPC_URL ?? 'https://soroban-rpc.mainnet.stellar.gateway.fm';
+export const REFLECTOR_FX_CONTRACT = process.env.REFLECTOR_FX_CONTRACT ?? '';          // '' → Reflector mainnet fiat oracle
+export const REFLECTOR_CEXDEX_CONTRACT = process.env.REFLECTOR_CEXDEX_CONTRACT ?? '';  // '' → Reflector mainnet CEX/DEX oracle
+export const REFLECTOR_TIMEOUT_MS = envNum('REFLECTOR_TIMEOUT_MS', 5000);       // per RPC call
+export const REFLECTOR_DEADLINE_MS = envNum('REFLECTOR_DEADLINE_MS', 3000);     // max a NEW order waits for the guard
+// Issuer(s) whose "USDC" the reference describes (Circle's mainnet USDC by default). Testnet anchors may use the
+// mainnet reference too (clearly labelled), since the testnet fiat oracle has no INR feed.
+export const PRICE_GUARD_ASSET_ISSUERS = new Set(
+  (process.env.PRICE_GUARD_ASSET_ISSUERS ?? 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN').split(',').map((s) => s.trim()).filter(Boolean),
+);
+
+// Withdrawal rate lock: once the customer confirms, the INR payout is fixed for this long. A transfer INCLUDED ON-CHAIN
+// within the window is honoured at the locked rate whatever happens afterwards (payout delays, oracle/feed outages);
+// anything later goes to operator review and is never silently repriced.
+export const WITHDRAWAL_QUOTE_WINDOW_SEC = Math.max(60, envNum('WITHDRAWAL_QUOTE_WINDOW_SEC', 900));
+// First-run lookback for the treasury payment ledger (days). 0 = ingest the treasury's full history from the start.
+// After the first run the DB-persisted cursor is authoritative and nothing is ever skipped, whatever the downtime.
+export const TREASURY_SCAN_LOOKBACK_DAYS = envNum('TREASURY_SCAN_LOOKBACK_DAYS', 30);
+
+// Soroban RPC: only used to send USDC to contract (C…) accounts (passkey smart wallets). Classic flows never touch it.
+export const SOROBAN_RPC_URL = process.env.SOROBAN_RPC_URL ?? 'https://soroban-testnet.stellar.org';
+
+// Gas sponsorship for passkey smart wallets (testnet only). The browser never gets relayer credentials: it gets a short-lived
+// ticket (below) for the gateway in front of the relayer. Unset = the feature is off and the endpoint answers 404.
+export const RELAYER_GATEWAY_URL = process.env.RELAYER_GATEWAY_URL ?? '';
+export const RELAYER_TICKET_SECRET = process.env.RELAYER_TICKET_SECRET ?? '';

@@ -1,6 +1,8 @@
 import { mkdir, writeFile } from 'fs/promises';
 import path from 'path';
+import { Contract } from '@stellar/stellar-sdk';
 import { IS_EXTERNAL_ASSET } from './assetModel.js';
+import { MORE_INFO_PATH } from './sep24Routes.js';
 
 // ─── Per-anchor config generation (DL-008) ─────────────────────────────────────
 // Each anchor gets its own generated Anchor Platform config, stellar.toml (SEP-1),
@@ -28,7 +30,8 @@ const PUBLIC_SCHEME       = (process.env.ANCHOR_PUBLIC_SCHEME ?? 'http').toLower
 // Soroban RPC url to simulate the challenge (classic SEP-24/observer stay on horizon).
 const SEP45_CONTRACT_ID   = process.env.SEP45_WEB_AUTH_CONTRACT_ID ?? '';
 const SOROBAN_RPC_URL     = process.env.SOROBAN_RPC_URL ?? 'https://soroban-testnet.stellar.org';
-const SEP45_ENABLED       = SEP45_CONTRACT_ID.length > 0;
+const SEP45_CONFIGURED    = SEP45_CONTRACT_ID.length > 0;
+let SEP45_ENABLED         = SEP45_CONFIGURED;     // narrowed per generation by sep45ContractLive()
 
 export interface AnchorConfigInput {
   slug: string;
@@ -101,7 +104,7 @@ sep24:
     base_url: ${PUBLIC_SCHEME}://${a.homeDomain}/sep24/interactive
     jwt_expiration: 3600
   more_info_url:
-    base_url: ${PUBLIC_SCHEME}://${a.homeDomain}/sep24/transaction
+    base_url: ${PUBLIC_SCHEME}://${a.homeDomain}${MORE_INFO_PATH}
     jwt_expiration: 3600
 
 # SEP-6/31/38 enabled only to satisfy the AP bean requirements alongside SEP-24.
@@ -214,7 +217,25 @@ function assetsYaml(a: AnchorConfigInput): string {
  * Render the three config files into ANCHOR_CONFIG_DIR/<slug>/ and return the
  * container-side directory path. The orchestrator maps this to the host path.
  */
+/**
+ * SEP-45 is advertised only if the configured web-auth contract actually exists (and is live) on-chain. After a testnet reset the
+ * configured id is dead: advertising it would publish a login endpoint that always fails, so the anchor falls back to SEP-10 only
+ * (loudly) until `infrastructure/testnet-contracts/ensure.mjs` redeploys it and SEP45_WEB_AUTH_CONTRACT_ID is updated.
+ */
+export async function sep45ContractLive(contractId: string = SEP45_CONTRACT_ID, rpcUrl: string = SOROBAN_RPC_URL, fetchImpl: typeof fetch = fetch): Promise<boolean> {
+  if (!contractId) return false;
+  try {
+    const key = new Contract(contractId).getFootprint().toXDR('base64');
+    const res = await fetchImpl(rpcUrl, { method: 'POST', headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(8000),
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getLedgerEntries', params: { keys: [key] } }) });
+    const j = (await res.json()) as { result?: { entries?: unknown[] | null } };
+    return Array.isArray(j.result?.entries) && j.result!.entries!.length > 0;
+  } catch { return false; }
+}
+
 export async function generateAnchorConfig(a: AnchorConfigInput): Promise<string> {
+  SEP45_ENABLED = SEP45_CONFIGURED && (await sep45ContractLive());
+  if (SEP45_CONFIGURED && !SEP45_ENABLED) console.error(`[config-gen] SEP-45 contract ${SEP45_CONTRACT_ID} is not live on-chain (testnet reset?): "${a.slug}" is provisioned SEP-10 only. Run infrastructure/testnet-contracts/ensure.mjs.`);
   const dir = path.join(ANCHOR_CONFIG_DIR, a.slug);
   await mkdir(dir, { recursive: true });
   await writeFile(path.join(dir, 'anchor-platform.yaml'), anchorPlatformYaml(a));

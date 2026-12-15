@@ -1,5 +1,5 @@
-import QRCode from 'qrcode';
 import { DepositProvider, DepositInstructions } from './DepositProvider.js';
+import { qrDataUri as draw } from '../../qrSvg.js';
 
 // ─── UPI deposit (intent + QR) ─────────────────────────────────────────────────
 // Builds a standards UPI deep link (`upi://pay?...`) plus a scannable QR to the
@@ -21,16 +21,17 @@ export class UpiDepositProvider implements DepositProvider {
     const params = new URLSearchParams({
       pa: VPA, pn: NAME, am: inrAmount, cu: 'INR', tn: `NordStern ${memo}`,
     });
-    const intentUrl = `upi://pay?${params.toString()}`;
+    // UPI apps show a literal "+" in names and notes, so spaces have to be %20.
+    const intentUrl = `upi://pay?${params.toString().replace(/\+/g, '%20')}`;
     let qrDataUri: string | undefined;
     try {
-      qrDataUri = await QRCode.toDataURL(intentUrl, { margin: 1, width: 220 });
+      qrDataUri = draw(intentUrl);
     } catch { /* QR is best-effort; the intent link still works */ }
 
     return {
       label: 'Pay via UPI',
       lines: [`Amount: ₹${inrAmount}`, `UPI ID: ${VPA}`, `Reference: ${memo}`],
-      note: 'Scan the QR or tap “Open UPI app”. Sandbox: confirming releases USDC (real collection verification is a PSP step).',
+      note: 'Do not send real money. This is a test page: confirming releases test USDC without checking for a payment.',
       intentUrl,
       qrDataUri,
     };

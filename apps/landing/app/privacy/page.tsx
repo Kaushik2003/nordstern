@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
-import { MarketingShell } from "@/components/marketing/marketing-shell";
-import { PageHero, Prose } from "@/components/marketing/blocks";
+import { Page, Prose } from "@/components/page";
 import { ROUTES, EXTERNAL } from "@/lib/links";
 
 export const metadata: Metadata = {
@@ -12,8 +11,7 @@ export const metadata: Metadata = {
 
 export default function PrivacyPage() {
   return (
-    <MarketingShell>
-      <PageHero eyebrow="Legal" title="Privacy Policy" lead="Last updated: 11 July 2026" />
+    <Page title="Privacy Policy" lead="Last updated: 11 July 2026">
       <Prose>
         <p>
           This Privacy Policy explains how NordStern (&ldquo;NordStern&rdquo;,
@@ -80,6 +78,6 @@ export default function PrivacyPage() {
           </em>
         </p>
       </Prose>
-    </MarketingShell>
+    </Page>
   );
 }

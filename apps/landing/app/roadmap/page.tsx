@@ -1,47 +1,41 @@
 import type { Metadata } from "next";
-import { MarketingShell } from "@/components/marketing/marketing-shell";
-import { PageHero, Block, Steps, CtaBand } from "@/components/marketing/blocks";
+import { Close, Page, Section } from "@/components/page";
 import { ROUTES, docs } from "@/lib/links";
+
+const PHASES = [
+  { name: "One anchor on testnet", state: "Working", text: "A deposit puts tokens in a wallet. A withdrawal is matched and paid out through a simulated bank." },
+  { name: "Real providers", state: "Built, not run live", text: "Connections to Razorpay, Cashfree and Didit exist. They still have to be run with live accounts." },
+  { name: "The operator console", state: "Built, still being tested", text: "Transfers, customers, pricing, treasury and records. Some settings are saved but not applied yet, and the console marks them." },
+  { name: "Many anchors", state: "Built, not proven", text: "A business applies, is reviewed and gets its own anchor. The full path has not been run from start to finish." },
+  { name: "Real money", state: "Not started", text: "Mainnet, an outside security review, a bank, and a legal position confirmed by qualified advisers." },
+];
 
 export const metadata: Metadata = {
   title: "Roadmap",
-  description:
-    "The NordStern roadmap: from one anchor on testnet to a multi-anchor platform — real rails behind adapters, operator productization, multi-tenancy, and go-live hardening.",
+  description: "What NordStern has finished, what is being tested, and what has not started.",
   alternates: { canonical: ROUTES.roadmap },
 };
 
 export default function RoadmapPage() {
   return (
-    <MarketingShell>
-      <PageHero
-        eyebrow="Product roadmap"
-        title="From one anchor, done well, to a platform of many."
-        lead="We build in phases, and each phase assumes the seams from the last. Here's where we are and where we're heading."
-        primary={{ label: "Read the full roadmap", href: docs("getting-started/roadmap") }}
-        secondary={{ label: "Talk to us", href: ROUTES.contact }}
-      />
-
-      <Block eyebrow="Phases" title="How the platform grows">
-        <Steps
-          items={[
-            { title: "Foundation — one anchor on testnet", body: "SEP-24 deposit mints tokens, withdrawals are detected, KYC and fiat are mocked behind adapters. The end-to-end flow works." },
-            { title: "Real rails behind adapters", body: "Live KYC (Didit), UPI collection for deposits, and payout rails for withdrawals — still sandbox, with real webhook verification." },
-            { title: "Operator productization", body: "Converge the operator console: treasury, fees and spread configuration, transaction ops, and compliance views driven by live data." },
-            { title: "Multi-anchor", body: "Promote the control plane from a seed to real tenanting — assets, keys, and transactions scoped per anchor, with subdomain launch." },
-            { title: "Go-live hardening", body: "Mainnet, a custody and banking model chosen with counsel, production infrastructure, monitoring, and incident runbooks." },
-          ]}
-        />
-      </Block>
-
-      <Block tone="surface" eyebrow="A note on sequencing" title="We don't skip ahead">
-        <p className="max-w-2xl text-[15px] leading-relaxed text-muted">
-          Each phase depends on the seams built in the earlier ones. Compliance and
-          banking are open questions we resolve with qualified counsel, not in code —
-          so timelines flex around real regulatory milestones rather than fixed dates.
-        </p>
-      </Block>
-
-      <CtaBand title="Want to shape the roadmap?" body="Early anchor partners help us prioritise." />
-    </MarketingShell>
+    <Page
+      title="From one anchor on testnet to many with real money."
+      lead="Each step relies on the one before it. There are no dates, because the later steps depend on banks, licences and legal advice."
+      primary={{ label: "Read the full plan", href: docs("getting-started/roadmap") }}
+      secondary={{ label: "See what is tested", href: "/#tested" }}
+      drawing="map"
+    >
+      <Section title="Where each step stands">
+        <ol className="phases">
+          {PHASES.map((p) => (
+            <li key={p.name}>
+              <div><h3>{p.name}</h3><p>{p.state}</p></div>
+              <p>{p.text}</p>
+            </li>
+          ))}
+        </ol>
+      </Section>
+      <Close title="Want to be one of the first?" secondary={{ label: "Contact the team", href: ROUTES.contact }} />
+    </Page>
   );
 }

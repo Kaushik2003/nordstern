@@ -1,11 +1,18 @@
-// @nordstern/shared-ui — generic, product-agnostic UI primitives + helpers.
-// Consumed by both founder-console and admin-console via Next `transpilePackages`.
+// @nordstern/shared-ui: the component set both NordStern consoles are built from.
+// Consumed by founder-console and admin-console via Next `transpilePackages`.
 // Design tokens live in ./styles/theme.css (imported from each app's globals.css).
 export { cn } from './lib/cn';
-export * from './components/ui/avatar';
+export { InitialMark } from './components/mark';
+export { Drawing, Journey, Scene, blueprint, type Place } from './components/iso';
 export * from './components/ui/badge';
 export * from './components/ui/button';
-export * from './components/ui/card';
-export * from './components/ui/dropdown-menu';
-export * from './components/ui/input';
-export * from './components/ui/label';
+export * from './components/ui/certificate';
+export * from './components/ui/console-shell';
+export * from './components/ui/detail-panel';
+export * from './components/ui/kit';
+export * from './components/ui/menu';
+export * from './components/ui/skeleton';
+export * from './components/ui/steps';
+export * from './components/ui/table';
+export * from './components/ui/toast';
+export * from './components/ui/tooltip';

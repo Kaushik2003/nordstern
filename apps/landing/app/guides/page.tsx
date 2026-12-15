@@ -1,59 +1,49 @@
 import type { Metadata } from "next";
-import { MarketingShell } from "@/components/marketing/marketing-shell";
-import { PageHero, Block, LinkList, CtaBand } from "@/components/marketing/blocks";
-import { ROUTES, docs, STELLAR } from "@/lib/links";
+import { Links, Page, Section } from "@/components/page";
+import { ROUTES, STELLAR, docs } from "@/lib/links";
 
 export const metadata: Metadata = {
   title: "Guides",
-  description:
-    "Practical guides for anchor operators — getting started, SEP flows, KYC, compliance, and running the stack. The full guide library lives in the NordStern docs.",
+  description: "Where to start in the NordStern documentation, by what you are trying to do.",
   alternates: { canonical: ROUTES.guides },
 };
 
 export default function GuidesPage() {
   return (
-    <MarketingShell>
-      <PageHero
-        eyebrow="Guides"
-        title="How-tos for anchor operators."
-        lead="Step-by-step guides for launching and running your anchor. The full, versioned library lives in the docs — here are the ones teams start with."
-        primary={{ label: "Open the docs", href: docs() }}
-        secondary={{ label: "Talk to us", href: ROUTES.contact }}
-      />
+    <Page
 
-      <Block eyebrow="Getting started" title="Your first anchor">
-        <LinkList
-          items={[
-            { label: "Core concepts", href: docs("getting-started/concepts"), desc: "Anchors, SEPs, and how ramps work." },
-            { label: "First anchor walkthrough", href: docs("engineering/first-anchor-walkthrough"), desc: "From zero to a working deposit on testnet." },
-            { label: "Running the stack", href: docs("engineering/running-the-stack"), desc: "Bring up the connected platform locally." },
-          ]}
-        />
-      </Block>
-
-      <Block tone="surface" eyebrow="Operating" title="Run it well">
-        <LinkList
-          items={[
-            { label: "Operator dashboard", href: docs("operator/dashboard"), desc: "Day-to-day transaction ops and monitoring." },
-            { label: "Pricing & fees", href: docs("operator/pricing-and-fees"), desc: "Configure spread and settlement." },
-            { label: "Compliance", href: docs("getting-started/compliance"), desc: "FIU-IND, sanctions, and monitoring." },
-            { label: "Transaction statuses", href: docs("reference/transaction-statuses"), desc: "The state machine money moves through." },
-          ]}
-        />
-      </Block>
-
-      <Block eyebrow="Protocol" title="Understand the SEPs">
-        <LinkList
-          items={[
-            { label: "SEP-24 — interactive deposit/withdraw", href: STELLAR.sep(24), desc: "The active flow the platform renders." },
-            { label: "SEP-10 — authentication", href: STELLAR.sep(10), desc: "How wallets authenticate against your anchor." },
-            { label: "SEP-12 — KYC API", href: STELLAR.sep(12), desc: "The customer/KYC contract." },
-            { label: "Stellar Anchor Platform", href: STELLAR.anchorPlatform, desc: "Upstream reference for the protocol server." },
-          ]}
-        />
-      </Block>
-
-      <CtaBand title="Ready to build?" secondary={{ label: "Explore the SDK", href: docs("developers") }} />
-    </MarketingShell>
+      title="Start with what you need to do."
+      lead="All of these open in the documentation."
+      primary={{ label: "Open the documentation", href: docs() }}
+    >
+      <Section>
+        <div className="shelves">
+          <div>
+            <h2>Understand it</h2>
+            <Links items={[
+              { label: "What an anchor is", href: docs("getting-started/concepts"), text: "Deposits, withdrawals and the words used for them." },
+            { label: "Your first anchor", href: docs("engineering/first-anchor-walkthrough"), text: "From nothing to a working deposit on testnet." },
+            { label: "Compliance notes", href: docs("getting-started/compliance"), text: "What we know, and what needs your lawyer." },
+              ]} />
+          </div>
+          <div>
+            <h2>Run it day to day</h2>
+            <Links items={[
+              { label: "The operator console", href: docs("operator/dashboard"), text: "Follow transfers and handle the ones that need a person." },
+            { label: "Pricing and fees", href: docs("operator/pricing-and-fees"), text: "Set your rate and your limits." },
+            { label: "Transaction statuses", href: docs("reference/transaction-statuses"), text: "What each state means and what happens next." },
+              ]} />
+          </div>
+          <div>
+            <h2>Build on it</h2>
+            <Links items={[
+              { label: "Run the whole system", href: docs("engineering/running-the-stack"), text: "Start every service on your own machine." },
+            { label: "Provider connections", href: docs("developers/adapters"), text: "How payments, payouts and identity plug in." },
+            { label: "Hosted deposits and withdrawals", href: STELLAR.sep(24), text: "SEP-24, the Stellar standard behind the payment pages." },
+              ]} />
+          </div>
+        </div>
+      </Section>
+    </Page>
   );
 }

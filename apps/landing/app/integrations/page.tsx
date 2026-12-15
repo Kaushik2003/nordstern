@@ -1,55 +1,45 @@
 import type { Metadata } from "next";
-import { MarketingShell } from "@/components/marketing/marketing-shell";
-import { PageHero, Block, FeatureGrid, CtaBand } from "@/components/marketing/blocks";
-import { ROUTES, docs, STELLAR } from "@/lib/links";
+import { Page, Rows, Section } from "@/components/page";
+import { ROUTES, STELLAR, docs } from "@/lib/links";
 
 export const metadata: Metadata = {
   title: "Integrations",
-  description:
-    "The systems NordStern connects: Stellar rails and wallets, INR payment providers, Didit KYC, and your own product via SDK, REST APIs, and webhooks.",
+  description: "Every provider NordStern connects to, what it does, and how far each connection has been tested.",
   alternates: { canonical: ROUTES.integrations },
 };
 
 export default function IntegrationsPage() {
   return (
-    <MarketingShell>
-      <PageHero
-        eyebrow="Integrations"
-        title="Connected to the rails that matter."
-        lead="NordStern sits between fiat and Stellar, so it plugs into both worlds — payment rails and KYC on one side, wallets and settlement on the other, and your product in the middle. Every external dependency is a swappable adapter."
-        primary={{ label: "Talk to us", href: ROUTES.contact }}
-        secondary={{ label: "Read the API docs", href: docs("developers") }}
-      />
+    <Page
 
-      <Block eyebrow="Fiat & compliance" title="Money in, money out, verified">
-        <FeatureGrid
-          items={[
-            { icon: "bank", title: "INR payment rails", body: "UPI, IMPS, NEFT, and RTGS through regulated partners for deposits and payouts.", href: docs("engineering/money-flow") },
-            { icon: "users", title: "Didit KYC", body: "Document, liveness, and face-match verification tuned for India, behind a provider seam.", href: ROUTES.identity },
-            { icon: "shield", title: "Compliance monitoring", body: "FIU-IND reporting and sanctions screening wired into every flow.", href: ROUTES.security },
-          ]}
-        />
-      </Block>
-
-      <Block tone="surface" eyebrow="Stellar & wallets" title="Settlement and the wallets your users trust">
-        <FeatureGrid
-          items={[
-            { icon: "bolt", title: "Third-party wallets", body: "Lobstr, Vibrant, Freighter and any SEP-24 wallet open your anchor's interactive flow.", href: STELLAR.walletsKit },
-            { icon: "layers", title: "Stellar settlement", body: "USDC and asset settlement on Stellar, with the Observer matching payments by memo.", href: STELLAR.horizon },
-            { icon: "code", title: "Your product", body: "Embed anchor flows or build custom experiences with the unified SDK, REST APIs, and webhooks.", href: docs("developers") },
-          ]}
-        />
-      </Block>
-
-      <Block eyebrow="Don't see yours?" title="Adapters, not lock-in">
-        <p className="max-w-2xl text-[15px] leading-relaxed text-muted">
-          Because KYC, fiat-in, fiat-out, and banking all sit behind interfaces with
-          mock defaults, adding a new provider is an adapter — not a rewrite. Tell us
-          the rail or provider you need and we&apos;ll scope it with you.
-        </p>
-      </Block>
-
-      <CtaBand title="Need a specific integration?" secondary={{ label: "Contact us", href: ROUTES.contact }} />
-    </MarketingShell>
+      title="Who each anchor connects to."
+      lead="Banks and identity providers on one side, Stellar wallets on the other. You use your own provider accounts, and you can change them later."
+      primary={{ label: "Contact the team", href: ROUTES.contact }}
+      secondary={{ label: "How connections work", href: docs("developers/adapters") }}
+    >
+      <Section title="Rupees and identity" lead="By default a testnet anchor uses labelled mocks for these.">
+        <Rows items={[
+          { name: "Razorpay", text: "Collects the customer’s UPI payment for a deposit.", end: "Built, not run live" },
+          { name: "UPI link and QR", text: "Opens the customer’s UPI app. It does not yet confirm that the money arrived.", end: "Built" },
+          { name: "Cashfree Payouts", text: "Sends rupees to the customer’s bank for a withdrawal.", end: "Built, not run live" },
+          { name: "Didit", text: "Checks an ID document and a selfie.", end: "Built" },
+          { name: "Surepass", text: "Checks a PAN number, in place of Didit.", end: "Built, not run live" },
+          { name: "CoinGecko and CoinMarketCap", text: "Supply the market rate your price starts from.", end: "Built" },
+        ]} />
+      </Section>
+      <Section title="Stellar">
+        <Rows items={[
+          { name: "Stellar wallets", text: "A wallet that supports hosted deposits and withdrawals can open your anchor’s page. So far we have tested this with scripts, not with each wallet.", end: <a href={STELLAR.sep(24)}>SEP-24</a> },
+          { name: "Reflector", text: "An independent price on Stellar. It warns you when your own rate drifts, and never sets your price.", end: "Tested with real prices" },
+          { name: "Smart Account Kit", text: "Passkey wallets for customers who do not have a Stellar wallet.", end: "Tested on testnet" },
+          { name: "Gaian", text: "Lets a customer pay a QR code abroad with USDC.", end: "Tested in its sandbox" },
+        ]} />
+      </Section>
+      <Section title="Your own product">
+        <Rows items={[
+          { name: "NordStern SDK", text: "Find anchors, compare their quotes, and start and follow a transfer from your own app. It will not pay for a withdrawal when the server leaves out details it needs, and today’s server does.", end: <a href="/#developers">Try it</a> },
+        ]} />
+      </Section>
+    </Page>
   );
 }

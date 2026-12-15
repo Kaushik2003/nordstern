@@ -1,51 +1,46 @@
 import type { Metadata } from "next";
-import { MarketingShell } from "@/components/marketing/marketing-shell";
-import { PageHero, Block, FeatureGrid, LinkList, CtaBand } from "@/components/marketing/blocks";
-import { ROUTES, docs, STELLAR } from "@/lib/links";
+import { Columns, Links, Page, Rows, Section } from "@/components/page";
+import { ROUTES, STELLAR, docs } from "@/lib/links";
 
 export const metadata: Metadata = {
   title: "Identity",
-  description:
-    "NordStern Identity: verify once with Didit, prove wallet ownership, and reuse a consented identity across every anchor flow — liveness, face-match, and deepfake checks tuned for India.",
+  description: "How a customer’s identity is checked with NordStern, who sees the result, and what is not built yet.",
   alternates: { canonical: ROUTES.identity },
 };
 
 export default function IdentityPage() {
   return (
-    <MarketingShell>
-      <PageHero
-        eyebrow="Identity & KYC"
-        title="Verify once. Prove ownership. Reuse with consent."
-        lead="Users complete document, liveness, and face-match verification once through Didit. That verified identity — and the wallets a user has proven they control — can be reused across flows, always with explicit consent."
-        primary={{ label: "Talk to us", href: ROUTES.contact }}
-        secondary={{ label: "How KYC works", href: docs("getting-started/concepts") }}
-      />
-
-      <Block eyebrow="The model" title="Identity, credentials, and proven wallets">
-        <FeatureGrid
-          items={[
-            { icon: "users", title: "NordStern Identity", body: "A first-class identity a person owns — the anchor point for authenticators, credentials, and proven wallets." },
-            { icon: "shield", title: "Verified once with Didit", body: "Document, liveness, face-match, and deepfake checks, tuned for Tier 2/3 India — not repeated on every flow." },
-            { icon: "bank", title: "Proven wallets", body: "Users cryptographically prove control of their Stellar wallets; funds never leave the wallet they already trust." },
-            { icon: "layers", title: "Consented reuse", body: "Sharing a verified identity across anchors is explicit and consented — the boundary is designed in, not assumed." },
-            { icon: "activity", title: "Tiered authorization", body: "Authenticators versus signing capabilities are separated, so different actions require the right level of proof." },
-            { icon: "code", title: "Swappable provider", body: "KYC sits behind a KycProvider interface — Didit today, another provider tomorrow, without touching core flows." },
-          ]}
-        />
-      </Block>
-
-      <Block tone="surface" eyebrow="Go deeper" title="Identity references">
-        <LinkList
-          items={[
-            { label: "Concepts & KYC flow", href: docs("getting-started/concepts"), desc: "How verification fits into deposit and withdrawal." },
-            { label: "Compliance approach", href: docs("getting-started/compliance"), desc: "FIU-IND, sanctions, and monitoring." },
-            { label: "Stellar SEP-12 (KYC API)", href: STELLAR.sep(12), desc: "The customer/KYC protocol the platform implements." },
-            { label: "Stellar SEP-10 (authentication)", href: STELLAR.sep(10), desc: "Wallet authentication used to prove ownership." },
-          ]}
-        />
-      </Block>
-
-      <CtaBand title="Give your users a verify-once experience." />
-    </MarketingShell>
+    <Page
+      shot={{ src: "/site/app/identity-check.webp", height: 552, alt: "Verify your identity: photograph your ID, then take a selfie." }}
+      title="One identity check, then straight to the transfer."
+      lead="A customer photographs an ID and takes a selfie once. After that, they only need to prove a wallet is theirs."
+      primary={{ label: "Contact the team", href: ROUTES.contact }}
+      secondary={{ label: "How it fits together", href: docs("getting-started/concepts") }}
+    >
+      <Section tone="paper" title="Asked when it is needed">
+        <Columns items={[
+          { name: "Before money moves", text: "The check appears when a customer is about to move money, not when they sign up. The page says who is asking and what they will need." },
+          { name: "Results, not documents", text: "Didit runs the check in its own window. The anchor stores the result, not the documents." },
+          { name: "Simulated on testnet", text: "On testnet the check can be simulated, and the page says when it is." },
+        ]} />
+      </Section>
+      <Section title="Where each part stands">
+        <Rows items={[
+          { name: "Identity check", text: "Document and selfie through Didit, behind an interface that also has a labelled mock.", end: "Built" },
+          { name: "Proof of wallet", text: "The customer signs a one-time message. The wallet is then linked to their account.", end: "Built" },
+          { name: "Passkey wallet", text: "A wallet opened with a fingerprint or face instead of a recovery phrase. Deposits only, and its contracts have not been audited.", end: "Testnet only" },
+          { name: "One check for several anchors", text: "An approved check is accepted by other anchors that meet the same customer.", end: "Built" },
+          { name: "Asking before it is shared", text: "The customer should agree before a second anchor relies on their check. Today the approval carries over without asking.", end: "Not built yet" },
+        ]} />
+      </Section>
+      <Section title="Reference">
+        <Links items={[
+          { label: "Didit setup", href: docs("developers/kyc-didit"), text: "Connect your own Didit account." },
+          { label: "Customer identity standard", href: STELLAR.sep(12), text: "SEP-12, the Stellar standard wallets use." },
+          { label: "Wallet sign-in standard", href: STELLAR.sep(10), text: "SEP-10, the one-time message a wallet signs." },
+          { label: "Compliance notes", href: docs("getting-started/compliance"), text: "What we know, and what needs your lawyer." },
+        ]} />
+      </Section>
+    </Page>
   );
 }

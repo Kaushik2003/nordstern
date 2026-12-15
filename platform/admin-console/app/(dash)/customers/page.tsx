@@ -1,69 +1,35 @@
 'use client';
 
+import { useState } from 'react';
+import { PageHeader, SearchField, Section, Segmented, Table, TBody, TD, TH, THead, TNum, TR } from '@nordstern/shared-ui';
 import { useAdminData } from '@/lib/use-admin-data';
 import { formatDate } from '@/lib/format';
-import {
-  EmptyRow, ErrorBanner, PageHeader, Spinner, StatCard, StatusBadge, TableShell, Td, Th, Thead, Tr,
-} from '@/components/primitives';
+import { Listing, Status, Two } from '@/components/ui';
 
-interface CustomerRow {
-  id: string; email: string; fullName: string | null;
-  kycStatus: string; diditVerifiedAt: string | null;
-  lastLoginAt: string | null; createdAt: string; walletCount: number;
-}
+interface CustomerRow { id: string; email: string; fullName: string | null; kycStatus: string; diditVerifiedAt: string | null; lastLoginAt: string | null; createdAt: string; walletCount: number }
 
 export default function CustomersPage() {
-  const { data, error, loading } = useAdminData<CustomerRow[]>('/admin/customers');
-
-  if (loading && !data) return <Spinner label="Loading customers…" />;
-
-  const customers = data ?? [];
-  const count = (status: string) => customers.filter((c) => c.kycStatus === status).length;
-
+  const state = useAdminData<CustomerRow[]>('/admin/customers');
+  const [q, setQ] = useState('');
+  const [filter, setFilter] = useState('all');
+  const all = state.data ?? [];
+  const n = (s: string) => all.filter((c) => c.kycStatus === s).length;
+  const rows = all.filter((c) => (filter === 'all' || c.kycStatus === filter) && `${c.email} ${c.fullName ?? ''}`.toLowerCase().includes(q.trim().toLowerCase()));
   return (
     <>
-      <PageHeader
-        title="Customers"
-        description="End-users of the anchors. Identity is central so KYC can be reused across anchors — the customer's funds and keys stay in their own wallet."
-      />
-
-      {error && <ErrorBanner message={error} />}
-
-      <div className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-        <StatCard label="Customers" value={customers.length} />
-        <StatCard label="KYC approved" value={count('approved')} tone="success" />
-        <StatCard label="KYC pending" value={count('pending')} tone="warn" />
-        <StatCard label="Declined" value={count('declined')} />
-        <StatCard label="Proven wallets" value={customers.reduce((sum, c) => sum + c.walletCount, 0)} />
+      <PageHeader title="Customers" desc="People who use any anchor. They verify once with Didit. Their USDC stays in their own wallet, and each anchor keeps its own transactions." />
+      <div className="mb-4 flex flex-wrap items-center gap-3">
+        <SearchField label="Search customers" value={q} onChange={setQ} placeholder="Name or email" />
+        <Segmented label="Filter by identity check" value={filter} onChange={setFilter} options={[{ key: 'all', label: 'All', count: all.length }, { key: 'approved', label: 'Approved', count: n('approved') }, { key: 'pending', label: 'In progress', count: n('pending') }, { key: 'declined', label: 'Declined', count: n('declined') }]} />
       </div>
-
-      <TableShell>
-        <Thead>
-          <Th>Customer</Th><Th>KYC</Th><Th>Verified</Th>
-          <Th align="right">Wallets</Th><Th>Last login</Th><Th align="right">Joined</Th>
-        </Thead>
-        <tbody>
-          {customers.length === 0 && <EmptyRow colSpan={6}>No customers yet.</EmptyRow>}
-          {customers.map((c) => (
-            <Tr key={c.id}>
-              <Td>
-                <div className="font-medium">{c.fullName ?? '—'}</div>
-                <div className="text-xs text-muted-foreground">{c.email}</div>
-              </Td>
-              <Td><StatusBadge status={c.kycStatus} /></Td>
-              <Td className="whitespace-nowrap text-muted-foreground">{formatDate(c.diditVerifiedAt)}</Td>
-              <Td align="right" className="tabular-nums">{c.walletCount}</Td>
-              <Td className="whitespace-nowrap text-muted-foreground">{formatDate(c.lastLoginAt)}</Td>
-              <Td align="right" className="whitespace-nowrap text-muted-foreground">{formatDate(c.createdAt)}</Td>
-            </Tr>
-          ))}
-        </tbody>
-      </TableShell>
-
-      <p className="mt-4 text-xs text-muted-foreground">
-        KYC status is real verification data from DIDIT. Per-customer transaction history lives in each
-        anchor&apos;s business server and is not reachable from this console.
-      </p>
+      <Section flush>
+        <Listing state={state} what="customers" count={rows.length} empty={all.length ? { title: 'No match', body: 'Change the search or the filter.' } : { title: 'No customers yet' }}>
+          <Table>
+            <THead><TR><TH>Person</TH><TH>Identity check</TH><TH>Approved on</TH><TH className="text-right">Wallets</TH><TH>Last sign-in</TH><TH className="text-right">Joined</TH></TR></THead>
+            <TBody>{rows.map((c) => <TR key={c.id}><TD>{c.fullName ? <Two a={c.fullName} b={c.email} /> : <Two a={c.email} />}</TD><TD><Status value={c.kycStatus} /></TD><TD className="text-subtle">{c.diditVerifiedAt ? formatDate(c.diditVerifiedAt) : '—'}</TD><TNum>{c.walletCount}</TNum><TD className="text-subtle">{formatDate(c.lastLoginAt)}</TD><TD className="text-right text-subtle">{formatDate(c.createdAt)}</TD></TR>)}</TBody>
+          </Table>
+        </Listing>
+      </Section>
     </>
   );
 }

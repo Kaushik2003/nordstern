@@ -1,65 +1,32 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
+import { useState } from 'react';
+import { PageHeader, rowClass, SearchField, Section, Table, TBody, TD, TH, THead, TNum, TR } from '@nordstern/shared-ui';
 import { useAdminData } from '@/lib/use-admin-data';
 import { formatDate } from '@/lib/format';
-import {
-  EmptyRow, ErrorBanner, PageHeader, Spinner, StatCard, StatusBadge, TableShell, Td, Th, Thead, Tr,
-} from '@/components/primitives';
+import { Listing, Status, TextLink } from '@/components/ui';
 
-interface OrgRow {
-  id: string; name: string; slug: string; website: string | null; country: string | null;
-  teamSize: string | null; primaryGoal: string | null; status: string; createdAt: string;
-  memberCount: number; anchorCount: number; projectCount: number;
-}
+interface OrgRow { id: string; name: string; slug: string; country: string | null; primaryGoal: string | null; status: string; createdAt: string; memberCount: number; anchorCount: number }
 
 export default function OrganizationsPage() {
   const router = useRouter();
-  const { data, error, loading } = useAdminData<OrgRow[]>('/admin/organizations');
-
-  if (loading && !data) return <Spinner label="Loading organizations…" />;
-  const orgs = data ?? [];
-
+  const state = useAdminData<OrgRow[]>('/admin/organizations');
+  const [q, setQ] = useState('');
+  const all = state.data ?? [];
+  const rows = all.filter((o) => `${o.name} ${o.slug} ${o.country ?? ''}`.toLowerCase().includes(q.trim().toLowerCase()));
   return (
     <>
-      <PageHeader
-        title="Organizations"
-        description="The tenant boundary. Every anchor, key, and secret is scoped to one of these."
-      />
-
-      {error && <ErrorBanner message={error} />}
-
-      <div className="mb-6 grid gap-3 sm:grid-cols-3">
-        <StatCard label="Organizations" value={orgs.length} />
-        <StatCard label="Suspended" value={orgs.filter((o) => o.status === 'suspended').length} />
-        <StatCard label="Operators" value={orgs.reduce((sum, o) => sum + o.memberCount, 0)} />
-      </div>
-
-      <TableShell>
-        <Thead>
-          <Th>Organization</Th><Th>Country</Th><Th>Team</Th><Th>Goal</Th>
-          <Th align="right">Members</Th><Th align="right">Anchors</Th>
-          <Th>Status</Th><Th align="right">Created</Th>
-        </Thead>
-        <tbody>
-          {orgs.length === 0 && <EmptyRow colSpan={8}>No organizations yet.</EmptyRow>}
-          {orgs.map((o) => (
-            <Tr key={o.id} onClick={() => router.push(`/organizations/${o.id}`)}>
-              <Td>
-                <div className="font-medium">{o.name}</div>
-                <div className="font-mono text-xs text-muted-foreground">{o.slug}</div>
-              </Td>
-              <Td className="text-muted-foreground">{o.country ?? '—'}</Td>
-              <Td className="text-muted-foreground">{o.teamSize ?? '—'}</Td>
-              <Td className="text-muted-foreground">{o.primaryGoal ?? '—'}</Td>
-              <Td align="right" className="tabular-nums">{o.memberCount}</Td>
-              <Td align="right" className="tabular-nums">{o.anchorCount}</Td>
-              <Td><StatusBadge status={o.status} /></Td>
-              <Td align="right" className="whitespace-nowrap text-muted-foreground">{formatDate(o.createdAt)}</Td>
-            </Tr>
-          ))}
-        </tbody>
-      </TableShell>
+      <PageHeader title="Organisations" desc="The businesses on NordStern. Each one owns its anchors, members and keys." />
+      <div className="mb-4"><SearchField label="Search organisations" value={q} onChange={setQ} placeholder="Name, address or country" /></div>
+      <Section flush>
+        <Listing state={state} what="organisations" count={rows.length} empty={q ? { title: 'No match', body: 'Try part of the name.' } : { title: 'No organisations yet', body: 'One is created when a founder uses the link from an approved application.' }}>
+          <Table>
+            <THead><TR><TH>Organisation</TH><TH>Country</TH><TH className="text-right">Members</TH><TH className="text-right">Anchors</TH><TH>Status</TH><TH className="text-right">Created</TH></TR></THead>
+            <TBody>{rows.map((o) => <TR key={o.id} className={rowClass()} onClick={() => router.push(`/organizations/${o.id}`)}><TD><TextLink href={`/organizations/${o.id}`} onClick={(e) => e.stopPropagation()}>{o.name}</TextLink><span className="block text-[13px] text-subtle">{o.slug}</span></TD><TD className="text-subtle">{o.country ?? '—'}</TD><TNum>{o.memberCount}</TNum><TNum>{o.anchorCount}</TNum><TD><Status value={o.status} /></TD><TD className="text-right text-subtle">{formatDate(o.createdAt)}</TD></TR>)}</TBody>
+          </Table>
+        </Listing>
+      </Section>
     </>
   );
 }

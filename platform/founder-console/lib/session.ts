@@ -33,11 +33,12 @@ export interface MyAnchor {
   createdAt: string;
 }
 
-// The founder's launched anchors (real data — powers the "my anchors" portfolio).
+// The founder's anchors. Checks again every 10 seconds while one is being set up.
 export function useMyAnchors() {
   return useQuery({
     queryKey: ['my-anchors'],
     queryFn: () => api.get<{ anchors: MyAnchor[] }>('/anchors'),
     retry: false,
+    refetchInterval: (q) => (q.state.data?.anchors.some((a) => a.status === 'provisioning') ? 10_000 : false),
   });
 }

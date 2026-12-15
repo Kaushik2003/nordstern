@@ -28,9 +28,9 @@ export const isPublicEmail = (email: string) =>
 // Step 1 — Business Profile. Only registration status/number are optional so a
 // business can pick Test Mode and experiment without any legal paperwork.
 export const businessProfileSchema = z.object({
-  legalEntityName: z.string().min(2, 'Business name is required.'),
-  contactPerson: z.string().min(2, 'Contact person is required.'),
-  businessEmail: z.string().email('Enter a valid email.'),
+  legalEntityName: z.string().min(2, 'Enter the registered name of the business.'),
+  contactPerson: z.string().min(2, 'Enter your full name.'),
+  businessEmail: z.string().email('Enter an email like name@company.com.'),
   country: z
     .string()
     .min(1, 'Country is required.')
@@ -45,7 +45,7 @@ export const businessProfileSchema = z.object({
     .refine((m) => allAvailable(MARKETS, m), EXPANDING_SOON),
   corporateWebsiteUrl: z
     .string()
-    .url('Must be a valid URL (e.g. https://mizupay.io).')
+    .url('Enter the full address, starting with https://')
     .optional()
     .or(z.literal('')),
   // The select's placeholder submits `''`, which an optional enum rejects — accept it
@@ -57,6 +57,8 @@ export const businessProfileSchema = z.object({
   companyRegistrationNumber: z.string().optional(),
 });
 
+const amount = z.string().min(1, 'Enter an amount.').refine((v) => Number(v) > 0, 'Enter an amount above 0.');
+
 // Step 2 — Product & Rails. `mode` stays a two-value enum so the wire contract with
 // platform-api is unchanged, but only `test` can be submitted today: Production is
 // shown as "coming soon" and rejected here as a backstop. Test provisions a testnet
@@ -66,17 +68,20 @@ export const productSchema = z
     mode: z.enum(['test', 'production']),
     supportedRails: z
       .array(z.string())
-      .min(1, 'Select at least one payment rail.')
-      .refine((r) => allAvailable(RAILS, r), 'One of the rails you picked is not available yet.'),
-    minTransactionBound: z.string().min(1, 'Required'),
-    maxTransactionBound: z.string().min(1, 'Required'),
+      .min(1, 'Choose at least one way for customers to pay.')
+      .refine((r) => allAvailable(RAILS, r), 'That payment method is not available yet.'),
+    minTransactionBound: amount,
+    maxTransactionBound: amount,
     feeArchitectureType: z.enum(['Flat Fee Only', 'Percentage Fee Only', 'Hybrid Fee (Flat + %)'], {
-      message: 'Please select a fee architecture.',
+      message: 'Choose how you plan to charge.',
     }),
     flatFeeValue: z.string().optional(),
     percentageFeeValue: z.string().optional(),
   })
   .superRefine((data, ctx) => {
+    if (Number(data.minTransactionBound) > Number(data.maxTransactionBound)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'The largest order must be at least the smallest.', path: ['maxTransactionBound'] });
+    }
     if (data.mode !== 'test') {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
@@ -86,12 +91,12 @@ export const productSchema = z
     }
     if (data.feeArchitectureType === 'Flat Fee Only' || data.feeArchitectureType === 'Hybrid Fee (Flat + %)') {
       if (!data.flatFeeValue || data.flatFeeValue.trim() === '') {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Required', path: ['flatFeeValue'] });
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Enter the flat fee.', path: ['flatFeeValue'] });
       }
     }
     if (data.feeArchitectureType === 'Percentage Fee Only' || data.feeArchitectureType === 'Hybrid Fee (Flat + %)') {
       if (!data.percentageFeeValue || data.percentageFeeValue.trim() === '') {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Required', path: ['percentageFeeValue'] });
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Enter the percentage.', path: ['percentageFeeValue'] });
       }
     }
   });
@@ -102,54 +107,3 @@ export const onboardingSchema = z.object({
 });
 
 export type OnboardingFormValues = z.infer<typeof onboardingSchema>;
-
-// ─── Presentation-only fields ───────────────────────────────────────────────────
-// An institutional signer expects to be asked their designation, their department,
-// the entity type they represent. We ask, because a form that doesn't looks like a
-// toy — but none of it is validated, persisted, or sent to platform-api yet.
-//
-// They live under a TOP-LEVEL `_display` key, outside `onboardingSchema`, so
-// react-hook-form carries them across step navigation while zod strips them from
-// the submitted payload. The register page also whitelists `companyProfile` and
-// `product` explicitly when it POSTs, so this can't leak by accident.
-//
-// To make any of these real: move the field into `businessProfileSchema`, add it to
-// the POST body, and teach admin-console to display it.
-export interface DecorativeProfile {
-  entityType: string;
-  industry: string;
-  companySize: string;
-  designation: string;
-  department: string;
-  workPhone: string;
-  signingAuthority: boolean;
-  expectedMonthlyVolume: string;
-  addressLine: string;
-  city: string;
-  state: string;
-  postalCode: string;
-  yearOfIncorporation: string;
-  lei: string;
-  taxId: string;
-  dba: string;
-  linkedInProfile: string;
-  nationality: string;
-  buildingName: string;
-  landmark: string;
-  registrationDocument: string;
-  issuingAuthority: string;
-  primaryBank: string;
-  sourceOfFunds: string;
-  regulatoryLicenses: string;
-  complianceOfficer: string;
-  integrationType: string;
-  techStack: string;
-  kycTier: string;
-  settlementSla: string;
-  autoSweep: boolean;
-}
-
-/** What the form holds in memory. What we submit is `OnboardingFormValues`. */
-export type OnboardingFormState = OnboardingFormValues & {
-  _display?: Partial<DecorativeProfile>;
-};

@@ -6,3 +6,8 @@
 @source ".";
 @source "../components";
 @source "../../shared-ui/components";
+
+/* Moving between screens: the new one settles in. Skipped for reduced motion. */
+.page-in { animation: page-in .3s cubic-bezier(.22, 1, .36, 1) both; }
+@keyframes page-in { from { opacity: 0; transform: translateY(6px); } }
+@media (prefers-reduced-motion: reduce) { .page-in { animation: none; } }

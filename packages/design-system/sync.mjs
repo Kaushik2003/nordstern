@@ -25,8 +25,8 @@ for (const [dir, pub, names] of [
   for (const name of names) out[`${pub}/public/art/iso/${name}.svg`] = drawings[name];
 }
 // The website's pages open on close-ups of the same scene; the roadmap shows all of it.
-for (const name of ['bank', 'server', 'wallet']) out[`apps/landing/public/site/iso/${name}.svg`] = drawings[`scene-${name}`];
-out['apps/landing/public/site/iso/map.svg'] = drawings['scene-all'];
+for (const name of ['bank', 'server', 'wallet']) out[`apps/landing/public/site/iso/${name}.svg`] = drawings[`site-${name}`];
+out['apps/landing/public/site/iso/map.svg'] = drawings['site-all'];
 out['anchor-template/business-server/src/drawings.ts'] = '// Written by packages/design-system/sync.mjs. Edit packages/design-system/iso/draw.mjs.\n'
   + `export const BANK = ${JSON.stringify(drawings['bank-small'])};\nexport const WALLET = ${JSON.stringify(drawings['wallet-small'])};\n`;
 

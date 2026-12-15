@@ -36,7 +36,7 @@ for(const el of scenes)if(el.shadowRoot){const st=document.createElement('style'
   if(!s.classList.contains('s5'))for(const k of [...s.children])if(!k.classList.contains('annotation'))lift.append(k)
   s.prepend(lift);lift.insertAdjacentHTML('beforebegin',ring)
  }
- // Past the frame: the rest of the town (town.js), around the headline and behind the map.
+ // Past the frame: the rest of the town (town.mjs), around the headline and behind the map.
  const land=document.createElement('div');land.id='heroTown';land.setAttribute('aria-hidden','true');box.before(land)
  const branch=()=>{
   svg.querySelector('.beyond')?.remove()

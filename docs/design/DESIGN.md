@@ -7,7 +7,7 @@ The original landing page is the source of the look. Enhance it; do not replace 
 - `base.html`: the original page, untouched.
 - `build.mjs`: facts, diagram routes and test record, applied to the base.
 - `live.css`, `live.js`: motion.
-- `town.js`: the buildings and streets around the hero's service map, drawn with the map's own helpers. The buildings stay ivory so the violet map, and the area marked "Run by NordStern", is seen first. It shows only parts in README.md's architecture.
+- `packages/design-system/iso/town.mjs`: the buildings and streets around the hero's service map, drawn with the map's own helpers. The buildings stay ivory so the violet map, and the area marked "Run by NordStern", is seen first. It shows only parts in README.md's architecture. The sign-in screens and website pages show close-ups of the same town (`draw.mjs`); after a change, run `node packages/design-system/sync.mjs` too.
 
 ## Look
 - Pictures are the product itself: the real app (the hero, `shot` pages) or the isometric service drawings. No statues or classical figures outside the customer avatars (see ART.md).

@@ -9,13 +9,12 @@ const GRID = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' 
 export const blueprint = { backgroundImage: GRID, backgroundSize: '48px 22.08px', backgroundPosition: 'center' } as const;
 
 /**
- * A close-up of the whole system (`scene-*.svg`): `part` in the middle, its roads and neighbours fading out at the edges,
- * so the screen reads as zoomed in on one connected architecture. Moves on its own; still for reduced motion.
+ * A close-up of the whole system (`scene-*.svg`): `part` in the middle and the town around it, filling the box it is in
+ * (which must be `relative`). Payments move on its streets; it is still for reduced motion.
  */
-export function Scene({ part, className }: { part: 'server' | 'wallet'; className?: string }) {
-  const fade = 'linear-gradient(90deg,#0000,#000 16%,#000 84%,#0000),linear-gradient(#0000,#000 16%,#000 84%,#0000)';
+export function Scene({ part }: { part: 'server' | 'wallet' }) {
   // eslint-disable-next-line @next/next/no-img-element
-  return <img src={`/art/iso/scene-${part}.svg`} alt="" className={className} style={{ maskImage: fade, WebkitMaskImage: fade, maskComposite: 'intersect', WebkitMaskComposite: 'source-in' }} />;
+  return <img src={`/art/iso/scene-${part}.svg`} alt="" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', maxWidth: 'none', objectFit: 'cover' }} />;
 }
 
 /** A small drawing beside words that already say the same thing. */

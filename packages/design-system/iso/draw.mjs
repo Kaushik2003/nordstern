@@ -4,6 +4,8 @@
 // The "-small" ones use the same helpers with fewer, larger parts, so they stay clear at about 44px.
 // sync.mjs writes the results into each app.
 
+import { makeTown } from './town.mjs'
+
 /* Oblique drafting coordinates. Each service is built in its own local space. */
 const repeat=(n,fn)=>Array.from({length:n},(_,i)=>fn(i)).join('')
 const group=(x,y,body,extra='')=>'<g transform="translate('+x+' '+y+')" '+extra+'>'+body+'</g>'
@@ -59,7 +61,7 @@ const walletScreen=
  bar(9,43,60,38,deep,6)+`<path d="M41 43H63a6 6 0 0 1 6 6V75a6 6 0 0 1-6 6H53Z" fill="#8a74e0" stroke="none"/>`+
  bar(15,50,10,7.5,'#d8d0f8',2)+bar(15,71,24,3,'#d8d0f8')+dot(56,71.5,4,'#fff')+dot(61,71.5,4,'#d8d0f8')+
  bar(9,87,28.5,12,'#2c2062',6)+bar(40.5,87,28.5,12,tint,6)+bar(17,91.8,12.5,2.4,'#fff')+bar(48.5,91.8,12.5,2.4,deep)+
- repeat(3,i=>dot(14.5,110+i*13,4.2,i===1?shadow:tint)+bar(22.5,106.6+i*13,[22,17,20][i],2.8,'#6b5bb8')+bar(22.5,111.4+i*13,12,2,'#cbc1f2')+bar([56,59,54][i],108.4+i*13,[13,10,15][i],3,i===1?'#6b5bb8':'#087553'))+
+ repeat(3,i=>dot(14.5,110+i*13,4.2,i===1?shadow:tint)+bar(22.5,106.6+i*13,[22,17,20][i],2.8,'#6b5bb8')+bar(22.5,111.4+i*13,12,2,'#cbc1f2')+bar([56,59,54][i],108.4+i*13,[13,10,15][i],3,i===1?'#6b5bb8':'#2c2062'))+
  bar(28,150,22,2.2,'#2c2062')
 const wallet=()=>footing(92,74)+
  `<path d="M-33 -22.5L29 6 62 -9 0 -37.6Z" fill="${shadow}" opacity=".55" stroke="none"/>`+
@@ -93,42 +95,65 @@ const MOTION='<style>@media (prefers-reduced-motion:no-preference){'+
  '.flow{animation:flow 1.1s linear infinite}@keyframes flow{to{stroke-dashoffset:-12}}}</style>'
 const live=(box,body)=>svg(box,MOTION+body)
 
-/* A rack of three servers on a plate, inside the dashed line that marks what NordStern runs (as on the landing page). */
-function server(){
- return footing(108,84)+
-  plane(-74,-62,12,'<rect width="148" height="124" stroke-dasharray="7 6" fill="#0000000a"/>')+
-  repeat(3,i=>block(-40,-28,12+i*36,80,56,32,paper,tint,shadow)+
-   face(-40,28,12+i*36,line('M9 -10H52','stroke-width="2"')+line('M9 -20H52','stroke-width="2"')+oval(66,-15,3.5,3.5,deep)))
+/* The servers NordStern runs, copied from the landing page's map like the bank and the network. */
+function platform(){
+ return footing(110,96)+repeat(3,i=>{let x=-45+i*32;return block(x,-32,12,26,61,80,paper,tint,shadow)+
+ repeat(8,j=>face(x+2,29,18+j*9,line('M0 0h22v-6H0Z','fill="'+(j===5?deep:paper)+'"')+line('M3-3h10M16-3h2','stroke-width="1.4"')))+
+ plane(x+4,-22,92,repeat(9,j=>line('M0 '+j*4+'h18')))+repeat(11,j=>line(`M${x+49-j*4} ${.46*(x+3+j*4)-20}v-62`,'opacity=".5"'))})
+}
+function processor(){
+ return footing(142,125)+plane(0,0,13,repeat(4,r=>`<g transform="rotate(${90*r})">`+
+ repeat(11,i=>line(`M${i*4-20} -22v-12l${i-5} -7v-10`)+oval(i*5-25,-51,1.4,1.4,paper))+'</g>'))+
+ repeat(4,i=>block(-58+i*30,39,12,20,9,7,shadow))+
+ repeat(2,i=>block(44,-35+i*33,12,13,25,5,deep))+
+ block(-34,-34,14,68,68,9,shadow)+repeat(10,i=>block(-26+i*5.4,27,23,2.5,10,4,paper))+
+ block(-28,-28,23,56,56,16,deep,ink,shadow)+plane(0,0,39,line('M-22-22H22V22H-22Z','stroke="#d8d0f8"')+'<text y="5" text-anchor="middle" fill="white" stroke="none" font-size="15">API</text>')
+}
+function ledger(){
+ return footing(78,78)+repeat(3,i=>drum(0,0,12+i*20,41,16,i===1?shadow:tint))+oval(0,-68,34,15.64,paper)+oval(0,-68,26,12,tint)+plane(0,0,68,textAt(0,4,'DB'))
 }
 
-/* The whole system on one blueprint: bank, NordStern's servers, the Stellar network and a wallet, joined by roads
-   that carry money and data, with more anchors and wallets fading out past the edges. Each screen shows a crop of it,
-   so every drawing reads as a close-up of the same connected architecture. The bank only ever meets the servers. */
-const P={bank:[0,0],server:[300,-138],network:[600,0],wallet:[900,-138],server2:[20,-267],wallet2:[880,129]}
-function road([x1,y1],[x2,y2]){
- const d=`M${x1} ${y1}L${x2} ${y2}`
- return [-8,-4,0,4,8].map(o=>`<path d="${d}" transform="translate(0 ${o})" stroke="#a697e3" stroke-width="1.1"/>`).join('')+
-  `<path class="flow" d="${d}" stroke="${ink}" stroke-width="2" stroke-dasharray="4 8" opacity=".55"/>`
+/* The landing hero's map and the town around it. Each screen shows a crop, so every drawing reads as a close-up of the same
+   connected architecture. The violet part is the service map; the bank only ever meets the business server. */
+const town=makeTown({repeat,group,line,oval,textAt,plane,face,paper,shadow,deep,tint,block,drum,footing,processor,hatch:'url(#hatch)'})
+const stations=[[451,195,platform,'Anchor Platform',-157],[742,106,ledger,'Transaction DB',-112],[1000,204,network,'Stellar testnet',-116],
+ [167,310,bank,'Banking partner',-183],[710,321,processor,'Business server',112],[1258,328,wallet,'Customer wallet',93]]
+const rails=[['M451 195L710 321 742 306V106',3],['M167 310L362 400 519 400 710 321 1000 204 1258 328',9],['M451 195L571 140H667L742 106',3],['M710 321L904 410H1080L1258 328',3]]
+const label=(x,y,t,up)=>group(x,y,line(up?'M0 5v17':'M0 -20v-17',`stroke="${ink}"`)+textAt(0,0,t,19))
+const TRAVEL='<style>.packet{offset-rotate:0deg}.halo text{paint-order:stroke;stroke-width:4px}@keyframes travel{from{offset-distance:0%}to{offset-distance:100%}}'+
+ '@media (prefers-reduced-motion:no-preference){.packet{animation:travel 5s linear infinite}}@media (prefers-reduced-motion:reduce){.packet{display:none}}</style>'
+function scene([x,y,w,h],places,{inApp,names=true}={}){
+ const around=town.filled(places,inApp),edge=cx=>cx>x+95&&cx<x+w-95,near=stations.filter(([sx,sy])=>sx>x-130&&sx<x+w+130&&sy>y-60&&sy<y+h+190),back=inApp?'#f2f2f0':'#f8f6ea'
+ return live([x,y,w,h].join(' '),TRAVEL+around.picture+rails.map(([d,n])=>repeat(n,i=>group(0,(i-(n-1)/2)*4,line(d,'stroke="#ab9ff2" stroke-width="1.15"')))).join('')+
+  '<path d="M289.8 198.7L693.5 13 895.7 106 646.3 220.7 864.8 321.2 710.4 392.2Z" stroke-width="2.2" stroke-dasharray="7 6" fill="#6b46d1" fill-opacity=".11"/>'+
+  // Payments on the map's own roads: two on each, evenly apart, under the buildings so they pass through them.
+  rails.map(([d],i)=>repeat(2,j=>`<rect class="packet" x="-5" y="-5" width="10" height="10" rx="2" fill="#6b46d1" stroke="white" stroke-width="2" style="offset-path:path('${d}');animation-duration:${[7,14,6,9][i]}s;animation-delay:-${[7,14,6,9][i]*(j/2+.2)}s"/>`)).join('')+
+  near.map(([sx,sy,draw])=>group(sx,sy,draw())).join('')+
+  (names?`<g class="halo" stroke="${back}" color="#58554b">${around.names.filter(n=>edge(n.x)&&n.top>y).map(n=>n.svg).join('')}</g><g class="halo" color="#000000">`+near.filter(([sx])=>edge(sx)).map(([sx,sy,,t,up])=>label(sx,sy+up,t,up<0)).join('').replaceAll('stroke="none"',`stroke="${back}"`)+
+   `<text x="392" y="265" transform="rotate(24.7 392 265)" font-size="18" font-weight="600" fill="${ink}" stroke="${back}">Run by NordStern</text></g>`:''))
 }
-const still=body=>body.replace(/ class="[^"]*"/g,'')
-function scene(){
- const at=(name,body,faint)=>group(P[name][0],P[name][1],faint?still(body):body,faint?'opacity=".35"':'')
- return road([-420,193],P.bank)+road(P.bank,P.server)+road(P.server,P.network)+road(P.network,P.wallet)+road(P.wallet,[1320,55])+
-  road([-300,-414],P.server2)+road(P.server2,P.server)+road(P.network,P.wallet2)+road(P.wallet2,[1200,276])+
-  at('server2',server(),1)+at('server',server())+at('wallet',wallet())+at('bank',bank())+at('network',network())+at('wallet2',wallet(),1)
+// What stands around each close-up, in map units. The apps' panels are tall; the website's pictures are a wide middle slice.
+const AROUND={
+ server:[['anchors',250,-300],['registry',720,-300],['control',485,-192],['platformApi',955,-192],['operator',250,-84],['kyc',720,-84],['',1000,30],
+  ['upi',250,564],['explorer',955,564],['customerBanks',485,672],['customerApp',720,672],['payout',955,780]],
+ wallet:[['relayer',1000,-300],['anchors',1470,-300],['registry',765,-192],['horizon',1235,-192],['issuer',1000,-84],['ledgers',1470,-84],['customerApp',1235,24],['explorer',1470,132],
+  ['',1470,290],['upi',1000,564],['shops',1470,564],['qrPay',765,672],['customerBanks',1235,672],['payout',1470,780]],
+ bank:[['kyc',-68,-84],['customerApp',167,-192],['operator',402,-84],['customerBanks',167,24],['upi',-68,132],['payout',-68,456],['recipientBanks',167,564]],
+ all:[['upi',-60,24],['operator',175,-84],['control',410,-192],['kyc',645,-84],['registry',880,-192],['issuer',1115,-84],['horizon',1350,24],['ledgers',1480,200],['',30,400],['',1400,400]],
 }
-// A close-up centred on one part: its ground point sits a little below the middle, as the drawings rise above it.
-const crop=([x,y],w=540,h=440)=>`${x-w/2} ${y-h*.62} ${w} ${h}`
+const VIEW={panelServer:[230,-300,790,940],panelWallet:[790,-300,790,940],server:[240,-130,740,600],wallet:[880,-110,740,600],bank:[-180,-130,740,600],all:[-60,-190,1540,690]}
 
 /** file name -> SVG */
 export const drawings={
  bank:svg('-118 -164 236 220',bank()),
  network:svg('-108 -90 216 142',network()),
  wallet:svg('-90 -164 180 207',wallet()),
- 'scene-bank':live(crop(P.bank),scene()),
- 'scene-server':live(crop(P.server),scene()),
- 'scene-wallet':live(crop(P.wallet,440,370),scene()),
- 'scene-all':live('-160 -440 1220 640',scene()),
+ 'scene-server':scene(VIEW.panelServer,AROUND.server,{inApp:true}),
+ 'scene-wallet':scene(VIEW.panelWallet,AROUND.wallet,{inApp:true}),
+ 'site-bank':scene(VIEW.bank,AROUND.bank),
+ 'site-server':scene(VIEW.server,AROUND.server),
+ 'site-wallet':scene(VIEW.wallet,AROUND.wallet),
+ 'site-all':scene(VIEW.all,AROUND.all,{names:false}),
  'bank-small':svg('-32 -42 64 60',bankSmall()),
  'coins-small':svg('-27 -30 54 48',coinsSmall()),
  'wallet-small':svg('-27 -46 54 62',walletSmall()),

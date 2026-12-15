@@ -44,8 +44,8 @@ export default function LoginPage() {
         </form>
       </div>
     </main>
-    <div aria-hidden className="hidden place-items-center border-l border-line bg-paper p-12 lg:grid" style={blueprint}>
-      <Scene part="server" className="w-full max-w-[640px]" />
+    <div aria-hidden className="relative hidden border-l border-line bg-paper lg:block" style={blueprint}>
+      <Scene part="server" />
     </div>
     </div>
   );

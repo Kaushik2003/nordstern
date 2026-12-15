@@ -125,7 +125,7 @@ export default function LoginPage() {
 
       <footer className="flex justify-center border-t border-line py-4"><ProvisionedByNordStern /></footer>
     </div>
-    <div aria-hidden className="sign-in-art" style={blueprint}><Scene part="wallet" className="w-full max-w-[640px]" /></div>
+    <div aria-hidden className="sign-in-art" style={blueprint}><Scene part="wallet" /></div>
     </div>
   );
 }

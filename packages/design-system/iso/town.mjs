@@ -1,10 +1,11 @@
-/* The town around the hero's service map: every part of the system from README.md's architecture diagram, drawn with the
-   map's own helpers (`kit`, cut from the page by build.mjs), at the map's scale and on its axes. A step along u runs
-   right and down, along v left and down; one block of the town is 235 by 108 map units. live.js places it.
-   It is ivory on ivory, so the violet map is what you see first; only its streets and the payments on them are violet. */
-const town=(()=>{
-const {repeat,group,line,oval,textAt,plane,face,paper,shadow,deep,tint,block,drum,footing,processor}=kit
-const dark='#2c2062',mid='#ab9ff2',hatch='url(#explorerHatch)'
+/* The town around the service map: every part of the system from README.md's architecture diagram, drawn with the map's
+   own helpers (`kit`), at the map's scale and on its axes. The landing hero runs this in the page (apps/landing/live/build.mjs
+   puts it there); draw.mjs uses it for the pictures in every other screen. A step along u runs
+   right and down, along v left and down; one block of the town is 235 by 108 map units. It is
+   ivory on ivory, so the violet map is what you see first; only its streets and the payments on them are violet. */
+export const makeTown=kit=>{
+const {repeat,group,line,oval,textAt,plane,face,paper,shadow,deep,tint,block,drum,footing,processor,hatch}=kit
+const dark='#2c2062',mid='#ab9ff2'
 const rect=(x,y,w,h,fill=paper,attrs='')=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${fill}" ${attrs}/>`
 // The face that looks right: local x runs from the front corner to the back.
 const side=(x,y,z,body)=>`<g transform="matrix(1 -.46 0 1 ${x-y} ${(x+y)*.46-z})">${body}</g>`
@@ -109,12 +110,16 @@ const packet=({pts},i)=>{const len=pts.slice(1).reduce((t,q,k)=>t+Math.hypot(q[0
 const drawPlot=({art,x,y})=>!art?group(x,y,tree(-16,10,0,1.05)+tree(16,-6,0,.8)+tree(18,24,0,1.2)):group(x,y,line('M-128 0L0 -59 128 0 0 59Z','stroke-dasharray="3 6" opacity=".5"')+build[art]())
 const drawLabel=({name,x,y,h})=>group(x,y-h-22,line('M0 5v17')+textAt(0,0,name,19),'class="name"')
 
-// The map's violets, as the ivory of the same weight.
-const ivory={'#6b46d1':'#c7c2b0','#45278f':'#c7c2b0','#2c2062':'#b5af9c','#ab9ff2':'#cdc8b7','#d8d0f8':'#e0dccd','#ece8fb':'#efecdd'}
-const quiet=svg=>svg.replace(/#[0-9a-f]{6}\b/g,c=>ivory[c]??c).replaceAll('#explorerHatch','#townHatch')
+// The map's violets as a colour of the same weight: ivory on the website, stone in the apps, which have no beige.
+const ivory={'#fffefb':'#f8f6ea','#6b46d1':'#c7c2b0','#45278f':'#c7c2b0','#2c2062':'#b5af9c','#ab9ff2':'#cdc8b7','#d8d0f8':'#e0dccd','#c9bff7':'#e0dccd','#ece8fb':'#efecdd',line:'#b5af9c',hatch:'#d3cebd'}
+const stone={'#6b46d1':'#c4c4be','#45278f':'#c4c4be','#2c2062':'#adada6','#ab9ff2':'#cbcbc5','#d8d0f8':'#dededa','#c9bff7':'#dededa','#ece8fb':'#ebebe8',line:'#adada6',hatch:'#cbcbc5'}
+const quiet=(svg,tone)=>svg.replace(/#[0-9a-f]{6}\b/g,c=>tone[c]??c).replaceAll(hatch,'url(#townHatch)')
+
+/** `body` in one quiet colour, with the hatching it uses. */
+const still=(body,tone)=>`<defs><pattern id="townHatch" width="5" height="5" patternUnits="userSpaceOnUse"><rect width="5" height="5" fill="${tone['#ece8fb']}" stroke="none"/><path d="M0 0V5" stroke="${tone.hatch}"/></pattern></defs><g stroke="${tone.line}" color="#58554b">${quiet(body,tone)}</g>`
 
 /** The town inside `view`, leaving out whatever would touch a box in `keep` (the headline). Boxes are [left, top, right, bottom]. */
-return (view,keep)=>{
+const around=(view,keep)=>{
  const hits=(a,b)=>a[0]<b[2]&&a[2]>b[0]&&a[1]<b[3]&&a[3]>b[1]
  const shown=plots.filter(({x,y,h})=>{const box=[x-112,y-h-40,x+112,y+54];return hits([x-60,y-h-20,x+60,y],view)&&!keep.some(k=>hits(box,k))})
  const built=new Set(shown.map(s=>s.art)),crosses=pts=>pts.slice(1).some((q,i)=>samples(24,k=>[pts[i][0]+(q[0]-pts[i][0])*k/24,pts[i][1]+(q[1]-pts[i][1])*k/24]).some(([x,y])=>keep.some(k=>hits([x-8,y-8,x+8,y+8],k))))
@@ -123,8 +128,18 @@ return (view,keep)=>{
  const body=open.map(drawStreet).join('')+[...shown,...trees].sort((a,b)=>a.y-b.y).map(drawPlot).join('')
  const names=shown.filter(s=>s.x-90>view[0]&&s.x+90<view[2]&&s.y-s.h-44>view[1]).map(drawLabel).join('')
  const [x,y,w,h]=[view[0],view[1],view[2]-view[0],view[3]-view[1]]
- return {moving:open.map(packet).join(''),names,picture:`<svg xmlns="http://www.w3.org/2000/svg" viewBox="${x} ${y} ${w} ${h}" width="${w}" height="${h}" fill="none" stroke-linejoin="round" font-family="sans-serif">
-  <defs><pattern id="townHatch" width="5" height="5" patternUnits="userSpaceOnUse"><rect width="5" height="5" fill="#efecdd" stroke="none"/><path d="M0 0V5" stroke="#d3cebd"/></pattern></defs><g stroke="#b5af9c" color="#58554b">${quiet(body)}</g></svg>`}
+ return {moving:open.map(packet).join(''),names,picture:`<svg xmlns="http://www.w3.org/2000/svg" viewBox="${x} ${y} ${w} ${h}" width="${w}" height="${h}" fill="none" stroke-linejoin="round" font-family="sans-serif">${still(body,ivory)}</svg>`}
 }
+
+/** A town filling the frame, for the close-ups in the apps: `places` is [drawing, x, y] on a checkerboard 235 by 108, and a
+    street joins each pair of diagonal neighbours. The empty name is a grove. */
+const filled=(places,inApp)=>{
+ const named=Object.fromEntries(plots.map(p=>[p.art,p])),sites=places.map(([art,x,y])=>({...named[art],art,x,y})),open=[]
+ sites.forEach((a,i)=>sites.slice(i+1).forEach(b=>{if(a.art&&b.art&&Math.abs(a.x-b.x)===B&&Math.abs(a.y-b.y)===108)open.push({pts:[[a.x,a.y],[b.x,b.y]],n:5})}))
+ return {names:sites.filter(s=>s.art).map(s=>({x:s.x,top:s.y-s.h-40,svg:drawLabel(s)})),
+  // Payments go under the buildings, so they come out of one door and into the next.
+  picture:open.map(drawStreet).join('')+open.map(packet).join('')+still(sites.sort((a,b)=>a.y-b.y).map(drawPlot).join(''),inApp?stone:ivory)}
+}
+return {around,filled}
 function samples(n,fn){return Array.from({length:n+1},(_,i)=>fn(i))}
-})()
+}

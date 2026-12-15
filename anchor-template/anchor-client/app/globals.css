@@ -286,8 +286,8 @@ dialog[open] { animation: fade-up .2s var(--ease-out-expo); }
 
 /* Sign-in: the bank-to-wallet drawing beside the form on wide screens */
 .sign-in-page { display: grid; }
-.sign-in-art { display: none; place-items: center; padding: 48px; border-left: 1px solid var(--color-line); background: var(--color-paper); }
-@media (min-width: 1024px) { .sign-in-page { grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); } .sign-in-art { display: grid; } }
+.sign-in-art { display: none; position: relative; border-left: 1px solid var(--color-line); background: var(--color-paper); }
+@media (min-width: 1024px) { .sign-in-page { grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); } .sign-in-art { display: block; } }
 .sign-in-page main > form { animation: fade-up .32s var(--ease-out-expo) both; }
 
 /* Moving between screens: the new one settles in. Skipped for reduced motion. */

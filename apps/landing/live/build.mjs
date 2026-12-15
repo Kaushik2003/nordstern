@@ -1,4 +1,4 @@
-// public/nordstern.html = base.html (the original page, untouched) + the changes below + live.css + town.js + live.js.
+// public/nordstern.html = base.html (the original page, untouched) + the changes below + live.css + packages/design-system/iso/town.mjs + live.js.
 // sections.mjs holds the recorded evidence, ink.mjs and palette.mjs the colours. Edit those files, then run: node live/build.mjs
 import { readFileSync, writeFileSync } from 'node:fs'
 import { ink } from './ink.mjs'
@@ -128,11 +128,11 @@ html = html.replace(/letter-spacing:-\.0(\d+)em/g, (all, n) => (+`.0${n}` > 0.03
  .replace(/border-radius:(\d+)px(?=[;}"])/g, (all, n) => (n === '3' || n === '5' ? 'border-radius:4px' : +n >= 7 && +n <= 14 ? 'border-radius:6px' : all))
 
 const add = (tag, text, i) => { html = html.slice(0, i) + text + html.slice(i) }
-// town.js draws with the map's own helpers, taken from the page after its colours are set.
+// town.mjs draws with the map's own helpers, taken from the page after its colours are set.
 const kitStart = html.indexOf('const repeat=(n,fn)=>', html.indexOf('/* Oblique drafting coordinates.')), kitEnd = html.indexOf('const stations=[', kitStart)
 if (kitStart < 0 || kitEnd < 0) throw Error('The map helpers were not found')
-const kit = `const kit=(()=>{${html.slice(kitStart, kitEnd).replaceAll('#hatch', '#explorerHatch')}return {repeat,group,line,oval,textAt,plane,face,paper,shadow,deep,tint,block,drum,footing,processor}})()`
-add('body', `<script>${kit}\n${read('town.js')}\n${read('live.js')}</script>`, html.lastIndexOf('</body>'))
+const kit = `const kit=(()=>{${html.slice(kitStart, kitEnd).replaceAll('#hatch', '#explorerHatch')}return {repeat,group,line,oval,textAt,plane,face,paper,shadow,deep,tint,block,drum,footing,processor,hatch:'url(#explorerHatch)'}})()`
+add('body', `<script>${kit}\n${read('../../../packages/design-system/iso/town.mjs').replace('export const', 'const')}\nconst town=makeTown(kit).around\n${read('live.js')}</script>`, html.lastIndexOf('</body>'))
 add('head', `<style>${read('live.css')}</style><style>${read('handoff.css')}</style>`, html.indexOf('</head>'))
 writeFileSync(here('../public/nordstern.html'), html)
 console.log('nordstern.html', (html.length / 1e6).toFixed(2), 'MB')

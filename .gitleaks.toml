@@ -25,6 +25,13 @@ paths = [
   '''(^|/)coverage/''',
   # Retired disposable/community key (see memory: security-finding-triage).
   '''frontend/landing/\.zshrc''',
+  # Verified fixtures, listed per file (not a directory pattern): fake keys used by
+  # unit tests, and public Soroban contract IDs (on-chain addresses, not secrets).
+  '''^anchor-template/business-server/src/__tests__/cashfree-payout\.test\.ts$''',
+  '''^anchor-template/business-server/src/__tests__/qrpay-budget\.test\.ts$''',
+  '''^anchor-template/business-server/src/__tests__/qrpay-gaian-client\.test\.ts$''',
+  '''^infrastructure/relayer/gateway\.test\.mjs$''',
+  '''^infrastructure/testnet-contracts/contracts\.json$''',
 ]
 
 regexes = [

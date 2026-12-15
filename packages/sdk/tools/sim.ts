@@ -9,6 +9,7 @@
  * ╚══════════════════════════════════════════════════════════════════════════════╝
  * Two "anchors" live on one port, told apart by Host (127.0.0.1 vs localhost).
  */
+import { pathToFileURL } from 'node:url';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -341,7 +342,7 @@ export async function startSim(o: { port?: number; log?: boolean; newAccountsTru
 }
 
 // CLI: `npm run dev:sim`
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {   // pathToFileURL, so it also matches on Windows
   const port = Number(process.env.SIM_PORT ?? 8787);
   startSim({ port, log: process.env.SIM_LOG === '1' }).then((s) => {
     console.log(`\n  NORDSTERN DEV SIMULATOR (not a real anchor) listening on ${s.origin}\n`);

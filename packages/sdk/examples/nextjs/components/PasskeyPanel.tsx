@@ -27,27 +27,29 @@ export function PasskeyPanel({ client, session, wallet, asset }: { client: Nords
 
   return (
     <div className="stack">
-      <div className="notice"><b>Passkey wallet</b>Authenticated with SEP-45. Deposits go straight to your smart wallet (no trustline step). Withdrawals from a smart wallet are not available yet.</div>
+      <p className="hint" style={{ margin: 0 }}>Purchases go straight to your passkey wallet, with no trustline to add. Passkey wallets cannot sell yet, so use Freighter for that.</p>
       {err && <div className={`notice ${err.severity === 'warn' ? 'warn' : 'err'}`} role="alert"><b>{err.title}</b>{err.detail}</div>}
       {note && <div className="notice ok" role="status">{note}</div>}
 
       <div className="row">
-        <label>Amount ({asset.code}) <input value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" style={{ width: 90 }} /></label>
-        <button className="primary" disabled={busy === 'deposit'} onClick={deposit}>{busy === 'deposit' ? 'Starting…' : 'Start deposit'}</button>
-        {url && <a href={url} target="_blank" rel="noreferrer">Open the anchor&apos;s deposit page ↗</a>}
+        <label>Amount in {asset.code}<input value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" /></label>
+        <button className="primary" disabled={busy === 'deposit'} onClick={deposit}>{busy === 'deposit' ? 'Starting…' : `Buy ${asset.code}`}</button>
       </div>
+      {url && <p><a href={url} target="_blank" rel="noreferrer">Finish on the anchor&apos;s page</a> <span className="muted small">It opens in a new tab.</span></p>}
 
       <details>
-        <summary><b>Keep your funds safe</b> (recovery key and exit)</summary>
-        <p className="hint">Your passkey is the only key. If you lose every device that has it, funds are stranded unless you set up a backup. Add an offline recovery key now, and you can always send assets out.</p>
-        <div className="row">
-          <button disabled={busy === 'rk'} onClick={() => run('rk', async () => { const k = await addRecoveryKey(wallet, await token()); setBackup(k); setNote('Recovery key added. Store the secret OFFLINE: anyone holding it can move this asset out of the wallet.'); })}>{busy === 'rk' ? 'Adding…' : 'Add recovery key'}</button>
-        </div>
-        {backup && <div className="notice warn"><b>Save this recovery secret offline. It is shown once.</b><span className="mono" style={{ wordBreak: 'break-all' }}>{backup.secret}</span></div>}
-        <div className="row" style={{ marginTop: 10 }}>
-          <label>Send to (classic G… address) <input value={to} onChange={(e) => setTo(e.target.value.trim())} style={{ width: 360 }} placeholder="G…" /></label>
-          <label>Amount <input value={out} onChange={(e) => setOut(e.target.value)} inputMode="decimal" style={{ width: 80 }} /></label>
-          <button disabled={busy === 'out' || !/^G[A-Z2-7]{55}$/.test(to)} onClick={() => run('out', async () => { const h = await transferOut(wallet, await token(), to, Number(out)); setNote(`Sent. Transaction ${h.slice(0, 12)}…`); })}>{busy === 'out' ? 'Signing…' : 'Transfer out'}</button>
+        <summary>Back up this wallet or move funds out</summary>
+        <div className="stack">
+          <p className="hint" style={{ margin: 0 }}>Your passkey is the only key to this wallet. If you lose every device that has it, the funds are lost with it. A recovery key is your way back in.</p>
+          <div className="row">
+            <button disabled={busy === 'rk'} onClick={() => run('rk', async () => { const k = await addRecoveryKey(wallet, await token()); setBackup(k); setNote('Recovery key added.'); })}>{busy === 'rk' ? 'Adding…' : 'Add a recovery key'}</button>
+          </div>
+          {backup && <div className="notice warn"><b>Write this down and keep it offline. We show it once.</b>Anyone who has it can move {asset.code} out of this wallet.<div className="mono">{backup.secret}</div></div>}
+          <div className="row">
+            <label>Send to a Stellar address<input className="wide" value={to} onChange={(e) => setTo(e.target.value.trim())} placeholder="G…" /></label>
+            <label>Amount in {asset.code}<input value={out} onChange={(e) => setOut(e.target.value)} inputMode="decimal" /></label>
+            <button disabled={busy === 'out' || !/^G[A-Z2-7]{55}$/.test(to)} onClick={() => run('out', async () => { const h = await transferOut(wallet, await token(), to, Number(out)); setNote(`Sent. Transaction ${h.slice(0, 12)}…`); })}>{busy === 'out' ? 'Signing…' : 'Send'}</button>
+          </div>
         </div>
       </details>
     </div>

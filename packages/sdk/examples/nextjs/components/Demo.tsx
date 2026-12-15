@@ -12,6 +12,18 @@ import { RecoveryPanel } from './RecoveryPanel';
 import { TransactPanel } from './TransactPanel';
 
 const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-6)}`;
+const code = (a: Quote['pay']['asset']) => (a.kind === 'native' ? 'XLM' : a.code);
+
+/** One numbered step. Until it is ready it is a disabled fieldset and says what it is waiting for. */
+function Step({ n, title, hint, waiting, done, children }: { n: number; title: string; hint: string; waiting?: string; done?: boolean; children: React.ReactNode }) {
+  return (
+    <fieldset className={`step ${waiting ? 'waiting' : ''} ${done ? 'done' : ''}`} disabled={!!waiting} aria-labelledby={`s${n}`}>
+      <h2 id={`s${n}`}><span className="n" aria-hidden>{n}</span>{title}</h2>
+      <p className="hint">{waiting ?? hint}</p>
+      {!waiting && children}
+    </fieldset>
+  );
+}
 
 export function Demo() {
   const [boot] = useState<{ client?: Nordstern; error?: string }>(() => { try { return { client: getClient() }; } catch (e) { return { error: (e as Error).message }; } });
@@ -35,17 +47,18 @@ export function Demo() {
     if (!client) return;
     const ac = new AbortController();
     client.anchors.list({ signal: ac.signal }).then((a) => { setAnchors(a); setAnchorId((cur) => cur ?? a.find((x) => x.available)?.id); })
-      .catch((e) => { if (!ac.signal.aborted) setError(describeError(e)); });
+      .catch((e) => { if (!ac.signal.aborted) { setAnchors([]); setError(describeError(e)); } });
     return () => ac.abort();
   }, [client]);
 
   const anchor = anchors?.find((a) => a.id === anchorId);
   const asset: IssuedAsset | undefined = useMemo(() => { const a = anchor?.assets.find((x) => x.issuer); return a ? stellarAsset(a.code, a.issuer!) : undefined; }, [anchor]);
-  useEffect(() => { setQuotes(undefined); setSession(undefined); }, [anchorId]);
+  useEffect(() => { setQuotes(undefined); setUnavailable([]); setSession(undefined); }, [anchorId]);
 
   const run = async (label: string, fn: () => Promise<void>) => { setBusy(label); setError(undefined); try { await fn(); } catch (e) { setError(describeError(e)); } finally { setBusy(undefined); } };
 
   const connect = (kind: 'freighter' | 'dev') => run('wallet', async () => { setSession(undefined); setWallet(await (kind === 'freighter' ? connectFreighter() : createDevWallet())); });
+  const connectPasskey = (create: boolean) => run('wallet', async () => { setSession(undefined); setWallet(undefined); setPasskey(await (create ? createPasskeyWallet() : connectPasskeyWallet())); });
   const compare = () => run('quote', async () => {
     if (!client || !asset) return;
     const r = await client.quotes.compareDetailed(side === 'buy'
@@ -53,112 +66,104 @@ export function Demo() {
       : { side, send: money(asset, amount), fiat: fiatAsset('INR'), rail: anchor?.rails[0] ?? 'UPI' });
     setQuotes(r.quotes); setUnavailable(r.unavailable);
   });
-  const connectPasskey = (create: boolean) => run('wallet', async () => { setSession(undefined); setWallet(undefined); setPasskey(await (create ? createPasskeyWallet() : connectPasskeyWallet())); });
-  const authenticate = () => run('auth', async () => { if (client && anchorId) { const w = passkey ?? wallet; if (w) setSession(await client.sessions.open({ anchorId, wallet: w.adapter })); } });
+  const active = passkey ?? wallet;
+  const authenticate = () => run('auth', async () => { if (client && anchorId && active) setSession(await client.sessions.open({ anchorId, wallet: active.adapter })); });
+  const pick = (s: 'buy' | 'sell') => { setSide(s); setAmount(s === 'buy' ? '1000' : '10'); setQuotes(undefined); setUnavailable([]); };
 
-  if (!client) return <div className="notice err"><b>Not configured</b>{boot.error}</div>;
+  if (!client) return <div className="notice err" role="alert"><b>This example is not configured</b>{boot.error}</div>;
   return (
     <>
       <header className="top">
-        <h1>Nordstern SDK example</h1><span className="badge">testnet</span>
-        <span className="spacer" />
-        {passkey ? <span className="row"><span className="badge ok">passkey wallet (testnet)</span><span className="mono" title={passkey.address}>{short(passkey.address)}</span></span> : wallet ? <span className="row"><span className="badge ok">{wallet.kind === 'dev' ? 'dev wallet' : 'Freighter'}</span><span className="mono" title={wallet.address}>{short(wallet.address)}</span></span> : (
-          <span className="row">
-            <button className="primary" disabled={busy === 'wallet'} onClick={() => connect('freighter')}>Connect Freighter</button>
-            {config.devWallet && <button onClick={() => connect('dev')} title="Throwaway in-browser key. Dev only.">Use dev wallet</button>}
-            {passkeyEnabled() && <><button onClick={() => connectPasskey(true)} disabled={busy === 'wallet'} title="Creates a passkey on this device and a smart wallet (testnet, gas sponsored).">Create passkey wallet</button><button onClick={() => connectPasskey(false)} disabled={busy === 'wallet'}>Use passkey</button></>}
-          </span>
-        )}
+        <h1>NordStern SDK example</h1>
+        <span className="badge warn">Testnet</span>
       </header>
-      {wallet?.kind === 'dev' && <div className="banner"><b>Dev wallet:</b> a throwaway key held in this tab. It exists so the flow can be tried against the simulator without an extension. Never enable it in production.</div>}
-      {error && <div className={`notice ${error.severity === 'warn' ? 'warn' : 'err'}`} role="alert" style={{ marginBottom: 14 }}><b>{error.title}</b>{error.detail}</div>}
+      <p className="lede">Find an anchor, compare prices, then buy or sell from your own wallet. Nothing here uses real money.</p>
+      {error && <div className={`notice page-notice ${error.severity === 'warn' ? 'warn' : 'err'}`} role="alert"><b>{error.title}</b>{error.detail}</div>}
 
-      <section className="card" aria-labelledby="s1">
-        <h2 id="s1"><span className="n">1</span> Discover anchors</h2>
-        <p className="hint">Nordstern-provisioned anchors on testnet, from the aggregator. Network and anchor identity are verified by the SDK.</p>
-        {!anchors ? <span className="muted">Loading…</span> : !anchors.length ? <span className="muted">No anchors registered.</span> : (
+      <Step n={1} title="Choose an anchor" hint="An anchor swaps rupees for an asset on Stellar, and back. This list comes from the NordStern aggregator." done={!!anchor}>
+        {!anchors ? <p className="muted" role="status">Loading anchors…</p> : !anchors.length ? <p className="muted">No anchors to show. Check that the aggregator is running.</p> : (
           <div className="list">
             {anchors.map((a) => (
               <button key={a.id} className="item" aria-pressed={a.id === anchorId} onClick={() => setAnchorId(a.id)}>
-                <div className="grow"><b>{a.name}</b><div className="muted small">{a.homeDomain} · {a.assets.map((x) => x.code).join(', ')} · {a.rails.join(', ')}</div></div>
-                <span className={`badge ${a.available ? 'ok' : 'err'}`}>{a.available ? 'available' : 'down'}</span>
+                <span className="grow"><b>{a.name}</b><span className="muted small">{a.homeDomain}. Offers {a.assets.map((x) => x.code).join(', ')} by {a.rails.join(', ')}.</span></span>
+                <span className={`badge ${a.available ? 'ok' : 'err'}`}>{a.available ? 'Available' : 'Not available'}</span>
               </button>
             ))}
           </div>
         )}
-      </section>
+      </Step>
 
-      <section className={`card ${asset ? '' : 'disabled'}`} aria-labelledby="s2">
-        <h2 id="s2"><span className="n">2</span> Compare quotes</h2>
-        <p className="hint">Indicative prices, ranked by what you receive after fees. The anchor sets the final price in its own flow.</p>
+      <Step n={2} title="Compare prices" hint="Ranked by what you receive after fees. These are estimates, and the anchor sets the final price on its own page." waiting={asset ? undefined : 'Choose an anchor first.'}>
         <div className="row">
-          <div className="seg" role="group" aria-label="Direction">
-            <button aria-pressed={side === 'buy'} onClick={() => { setSide('buy'); setAmount('1000'); setQuotes(undefined); }}>Buy {asset?.code}</button>
-            <button aria-pressed={side === 'sell'} onClick={() => { setSide('sell'); setAmount('10'); setQuotes(undefined); }}>Sell {asset?.code}</button>
+          <div className="seg" role="group" aria-label="Buy or sell">
+            <button aria-pressed={side === 'buy'} onClick={() => pick('buy')}>Buy {asset?.code}</button>
+            <button aria-pressed={side === 'sell'} onClick={() => pick('sell')}>Sell {asset?.code}</button>
           </div>
-          <input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} aria-label={side === 'buy' ? 'Amount in INR' : `Amount in ${asset?.code}`} />
-          <span className="muted small">{side === 'buy' ? 'INR to pay' : `${asset?.code ?? ''} to sell`}</span>
-          <button className="primary" disabled={busy === 'quote'} onClick={compare}>{busy === 'quote' ? 'Comparing…' : 'Compare'}</button>
+          <label>{side === 'buy' ? 'You pay, in INR' : `You sell, in ${asset?.code}`}<input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} /></label>
+          <button className="primary" disabled={busy === 'quote'} onClick={compare}>{busy === 'quote' ? 'Comparing…' : 'Compare prices'}</button>
         </div>
-        {unavailable.length > 0 && <div className="notice warn"><b>Not quoted right now</b>{unavailable.map((u) => `${u.anchorName || u.anchorId}: ${u.reason === 'price_check_pause' ? 'paused for a price check' : 'rate unavailable'}`).join(' · ')}</div>}
-        {quotes && (quotes.length === 0 ? <div className="notice warn">All quotes had already expired — compare again.</div> : (
-          <table style={{ marginTop: 14 }}>
-            <thead><tr><th>#</th><th>Anchor</th><th>{side === 'buy' ? 'You pay' : 'You send'}</th><th>You receive</th><th>Fee</th><th>Limits</th><th>Price check</th><th /></tr></thead>
-            <tbody>
-              {quotes.map((q) => (
-                <tr key={q.id}>
-                  <td>{q.rank}</td><td><b>{q.anchorName || q.anchorId}</b><div className="muted small">~{q.settlementEstimateMinutes} min</div></td>
-                  <td>{q.pay.amount} {q.pay.asset.kind === 'native' ? 'XLM' : q.pay.asset.code}</td>
-                  <td><b>{q.receive.amount} {q.receive.asset.kind === 'native' ? 'XLM' : q.receive.asset.code}</b></td>
-                  <td>{q.fee.amount} {asset?.code}</td>
-                  <td className="small">{q.limits.source === 'unknown' ? <span className="badge warn">unknown</span> : `${q.limits.min ?? '–'} – ${q.limits.max ?? '–'}`}</td>
-                  <td className="small"><PriceCheck quote={q} /></td>
-                  <td><button className={q.anchorId === anchorId ? '' : 'primary'} disabled={q.anchorId === anchorId} onClick={() => setAnchorId(q.anchorId)}>{q.anchorId === anchorId ? 'Selected' : 'Use'}</button></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        {quotes && (quotes.length === 0 ? <div className="notice warn" style={{ marginTop: 16 }}>These prices have expired. Compare again.</div> : (
+          <div className="scroll" tabIndex={0} role="region" aria-label="Prices">
+            <table>
+              <thead><tr><th>Anchor</th><th>{side === 'buy' ? 'You pay' : 'You send'}</th><th>You receive</th><th>Fee</th><th>Limits</th><th>Against the market</th><th><span className="muted">Choice</span></th></tr></thead>
+              <tbody>
+                {quotes.map((q) => (
+                  <tr key={q.id}>
+                    <td><b>{q.anchorName || q.anchorId}</b><div className="muted small">About {q.settlementEstimateMinutes} min</div></td>
+                    <td>{q.pay.amount} {code(q.pay.asset)}</td>
+                    <td><b>{q.receive.amount} {code(q.receive.asset)}</b></td>
+                    <td>{q.fee.amount} {asset?.code}</td>
+                    <td>{q.limits.source === 'unknown' ? <span className="muted">Not published</span> : `${q.limits.min ?? '0'} to ${q.limits.max ?? 'no limit'}`}</td>
+                    <td><PriceCheck quote={q} /></td>
+                    <td>{q.anchorId === anchorId ? <span className="badge">Chosen</span> : <button onClick={() => setAnchorId(q.anchorId)}>Choose</button>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         ))}
-      </section>
+        {unavailable.length > 0 && <div className="notice warn" style={{ marginTop: 16 }}><b>Not quoting right now</b>{unavailable.map((u) => `${u.anchorName || u.anchorId}: ${u.reason === 'price_check_pause' ? 'paused while it checks its price' : 'no rate available'}`).join('. ')}.</div>}
+      </Step>
 
-      <section className={`card ${(wallet || passkey) && anchor ? '' : 'disabled'}`} aria-labelledby="s3">
-        <h2 id="s3"><span className="n">3</span> Authenticate (SEP-10)</h2>
-        <p className="hint">Your wallet signs a challenge the SDK has fully validated. The session token stays inside the SDK and only goes to this anchor.</p>
-        <div className="row">
-          <button className="primary" disabled={busy === 'auth' || !!session} onClick={authenticate}>{busy === 'auth' ? 'Waiting for wallet…' : session ? 'Authenticated ✓' : `Authenticate with ${anchor?.name ?? 'anchor'}`}</button>
-          {session && <span className="muted small">until {session.expiresAt.toLocaleTimeString()}</span>}
+      <Step n={3} title="Connect your wallet and sign in" hint="Your wallet signs a message to prove you own the account. Signing in does not move any money." waiting={anchor ? undefined : 'Choose an anchor first.'} done={!!session}>
+        <div className="stack">
+          {active ? (
+            <p><b>{passkey ? 'Passkey wallet' : wallet?.kind === 'dev' ? 'Throwaway wallet' : 'Freighter'}</b> <span className="mono muted" title={active.address}>{short(active.address)}</span>{session && <span className="muted small">. Signed in to {anchor?.name} until {session.expiresAt.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.</span>}</p>
+          ) : (
+            <div className="row">
+              <button className="primary" disabled={busy === 'wallet'} onClick={() => connect('freighter')}>Connect Freighter</button>
+              {passkeyEnabled() && <><button onClick={() => connectPasskey(true)} disabled={busy === 'wallet'}>Create a passkey wallet</button><button onClick={() => connectPasskey(false)} disabled={busy === 'wallet'}>Use my passkey</button></>}
+              {config.devWallet && <button onClick={() => connect('dev')}>Use a throwaway wallet</button>}
+            </div>
+          )}
+          {wallet?.kind === 'dev' && <div className="notice warn">The throwaway wallet keeps its key in this tab, so you can try the simulator without an extension. Never turn it on in production.</div>}
+          {active && !session && <div className="row"><button className="primary" disabled={busy === 'auth'} onClick={authenticate}>{busy === 'auth' ? 'Waiting for your wallet…' : `Sign in to ${anchor?.name}`}</button></div>}
         </div>
-      </section>
+      </Step>
 
-      <section className={`card ${session && (wallet || passkey) && asset ? '' : 'disabled'}`} aria-labelledby="s4">
-        <h2 id="s4"><span className="n">4</span> Deposit or withdraw</h2>
-        <p className="hint">The anchor&apos;s page handles KYC and payment details. For withdrawals the SDK builds and verifies the payment itself; your wallet only signs.</p>
+      <Step n={4} title="Buy or sell" hint="You give your identity and bank details on the anchor’s page, never here." waiting={session && active && asset ? undefined : 'Sign in first.'}>
         {session && passkey && asset && <PasskeyPanel client={client} session={session} wallet={passkey} asset={asset} />}
         {session && wallet && !passkey && asset && <TransactPanel client={client} session={session} wallet={wallet} asset={asset} onRecordsChanged={refreshRecords} />}
-      </section>
+      </Step>
 
       <RecoveryPanel client={client} session={session} records={records} onChange={refreshRecords} />
     </>
   );
 }
 
-
 /**
- * Advisory badge for the anchor-reported price-oracle context. It is NOT the price you will get (that is "You receive");
- * it says how this anchor's own rate compared with an independent reference, and is clearly labelled when that reference
- * is mainnet data shown for a testnet anchor.
+ * How this anchor's own rate compared with an independent reference, as the anchor reported it. It is NOT the
+ * price you will get (that is "You receive"), and it says so when the reference is mainnet data for a testnet anchor.
  */
 function PriceCheck({ quote }: { quote: Quote }) {
   const { reference, guard } = quote.rate;
-  if (!guard && !reference) return <span className="muted">–</span>;
-  const tone = guard?.status === 'ok' ? 'ok' : guard?.status === 'warn' || guard?.status === 'block' ? 'warn' : '';
-  const label = guard ? guard.status.replace('_', ' ') : 'reference only';
+  if (!guard && !reference) return <span className="muted">Not reported</span>;
   const cross = reference && reference.referenceNetwork !== reference.anchorNetwork;
   return (
-    <span title="Independent market reference reported by the anchor. Context only: it is not the price you will get.">
-      <span className={`badge ${tone}`}>{label}</span>
-      {guard?.deviationBps != null && <span className="muted"> {guard.deviationBps} bps</span>}
-      {reference && <div className="muted small">ref ₹{reference.inrPerUsdc}{cross ? ` (${reference.referenceNetwork} data)` : ''} · {reference.ageSeconds}s old · context only</div>}
-    </span>
+    <>
+      {guard && <span className={`badge ${guard.status === 'ok' ? 'ok' : guard.status === 'warn' || guard.status === 'block' ? 'warn' : ''}`}>{guard.status === 'ok' ? 'In line' : guard.status === 'warn' || guard.status === 'block' ? 'Far from market' : 'Not checked'}</span>}
+      {guard?.deviationBps != null && <span className="muted small"> {(guard.deviationBps / 100).toFixed(2)}% apart</span>}
+      {reference && <div className="muted small">Market ₹{reference.inrPerUsdc}, {reference.ageSeconds}s ago{cross ? `, from ${reference.referenceNetwork}` : ''}</div>}
+    </>
   );
 }

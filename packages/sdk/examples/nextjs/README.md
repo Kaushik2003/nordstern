@@ -1,7 +1,7 @@
 # @nordstern/sdk — Next.js + Freighter example (testnet)
 
-A deliberately small app showing the whole SDK journey: **discover anchors → compare quotes → authenticate (SEP-10) → deposit
-(with on-demand trustline) → withdraw (full approval dialog) → live tracking → payment recovery.**
+A deliberately small app showing the whole SDK journey: **discover anchors → compare prices → sign in (SEP-10) → buy
+(adding a trustline first if the account needs one) → sell (full approval dialog) → tracking → payment recovery.**
 
 > Testnet only (the client never sets `allowMainnet`). **Not yet verified against a real provisioned anchor (B6 pending).**
 
@@ -30,7 +30,7 @@ With the simulator, set `NEXT_PUBLIC_ENABLE_DEV_WALLET=1` to try the flow withou
 | `lib/wallets.ts` | Freighter v6 adapter: converts `{ error }` returns to exceptions; refuses to sign on the wrong network |
 | `lib/payments-store.ts` | **Persist-before-send** via `onBeforeSubmit` (throws ⇒ the SDK sends nothing) |
 | `components/ApprovalDialog.tsx` | Shows *every* summary field in full — payer, destination, amount, asset **and issuer**, memo, fee, network — with **Cancel** as the default focus |
-| `components/TransactPanel.tsx` | Start flow → watch (cancellable) → trustline → pay → typed error handling (`outcome_unknown` ⇒ "do NOT pay again") |
+| `components/TransactPanel.tsx` | `canReceive` check with an **Add trustline** button → start → watch (cancellable) → pay → typed error handling (`outcome_unknown` ⇒ "Do not pay again") |
 | `components/RecoveryPanel.tsx` | `recover()` for records that survive a reload |
 | `lib/describe-error.ts` | Branching on `err.code`, never on message text |
 

@@ -314,7 +314,12 @@ async function poll(): Promise<void> {
   }
 }
 
+let lastPoll = 0;
+
+/** Whether the poller has finished a round recently. Read by the operator console's health panel. */
+export const pollerHealthy = (now = Date.now()) => lastPoll > 0 && now - lastPoll < POLL_MS * 3;
+
 export function startWithdrawalPoller(): void {
   console.log(`[poller] withdrawal poller every ${POLL_MS / 1000}s`);
-  setInterval(poll, POLL_MS);
+  setInterval(() => poll().then(() => { lastPoll = Date.now(); }), POLL_MS);
 }

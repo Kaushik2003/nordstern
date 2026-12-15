@@ -8,6 +8,7 @@ import { releaseDeposit } from './sep24.js';
 import { listDepositReviews, redriveRelease, refundDeposit, RefundError } from './releases.js';
 import crypto from 'crypto';
 import { writeAudit } from './audit.js';
+import { pollerHealthy } from './poller.js';
 import { listOpenReviews, listOpenExcess, resolveReview, resolveExcess, ReviewError, REVIEW_REASONS, type Actor } from './withdrawalQuotes.js';
 import { listUnmatchedInbound } from './treasuryLedger.js';
 import { listPriceAudit, priceAuditSummary } from './priceAudit.js';
@@ -210,7 +211,8 @@ adminRouter.get('/summary', async (_req, res) => {
       health: {
         databaseStatus: dbUp ? 'up' : 'down',
         horizonConnectivity: balances ? 'up' : 'down',
-        workerStatus: 'up', // poller + release reconciler run in-process (see index.ts)
+        // The withdrawal poller has to have finished a round in the last three intervals.
+        workerStatus: pollerHealthy() ? 'up' : 'down',
       }
     });
   } catch (err) {

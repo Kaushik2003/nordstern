@@ -10,6 +10,12 @@
 
 *Built for the **Build Your Bridge** hackathon. Everything new runs on **Stellar testnet**; fiat rails in the demo are simulated and labelled.*
 
+![NordStern home page: the whole system drawn as one town](docs/design/screens/home.png)
+
+| Customer app | Operator console |
+|---|---|
+| ![Customer app sign-in](docs/design/screens/customer-sign-in.png) | ![Operator console sign-in](docs/design/screens/operator-sign-in.png) |
+
 </div>
 
 ---

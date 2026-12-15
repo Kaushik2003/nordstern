@@ -9,6 +9,7 @@
 //   4. caps body size and accepts only POST JSON; unknown origins get 403 (defence in depth only).
 // Ticket: v1.<base64url(JSON{sub,exp,aud:"relayer"})>.<base64url(HMAC-SHA256(secret, payload))>. `mode:"open"` (no ticket) is for
 // local demos only and must be chosen explicitly.
+import { pathToFileURL } from 'node:url';
 import http from 'node:http';
 import crypto from 'node:crypto';
 
@@ -73,7 +74,7 @@ export function createGateway(o) {
   return server;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {   // pathToFileURL, so it also matches on Windows
   const e = process.env;
   const mode = e.GATEWAY_MODE ?? 'ticket';
   const gw = createGateway({ upstream: e.RELAYER_UPSTREAM ?? 'http://127.0.0.1:8787/', mode, secret: e.RELAYER_TICKET_SECRET,

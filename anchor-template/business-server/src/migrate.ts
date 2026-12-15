@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { runner } from 'node-pg-migrate';
 import { DATABASE_URL } from './config.js';
 
@@ -30,7 +30,7 @@ export async function runMigrations(direction: 'up' | 'down' = 'up'): Promise<vo
 }
 
 // Allow `tsx src/migrate.ts [up|down]` as a CLI (used by npm run db:migrate).
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {   // pathToFileURL, so it also matches on Windows
   const dir = (process.argv[2] as 'up' | 'down') ?? 'up';
   runMigrations(dir)
     .then(() => { console.log('[migrate] done'); process.exit(0); })

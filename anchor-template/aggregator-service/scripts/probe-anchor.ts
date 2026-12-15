@@ -9,6 +9,7 @@
  * crypto), and SEP-24 /info. Exit code 1 if any check fails. Read-only apart from requesting a
  * SEP-10 token for a throwaway keypair.
  */
+import { pathToFileURL } from 'node:url';
 import { Keypair, StrKey, TransactionBuilder, WebAuth } from '@stellar/stellar-sdk';
 
 export interface Check { name: string; ok: boolean; detail: string }
@@ -91,7 +92,7 @@ export async function probeAnchor(baseUrl: string, opts: { origin?: string; netw
 }
 
 // CLI
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {   // pathToFileURL, so it also matches on Windows
   const [url, ...rest] = process.argv.slice(2);
   if (!url) { console.error('usage: probe-anchor <anchorBaseUrl> [--origin URL] [--network testnet|mainnet]'); process.exit(2); }
   const arg = (f: string) => { const i = rest.indexOf(f); return i >= 0 ? rest[i + 1] : undefined; };

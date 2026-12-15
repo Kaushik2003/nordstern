@@ -16,6 +16,7 @@
  *
  * Idempotent. Needs DATABASE_URL (+ ALLOW_PRIVATE_ANCHOR_HOSTS=true for dev stacks).
  */
+import { pathToFileURL } from 'node:url';
 import { NETWORK, NETWORK_PASSPHRASES, type Network } from '../src/config.js';
 import { safeFetch } from '../src/security.js';
 
@@ -84,7 +85,7 @@ export async function realDeps(): Promise<Deps> {
   };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {   // pathToFileURL, so it also matches on Windows
   const apply = process.argv.includes('--apply');
   (async () => {
     const findings = await diagnose(await realDeps(), { apply });

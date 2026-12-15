@@ -26,10 +26,12 @@ Apps 1, 3, 4, 5, 6, 7 and 8 are Next.js (App Router) with Tailwind CSS 4. Layout
 
 ## 2. Look and feel: where the styling comes from
 
-- **Fonts:** Clear Sans (display and text), shipped as `public/ClearSans*.woff2` in each app and loaded in `lib/fonts.ts`.
-- **Colours and spacing:** CSS variables in each app's `app/globals.css` (Tailwind 4 `@theme` block). The customer app's tokens are at the top of `anchor-template/anchor-client/app/globals.css` (canvas `#ffffff`, surface `#f2f4f3`, noir `#161520`, brand `#ab9ff2`, brand-strong `#8b7ee0`).
-- **Brand accent is fixed** to the NordStern purple for every anchor. What an anchor *can* change: its name, logo and display name, from environment variables read in `lib/brand.ts` (`ANCHOR_NAME`, `ANCHOR_DISPLAY_NAME`, `ANCHOR_LOGO_URL`, `ANCHOR_ACCENT`, `ASSET_CODE`). The founder's logo is uploaded in the operator console under Settings.
-- **The design system** (reference, not imported by the apps): `packages/design-system` with `tokens/` (`colors.css`, `fonts.css`, `motion.css`, `radius.css`, `spacing.css`), `guidelines/*.card.html` (open in a browser), `ui_kits/` and `readme.md`.
+The visual system is described in [`docs/design/DESIGN.md`](../design/DESIGN.md): the drawings, colours, motion, and what to leave out. Picture sources are in [`docs/design/ART.md`](../design/ART.md); a comparison with established products is in [`docs/design/BENCHMARK.md`](../design/BENCHMARK.md).
+
+- **Fonts:** Archivo for headings, Clear Sans for text, Archivo Extended for amounts.
+- **Colours:** paper `#f2f2f0`, surface `#ebebe8`, lines `#cfcfca` / `#8f8f89`, secondary text `#44443f`, ink and buttons `#000000`, violet `#5b419c` / `#42217a`. Each app keeps them in its `app/globals.css` (Tailwind 4 `@theme`); the home page keeps its own in `apps/landing/live/`, and the other marketing pages in `apps/landing/app/pages.css`.
+- **Shared drawing code:** `packages/design-system/mark/` (an initial on a block, shown until an anchor uploads a logo) and `packages/design-system/iso/` (bank, network, phone and coins, drawn with the landing map's own code; also the sign-in pictures). Edit there, then run `node packages/design-system/sync.mjs`; `--check` reports any copy that has drifted.
+- **What an anchor can change:** its name, logo and display name, from environment variables read in `lib/brand.ts` (`ANCHOR_NAME`, `ANCHOR_DISPLAY_NAME`, `ANCHOR_LOGO_URL`, `ASSET_CODE`).
 - **Shared UI primitives**, per app (there is no shared package yet; the apps each carry their own copy):
   - Operator console: `components/ui/` (`badge`, `button`, `card`, `input`, `label`, `skeleton`, `stat`, `table`).
   - Customer app: `components/ui.tsx`, `motion.tsx`, `avatar.tsx`, `brand-mark.tsx`, `ecosystem.tsx`.
@@ -200,7 +202,7 @@ A single page, `app/page.tsx` rendering `components/Demo.tsx`. Start it with `de
 Styling is a single `app/globals.css` (dark theme). This app is an example for developers, so keep it small and readable.
 
 ### 4.7 Marketing site (`apps/landing`)
-`npm run dev`. Pages (each `app/<name>/page.tsx`): home `/`, `about`, `anchor-platform`, `architecture`, `blog`, `careers`, `changelog`, `contact`, `cookies`, `customers`, `download`, `faq`, `guides`, `identity`, `integrations`, `pricing`, `privacy`, `roadmap`, `security`, `status`, `terms`. Home sections are in `components/sections/` (`hero`, `audiences`, `outcomes`, `primitives-bento`, `trust`, `faq`, `final-cta`, `footer`, `navbar`, `mega-menu`, `mobile-app`, and others); shared marketing blocks in `components/marketing/`; mockups in `components/mockups/`. **Everything on it is synthetic.** It does **not** describe a deployment of this platform (nordstern.live is only this marketing site). Its `AGENTS.md` warns that the installed Next.js has breaking changes: read the guide in `node_modules/next/dist/docs/` before changing framework-level code.
+`npm run dev`. The home page (`public/nordstern.html`, served at `/`) is generated: edit `live/` and run `node live/build.mjs` (see [`docs/design/DESIGN.md`](../design/DESIGN.md)). The other pages are `app/<name>/page.tsx`, built from `components/page.tsx` (`Page`, `Section`, `Rows`, `Links`, `Prose`, `Close`) and styled by `app/pages.css` and `public/site/site.css`. `drawing=` picks the moving isometric drawing (a close-up of one scene: `bank`, `server`, `wallet`, or the whole `map`, from `public/site/iso/`, written by `packages/design-system/sync.mjs`); `shot=` shows a real screen of the app instead. The copy describes the testnet pilot as it is; keep it that way.
 
 ### 4.8 Docs site (`apps/docs`)
 `npm run dev`. Routes come from `app/(docs)/[[...slug]]` (one catch-all), and content from `apps/docs/content/docs/*.mdx`. Redesign the layout in `app/(docs)/layout.tsx` and `app/layout.tsx`.

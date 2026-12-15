@@ -105,3 +105,16 @@
 - **Funds sent but not settled:** operator review with explicit "may not be recoverable, no refund promised" wording; Gaian has no refund API and none was observed.
 - **Webhooks:** optional. Polling/reconciliation complete every lifecycle; real-order webhook deliveries were not observed in the sandbox.
 - **Open:** G4-G7 (customer app, SDK, console, docs/CI hardening); production KYC and platform terms with Gaian; the sandbox's real-order webhooks.
+
+## DL-016 — Visual system: original landing artwork, two-half transfer mark, branded QR codes
+- **Decision:** Product screens use the two-half note (bank green, Stellar violet; a half inked only when that leg is confirmed). The seal and the new live prints are shared code in `packages/design-system/` and copied into each app by `sync.mjs`, because the apps build in separate Docker contexts. `sync.mjs --check` fails when a copy drifts.
+- **Landing site:** keeps the team's original dotted artwork, guided phone tour and isometric map. `apps/landing/live/` adds motion, a corrected map and the test record on top of the untouched original (`docs/design/DESIGN.md`).
+- **Pictures:** the team's own artwork on the landing site; CC0 museum prints on the sign-in screens, with sources in `docs/design/ART.md`.
+- **QR codes:** drawn in the two inks from the same `qrcode` matrix; every code is decoded with jsQR before release. The test UPI page now tells people not to send real money, because the sandbox VPA is a real-format address.
+- **Status words:** `on_hold` now shows customers "In review" instead of "Processing". The console's worker health comes from the withdrawal poller's last finished round, not a hard-coded value.
+- **Open:** customer notifications on completion, an API request log and webhook delivery log for operators, and a public status page are not built.
+
+## DL-017 — Two-half transfer mark removed (replaces that part of DL-016)
+- **Decision:** The two-box mark is gone from every app, hosted page and list. Nobody could tell what it meant. Transfers state each side in words; an anchor without a logo shows its initial (`packages/design-system/mark/`, copied by `packages/design-system/sync.mjs`).
+- **In its place:** drawings made with the landing map's isometric code (`packages/design-system/iso/`), always beside words that say the same thing.
+- **Launch screen:** the anchor's logo or initial sits in an engraved certificate adapted from ThreeUI (MIT; `platform/shared-ui/THIRD_PARTY_NOTICES.md`).

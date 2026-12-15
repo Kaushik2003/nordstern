@@ -10,19 +10,14 @@
   },
   "dependencies": {
     "@creit.tech/stellar-wallets-kit": "^2.5.0",
-    "@hookform/resolvers": "^5.4.0",
-    "@stellar/freighter-api": "^6.0.1",
     "clsx": "^2.1.1",
-    "framer-motion": "^12.42.2",
     "lucide-react": "^1.23.0",
     "next": "^15.3.3",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "react-hook-form": "^7.80.0",
     "smart-account-kit": "^0.11.1",
     "stellar-sdk-13": "npm:@stellar/stellar-sdk@^13.3.0",
-    "tailwind-merge": "^3.6.0",
-    "zod": "^4.4.3"
+    "tailwind-merge": "^3.6.0"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4",

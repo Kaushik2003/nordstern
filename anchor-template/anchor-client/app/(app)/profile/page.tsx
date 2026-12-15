@@ -2,15 +2,15 @@
 
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Wallet, Trash2, LogOut, Check, X, Pencil, ShieldCheck, Link2, ArrowRight, ChevronDown, CheckCircle2, Clock } from 'lucide-react';
+import Link from 'next/link';
 import { customer as api, ApiError, type Wallet as W } from '@/lib/customer';
 import { connect } from '@/lib/wallet';
 import { ensureWalletLinked } from '@/lib/link-wallet';
 import { useCustomer } from '@/components/customer-context';
 import { useBrand } from '@/components/brand-context';
-import { Panel, Button, Input, Spinner, Badge, reveal } from '@/components/ui';
-import { Avatar, AvatarPicker, avatarEmoji } from '@/components/avatar';
-import { DiditMark, NordSternMark } from '@/components/ecosystem';
+import { Badge, Button, EmptyState, Field, Input, Notice, Skeleton, buttonClass } from '@/components/ui';
+import { CopyButton } from '@/components/receipt';
+import { Avatar, AvatarPicker, avatarKey, type AvatarKey } from '@/components/avatar';
 
 const mask = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 
@@ -27,8 +27,16 @@ export default function ProfilePage() {
   const brand = useBrand();
   const router = useRouter();
 
+  const [section, setSection] = useState(0);
+  useEffect(() => {
+    const select = () => setSection(location.hash.endsWith('#wallets') ? 2 : location.hash.endsWith('#identity') ? 1 : location.hash.endsWith('#security') ? 3 : 0);
+    select();
+    window.addEventListener('hashchange',select);
+    return () => window.removeEventListener('hashchange',select);
+  }, []);
   const [wallets, setWallets] = useState<W[] | null>(null);
-  const [editingName, setEditingName] = useState(false);
+  const [saved, setSaved] = useState<'idle' | 'saving' | 'saved' | 'failed'>('idle');
+  const [removing, setRemoving] = useState<string | null>(null);
   const [name, setName] = useState(customer?.fullName ?? '');
   const [pickingAvatar, setPickingAvatar] = useState(false);
   const [linking, setLinking] = useState(false);
@@ -36,22 +44,21 @@ export default function ProfilePage() {
 
   const country = (customer?.preferences?.country as string | undefined) ?? '';
 
-  useEffect(() => { api.wallets().then(setWallets).catch(() => setWallets([])); }, []);
+  const [walletError, setWalletError] = useState(false);
+  async function loadWallets() {
+    setWalletError(false);
+    try { setWallets(await api.wallets()); }
+    catch { setWalletError(true); }
+  }
+  useEffect(() => { void loadWallets(); }, []);
   useEffect(() => { setName(customer?.fullName ?? ''); }, [customer?.fullName]);
 
-  async function saveName() {
-    await api.updateProfile({ fullName: name.trim() }).catch(() => {});
-    await refresh(); setEditingName(false);
+  async function save(patch: Parameters<typeof api.updateProfile>[0]) {
+    setSaved('saving');
+    try { await api.updateProfile(patch); await refresh(); setSaved('saved'); }
+    catch { setSaved('failed'); }
   }
-  async function pickAvatar(emoji: string) {
-    setPickingAvatar(false);
-    await api.updateProfile({ preferences: { avatar: emoji } }).catch(() => {});
-    await refresh();
-  }
-  async function saveCountry(value: string) {
-    await api.updateProfile({ preferences: { country: value } }).catch(() => {});
-    await refresh();
-  }
+  async function pickAvatar(key: AvatarKey) { setPickingAvatar(false); await save({ preferences: { avatar: key } }); }
 
   // Prove-then-link: connect a wallet, sign a server-issued challenge, verify. This is the
   // only way to attach a wallet — you can link only a wallet you can actually sign with.
@@ -63,215 +70,111 @@ export default function ProfilePage() {
       setWallets(await api.wallets());
     } catch (e) {
       const msg = e instanceof ApiError ? e.message
-        : e instanceof Error && /cancel|denied|reject/i.test(e.message) ? 'Verification cancelled'
-        : 'Could not verify wallet ownership';
+        : e instanceof Error && /cancel|denied|reject/i.test(e.message) ? 'You cancelled the request in your wallet. Nothing was linked.'
+        : 'We could not confirm that you own this wallet. Nothing was linked.';
       setErr(msg);
     } finally { setLinking(false); }
   }
   async function removeWallet(id: string) {
-    if (!confirm('Unlink this wallet?')) return;
-    await api.removeWallet(id).catch(() => {});
-    setWallets(await api.wallets());
+    setErr(''); setRemoving(null);
+    try { await api.removeWallet(id); await loadWallets(); }
+    catch { setErr('We could not unlink this wallet. Try again.'); }
   }
   async function doSignOut() { await signOut(); router.replace('/login'); }
 
   const kyc = customer?.kycStatus ?? 'unverified';
 
-  return (
-    <div className="space-y-5">
-      <h1 style={reveal(0.02)} className="text-[19px] font-semibold tracking-tight text-ink">Profile</h1>
+  const go = (i: number) => { setSection(i); history.replaceState(null, '', `#${['details', 'identity', 'wallets', 'security'][i]}`); };
 
-      <div className="grid items-start gap-5 lg:grid-cols-2">
-        {/* ---- Left column ---- */}
-        <div className="space-y-5">
-          {/* Account hero — light-purple gradient header */}
-          <div style={reveal(0.06)} className="overflow-hidden rounded-mock border border-brand-100 bg-gradient-to-br from-brand-50 to-brand-100 p-6 sm:p-7">
+  return (
+    <div>
+      <div className="page-head"><h1>Profile</h1></div>
+      <div className="settings-grid">
+        <nav aria-label="Profile sections">
+          {['Your details', 'Identity', 'Linked wallets', 'Security'].map((label, i) =>
+            <button key={label} aria-current={section === i ? 'true' : undefined} onClick={() => go(i)}>{label}</button>)}
+        </nav>
+
+        {section === 0 && <section>
+          <h2>Your details</h2>
+          <div className="mt-5 flex items-center gap-4">
+            {customer && <Avatar customer={customer} size="lg" />}
+            <div className="min-w-0">
+              <p className="truncate font-semibold">{customer?.fullName || 'Your account'}</p>
+              <p className="truncate text-[15px] text-muted">{customer?.email}</p>
+            </div>
+            <Button variant="outline" size="sm" className="ml-auto" aria-expanded={pickingAvatar} onClick={() => setPickingAvatar(v => !v)}>Change picture</Button>
+          </div>
+          {pickingAvatar && customer && <div className="mt-4"><AvatarPicker value={avatarKey(customer)} onPick={pickAvatar} /></div>}
+
+          <form className="mt-8 space-y-5" onSubmit={(e) => { e.preventDefault(); void save({ fullName: name.trim() }); }}>
+            <Field label="Full name"><Input name="name" autoComplete="name" value={name} onChange={(e) => { setName(e.target.value); setSaved('idle'); }} /></Field>
+            <Field label="Country">
+              <select className="field" value={country} onChange={(e) => save({ preferences: { country: e.target.value } })}>
+                <option value="">Select your country</option>
+                {country && !COUNTRIES.includes(country) && <option value={country}>{country}</option>}
+                {COUNTRIES.map((c) => <option key={c} value={c}>{c}</option>)}
+              </select>
+            </Field>
             <div className="flex items-center gap-4">
-              <button onClick={() => setPickingAvatar((v) => !v)} className="group relative" aria-label="Change avatar">
-                {customer && <Avatar customer={customer} size="lg" className="shadow-sm ring-1 ring-black/[0.04]" />}
-                <span className="absolute -bottom-1 -right-1 grid size-6 place-items-center rounded-full border border-line bg-canvas text-muted shadow-sm transition-colors group-hover:text-ink">
-                  <Pencil className="size-3" />
-                </span>
-              </button>
-              <div className="min-w-0">
-                <p className="text-xl font-semibold text-ink">{customer?.fullName || 'Your account'}</p>
-                <p className="truncate text-sm text-muted">{customer?.email}</p>
-              </div>
+              <Button type="submit" busy={saved === 'saving'} disabled={!name.trim() || name.trim() === (customer?.fullName ?? '')}>Save name</Button>
+              <p role="status" className={`text-sm ${saved === 'failed' ? 'text-danger' : 'text-muted'}`}>{saved === 'saved' ? 'Saved' : saved === 'failed' ? 'We could not save that. Try again.' : ''}</p>
             </div>
+          </form>
+        </section>}
 
-            {pickingAvatar && customer && (
-              <div className="mt-4 rounded-xl border border-white/60 bg-white/70 p-3">
-                <p className="mb-2 text-xs text-muted">Pick your avatar</p>
-                <AvatarPicker value={avatarEmoji(customer)} onPick={pickAvatar} />
-              </div>
-            )}
+        {section === 1 && <IdentitySection status={kyc} name={brand.name} />}
 
-            <div className="mt-6 space-y-4">
-              <div>
-                <p className="text-[11.5px] font-medium text-brand-800/70">Full name</p>
-                {editingName ? (
-                  <div className="mt-1 flex items-center gap-2">
-                    <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Your name" className="h-11 border-white/60 bg-white/80" />
-                    <Button size="sm" onClick={saveName}><Check className="h-4 w-4" /></Button>
-                    <Button size="sm" variant="ghost" onClick={() => setEditingName(false)}><X className="h-4 w-4" /></Button>
-                  </div>
-                ) : (
-                  <div className="mt-1 flex items-center justify-between rounded-xl border border-white/60 bg-white/70 px-4 py-3">
-                    <span className="text-[15px] font-medium text-ink">{customer?.fullName || 'Add your name'}</span>
-                    <button onClick={() => setEditingName(true)} className="text-muted transition-colors hover:text-ink" aria-label="Edit name"><Pencil className="size-4" /></button>
-                  </div>
-                )}
-              </div>
-
-              <div>
-                <p className="text-[11.5px] font-medium text-brand-800/70">Country</p>
-                <div className="relative mt-1">
-                  <select
-                    value={country}
-                    onChange={(e) => saveCountry(e.target.value)}
-                    className="w-full appearance-none rounded-xl border border-white/60 bg-white/70 px-4 py-3 text-[15px] font-medium text-ink outline-none transition-colors duration-200 focus:border-brand-300 focus:bg-white"
-                  >
-                    <option value="">Select your country</option>
-                    {country && !COUNTRIES.includes(country) && <option value={country}>{country}</option>}
-                    {COUNTRIES.map((c) => <option key={c} value={c}>{c}</option>)}
-                  </select>
-                  <ChevronDown className="pointer-events-none absolute right-4 top-1/2 size-4 -translate-y-1/2 text-subtle" />
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Identity verification — status-aware */}
-          <IdentityCard status={kyc} onAction={() => router.push('/verify')} />
-        </div>
-
-        {/* ---- Right column ---- */}
-        <div className="space-y-5">
-          {/* Infrastructure */}
-          <Panel style={reveal(0.14)} className="p-0">
-            <div className="border-b border-black/[0.05] px-6 py-5">
-              <p className="text-[15px] font-semibold text-ink">Infrastructure</p>
-              <p className="text-[12px] text-subtle">How this service is built, for your transparency.</p>
-            </div>
-            <div className="divide-y divide-black/[0.05]">
-              <InfraRow label="Service" sub="The app you’re using"><span className="text-ink">{brand.name}</span></InfraRow>
-              <InfraRow label="Provisioned by" sub="Financial infrastructure"><NordSternMark className="text-[13.5px]" /></InfraRow>
-              <InfraRow label="Identity provider" sub="Verifies you once, reused across services"><DiditMark className="text-[13.5px]" /></InfraRow>
-              <InfraRow label="Environment" sub="Current network"><Badge tone={brand.network === 'mainnet' ? 'success' : 'info'}>{brand.network === 'mainnet' ? 'Mainnet' : 'Testnet'}</Badge></InfraRow>
-            </div>
-          </Panel>
-
-          {/* Linked wallets — proven ownership only */}
-          <div style={reveal(0.18)} className="space-y-3">
-            <div className="flex items-center gap-2 px-1">
-              <Wallet className="size-[18px] text-brand-700" />
-              <h2 className="text-lg font-semibold text-ink">Linked wallets</h2>
-            </div>
-            <Panel className="p-5">
-              <p className="text-sm leading-relaxed text-muted">
-                Your account is your email. Link a wallet by proving you control it — you&apos;ll be asked to
-                sign a quick verification request. Only wallets you can sign with can be linked.
-              </p>
-              {wallets === null ? <Skeletons /> : wallets.length === 0 ? (
-                <p className="mt-5 text-sm text-subtle">No wallets linked yet.</p>
-              ) : (
-                <div className="mt-5 space-y-2">
-                  {wallets.map((w) => (
-                    <div key={w.id} className="flex items-center justify-between rounded-xl border border-black/[0.06] px-3 py-2.5">
-                      <div>
-                        <p className="text-sm font-medium text-ink">{w.label || 'Wallet'}</p>
-                        <p className="font-mono text-xs text-subtle">{mask(w.address)}</p>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <Badge tone="success"><ShieldCheck className="mr-1 inline h-3 w-3" />Verified</Badge>
-                        <button onClick={() => removeWallet(w.id)} className="text-muted transition-colors hover:text-[var(--color-danger)]"><Trash2 className="h-4 w-4" /></button>
-                      </div>
+        {section === 2 && <section>
+          <h2>Linked wallets</h2>
+          <p className="mt-2 text-[15px] leading-relaxed text-muted">Your account is your email address. Linking a wallet shows its balance and transfers here. You prove it is yours by signing a request, which moves no money.</p>
+          <div className="mt-5">
+            {walletError ? <Notice tone="danger">We could not load your wallets. <button className="link !text-danger" onClick={loadWallets}>Try again</button></Notice>
+              : wallets === null ? <Skeleton className="h-16 w-full" />
+              : !wallets.length ? <EmptyState className="!py-5" title="No wallets linked" desc="Link one to see your balance on Home." />
+              : <ul className="rows border-y border-line">
+                {wallets.map((w) => (
+                  <li key={w.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 py-4">
+                    <div>
+                      <p className="flex items-center gap-2 font-semibold">{w.label || 'Wallet'} <Badge tone="success">Verified</Badge></p>
+                      <p className="mt-1 font-mono text-sm text-muted">{mask(w.address)}<CopyButton value={w.address} label="Copy address" /></p>
                     </div>
-                  ))}
-                </div>
-              )}
-              <div className="mt-5 border-t border-black/[0.05] pt-5">
-                <button onClick={linkWallet} disabled={linking}
-                  className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-line bg-canvas text-sm font-medium text-ink transition-colors hover:bg-surface disabled:opacity-60">
-                  {linking ? <><Spinner className="h-4 w-4" /> Waiting for signature…</> : <><Link2 className="size-4" /> Connect &amp; verify a wallet</>}
-                </button>
-                {err && <p className="mt-2 text-sm text-[var(--color-danger)]">{err}</p>}
-              </div>
-            </Panel>
+                    {removing === w.id
+                      ? <div className="flex gap-2"><Button size="sm" variant="danger" onClick={() => removeWallet(w.id)}>Unlink wallet</Button><Button size="sm" variant="ghost" onClick={() => setRemoving(null)}>Keep it</Button></div>
+                      : <Button size="sm" variant="outline" onClick={() => setRemoving(w.id)}>Unlink</Button>}
+                  </li>
+                ))}
+              </ul>}
           </div>
+          {err && <Notice tone="danger" className="mt-4">{err}</Notice>}
+          <Button className="mt-5" busy={linking} onClick={linkWallet}>{linking ? 'Waiting for your wallet' : 'Link a wallet'}</Button>
+        </section>}
 
-          {/* Sign out */}
-          <Panel style={reveal(0.22)} className="p-2">
-            <button onClick={doSignOut}
-              className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl text-sm font-medium text-muted transition-colors hover:bg-surface hover:text-[var(--color-down)]">
-              <LogOut className="size-4" /> Sign out
-            </button>
-          </Panel>
-        </div>
+        {section === 3 && <section>
+          <h2>Security</h2>
+          <p className="mt-2 text-[15px] leading-relaxed text-muted">You sign in with a code sent to <b className="font-semibold text-ink">{customer?.email}</b>. Sign out on shared devices, and never share a sign-in code, secret key or recovery phrase.</p>
+          <Button variant="outline" className="mt-6" onClick={doSignOut}>Sign out</Button>
+        </section>}
       </div>
     </div>
   );
 }
 
-// Status-aware identity card matching the nord-v2 amber treatment for the unverified state,
-// with success / warning / danger variants for the other KYC statuses.
-function IdentityCard({ status, onAction }: { status: string; onAction: () => void }) {
-  const approved = status === 'approved';
-  const pending = status === 'pending';
-  const declined = status === 'declined';
+const IDENTITY: Record<string, { label: string; tone: 'success' | 'warning' | 'danger'; body: string; cta?: string }> = {
+  approved: { label: 'Verified', tone: 'success', body: 'You can buy and sell here while your verification is valid.' },
+  pending: { label: 'In review', tone: 'warning', body: 'Your check is being reviewed. You do not need to do anything.', cta: 'Check status' },
+  declined: { label: 'Needs attention', tone: 'danger', body: 'Your last check did not pass. You can try again with a valid, readable ID.', cta: 'Try again' },
+  unverified: { label: 'Not verified', tone: 'warning', body: 'Complete an identity check to buy and sell.', cta: 'Start the check' },
+};
 
-  const shell = approved
-    ? 'rounded-mock border border-black/[0.05] bg-canvas'
-    : declined
-      ? 'rounded-mock border border-[var(--color-danger)]/25 bg-canvas'
-      : 'rounded-mock border border-[#f0e6c8] bg-[#fdfaf0]';
-
+function IdentitySection({ status, name }: { status: string; name: string }) {
+  const s = IDENTITY[status] ?? IDENTITY.unverified;
   return (
-    <div style={reveal(0.1)} className={`${shell} p-6 sm:p-7`}>
-      <div className="flex gap-4">
-        <span className={`grid size-11 shrink-0 place-items-center rounded-2xl shadow-sm ${approved ? 'bg-[var(--color-success-bg)] text-[var(--color-success)]' : 'bg-white text-brand-700'}`}>
-          {approved ? <CheckCircle2 className="size-5" /> : pending ? <Clock className="size-5" /> : <ShieldCheck className="size-5" />}
-        </span>
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h2 className="text-lg font-semibold text-ink">{approved ? 'Verified for the NordStern Network' : 'Identity Verification'}</h2>
-            {approved
-              ? <span className="rounded-full bg-[var(--color-success-bg)] px-2.5 py-0.5 text-xs font-semibold text-[var(--color-success)]">✓ Verified</span>
-              : <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${declined ? 'bg-[var(--color-danger-bg)] text-[var(--color-danger)]' : 'bg-[#fef3c7] text-[#b45309]'}`}>{pending ? 'In review' : declined ? 'Action needed' : 'Required'}</span>}
-          </div>
-          <p className="mt-2 text-sm leading-relaxed text-muted">
-            {approved
-              ? 'You can buy and sell here, and across other participating services provisioned through NordStern, without verifying again.'
-              : pending
-                ? 'Handled securely by DIDIT. We’ll let you know the moment your verification clears.'
-                : 'Handled securely by DIDIT. A one-time check that lets you buy and sell here and across participating NordStern-powered services.'}
-          </p>
-          <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-subtle">
-            <span>Identity by</span><DiditMark className="text-xs" />
-            <span className="px-1">·</span>
-            <span>Network by</span><NordSternMark className="text-xs" />
-          </div>
-          {!approved && (
-            <button onClick={onAction} className="mt-5 inline-flex h-11 items-center gap-2 rounded-full bg-ink px-6 text-sm font-medium text-white transition-colors hover:bg-ink/90 active:scale-[0.98]">
-              {declined ? 'Try again' : pending ? 'Check status' : 'Start verification'} <ArrowRight className="size-4" />
-            </button>
-          )}
-        </div>
-      </div>
-    </div>
+    <section>
+      <div className="flex flex-wrap items-center gap-3"><h2>Identity</h2><Badge tone={s.tone}>{s.label}</Badge></div>
+      <p className="mt-3 text-[15px] leading-relaxed">{s.body}</p>
+      <p className="mt-2 text-[15px] leading-relaxed text-muted">{name} uses DIDIT to check your ID. The result is shown here.</p>
+      {s.cta && <Link href="/verify" className={buttonClass('primary', 'md', 'mt-6')}>{s.cta}</Link>}
+    </section>
   );
 }
-
-function InfraRow({ label, sub, children }: { label: string; sub: string; children: React.ReactNode }) {
-  return (
-    <div className="flex items-center gap-4 px-6 py-4">
-      <div className="min-w-0">
-        <p className="text-[13.5px] font-medium text-ink">{label}</p>
-        <p className="text-[11.5px] text-subtle">{sub}</p>
-      </div>
-      <div className="ml-auto text-[13.5px] font-medium">{children}</div>
-    </div>
-  );
-}
-
-function Skeletons() { return <div className="mt-5 space-y-2"><div className="h-12 animate-pulse rounded-xl bg-surface-2" /><div className="h-12 animate-pulse rounded-xl bg-surface-2" /></div>; }

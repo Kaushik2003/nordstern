@@ -1,74 +1,52 @@
 'use client';
 
-// Cute, friendly profile avatars. Every customer gets a delightful default assigned
-// deterministically from their identity (so it's stable across sessions and devices), and can
-// pick a different one in their profile. No letter monograms, no external image services —
-// just emoji on a soft tint, fully self-contained.
+// Profile pictures: eight classical busts in the same dots as the statue on the landing page.
+// The files come from packages/design-system/avatars (see docs/design/ART.md).
 
 import { cn } from '@/lib/cn';
 
-// Curated "cute" set — animals + a few friendly faces. Order is stable: the stored value is the
-// emoji itself, so reordering this list never remaps anyone's choice.
-export const AVATARS = ['🦊', '🐼', '🐧', '🦁', '🐨', '🐸', '🦉', '🐙', '🦄', '🐳', '🦋', '🐷', '🐤', '🐻', '🐰', '🐝'] as const;
+/** The stored value is the key, so this list can be reordered without changing anyone's picture. */
+export const AVATARS = {
+  curls: 'Young man with curls', helen: 'Woman with tied hair', elder: 'Bearded philosopher', braid: 'Woman with a braided crown',
+  athena: 'Goddess in a helmet', laurel: 'Youth with a laurel wreath', veil: 'Veiled woman', senator: 'Roman statesman',
+} as const;
+export type AvatarKey = keyof typeof AVATARS;
+const KEYS = Object.keys(AVATARS) as AvatarKey[];
 
-// Soft background tints (light/dark friendly). Paired to the seed, independent of the emoji, so
-// changing the emoji keeps a person's colour stable and recognisable.
-const TINTS = [
-  '#EDE9FE', '#DBEAFE', '#DCFCE7', '#FEF3C7', '#FCE7F3', '#E0E7FF',
-  '#CCFBF1', '#FEE2E2', '#F3E8FF', '#FFEDD5',
-] as const;
-
-// Small, stable string hash (FNV-ish) → non-negative int.
+// Small, stable string hash (FNV-1a), so a customer keeps the same default on every device.
 function hash(str: string): number {
   let h = 2166136261;
   for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); }
-  return Math.abs(h);
+  return h >>> 0;
 }
 
 type AvatarCustomer = { id?: string; email?: string | null; preferences?: Record<string, unknown> | null };
 
-// The emoji a customer should show: their explicit pick, else a stable default from their seed.
-export function avatarEmoji(customer: AvatarCustomer): string {
+/** The picture they chose, or a default from their id. Emoji saved by older versions fall back to the default. */
+export function avatarKey(customer: AvatarCustomer): AvatarKey {
   const picked = customer.preferences?.avatar;
-  if (typeof picked === 'string' && (AVATARS as readonly string[]).includes(picked)) return picked;
-  const seed = customer.id || customer.email || 'guest';
-  return AVATARS[hash(seed) % AVATARS.length];
+  if (typeof picked === 'string' && Object.hasOwn(AVATARS, picked)) return picked as AvatarKey;
+  return KEYS[hash(customer.id || customer.email || 'guest') % KEYS.length];
 }
 
-function tintFor(customer: AvatarCustomer): string {
-  const seed = customer.id || customer.email || 'guest';
-  return TINTS[hash(`tint:${seed}`) % TINTS.length];
+// `s` is 64 dots across, `l` is 128. Each is shown at half that, so a dot is one pixel on a sharp screen.
+const Bust = ({ name, large, className }: { name: AvatarKey; large?: boolean; className?: string }) => (
+  // eslint-disable-next-line @next/next/no-img-element
+  <img src={`/art/avatars/${name}-${large ? 'l' : 's'}.png`} alt="" width={large ? 64 : 32} height={large ? 64 : 32} draggable={false} className={cn('block shrink-0 select-none rounded-full bg-paper', className)} />
+);
+
+export function Avatar({ customer, size = 'sm', className }: { customer: AvatarCustomer; size?: 'sm' | 'lg'; className?: string }) {
+  return <Bust name={avatarKey(customer)} large={size === 'lg'} className={cn(size === 'lg' ? 'size-16' : 'size-8', 'ring-1 ring-line-strong', className)} />;
 }
 
-const SIZES = { sm: 'h-8 w-8 text-base', md: 'h-9 w-9 text-lg', lg: 'h-14 w-14 text-2xl', xl: 'h-20 w-20 text-4xl' } as const;
-
-export function Avatar({ customer, size = 'md', className }: { customer: AvatarCustomer; size?: keyof typeof SIZES; className?: string }) {
+/** Grid of every portrait. The chosen one has the ring. */
+export function AvatarPicker({ value, onPick }: { value: AvatarKey; onPick: (key: AvatarKey) => void }) {
   return (
-    <span
-      aria-hidden
-      className={cn('grid shrink-0 place-items-center rounded-full leading-none select-none', SIZES[size], className)}
-      style={{ backgroundColor: tintFor(customer) }}
-    >
-      {avatarEmoji(customer)}
-    </span>
-  );
-}
-
-// Grid picker for the profile. Highlights the current selection.
-export function AvatarPicker({ value, onPick }: { value: string; onPick: (emoji: string) => void }) {
-  return (
-    <div className="grid grid-cols-8 gap-2">
-      {AVATARS.map((e) => (
-        <button
-          key={e}
-          type="button"
-          onClick={() => onPick(e)}
-          className={cn(
-            'grid aspect-square place-items-center rounded-xl border text-xl transition',
-            value === e ? 'border-brand bg-brand/10 ring-2 ring-brand/30' : 'border-line hover:border-brand/50 hover:bg-surface',
-          )}
-        >
-          {e}
+    <div role="group" aria-label="Profile picture" className="grid w-fit grid-cols-4 gap-3 sm:grid-cols-8">
+      {KEYS.map((key) => (
+        <button key={key} type="button" onClick={() => onPick(key)} aria-label={AVATARS[key]} aria-pressed={value === key}
+          className={cn('rounded-full transition-[box-shadow,transform] duration-200 active:scale-95', value === key ? 'ring-2 ring-brand-700 ring-offset-2 ring-offset-paper' : 'ring-1 ring-line-strong hover:ring-ink')}>
+          <Bust name={key} large className="size-16" />
         </button>
       ))}
     </div>

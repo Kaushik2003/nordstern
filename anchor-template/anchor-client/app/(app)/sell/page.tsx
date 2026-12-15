@@ -3,27 +3,18 @@
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { ArrowUpFromLine, ShieldCheck, Wallet, ArrowRight, Loader2, CheckCircle2, AlertCircle, Info, Landmark } from 'lucide-react';
+import { ArrowLeft, ArrowRight } from 'lucide-react';
 import { useBrand } from '@/components/brand-context';
 import { useCustomer } from '@/components/customer-context';
-import { Panel, PanelHead, Button, Spinner, Badge, reveal } from '@/components/ui';
-import { FadeUp } from '@/components/motion';
+import { Button, Notice } from '@/components/ui';
+import { Receipt, Row, Rows, Technical, TransferRows, TransferStatus } from '@/components/receipt';
+import { TransferEditor, TransferSteps } from '@/components/transfer-editor';
 import { getQuote, startSell, myTransaction, confirmWithdrawal, sendWithdrawal, type CustomerTx, type LockedWithdrawal } from '@/lib/anchor';
 import { ensureWalletLinked } from '@/lib/link-wallet';
 import { settler, type SettlementSession } from '@/lib/settlement';
 import { inr } from '@/lib/format';
-import { DiditMark } from '@/components/ecosystem';
 
 type Step = 'amount' | 'confirm' | 'send' | 'processing' | 'done' | 'error';
-
-const PHASE_LABEL: Record<string, string> = {
-  awaiting_payment: 'Waiting for your transfer',
-  processing: 'Processing your payout',
-  completing: 'Sending to your bank',
-  completed: 'Cash sent',
-  failed: 'Couldn’t complete',
-  refunded: 'Returned',
-};
 
 export default function SellPage() {
   const brand = useBrand();
@@ -31,7 +22,8 @@ export default function SellPage() {
   const router = useRouter();
   const [step, setStep] = useState<Step>('amount');
   const [amount, setAmount] = useState('');
-  const [quote, setQuote] = useState<{ inrAmount: string; inrPerUnit: string } | null>(null);
+  const [quoteFailed, setQuoteFailed] = useState(false);
+  const [quote, setQuote] = useState<{ inrAmount: string; inrPerUnit: string; source: string } | null>(null);
   const [limits, setLimits] = useState<{ min: number | null; max: number | null }>({ min: null, max: null });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -51,11 +43,14 @@ export default function SellPage() {
 
   useEffect(() => {
     const n = Number(amount);
-    if (!n || n <= 0) { setQuote(null); return; }
+    setQuote(null);
+    setQuoteFailed(false);
+    if (!Number.isFinite(n) || n <= 0) return;
     let alive = true;
     const t = setTimeout(async () => {
-      try { const q = await getQuote(n, 'sell'); if (alive) setQuote({ inrAmount: q.inrAmount ?? '0', inrPerUnit: q.inrPerUnit }); }
-      catch { if (alive) setQuote(null); }
+      try { const q = await getQuote(n, 'sell'); if (!Number.isFinite(Number(q.inrAmount)) || !Number.isFinite(Number(q.inrPerUnit)) || !q.inrAmount || !(Number(q.inrAmount) > 0) || !(Number(q.inrPerUnit) > 0)) throw new Error('Invalid quote');
+        if (alive) setQuote({ inrAmount: q.inrAmount, inrPerUnit: q.inrPerUnit, source: q.source }); }
+      catch { if (alive) setQuoteFailed(true); }
     }, 250);
     return () => { alive = false; clearTimeout(t); };
   }, [amount]);
@@ -116,189 +111,99 @@ export default function SellPage() {
     } finally { setBusy(false); }
   }
 
-  return (
-    <div className="space-y-5">
-      <FadeUp>
-        <div className="flex items-center gap-2.5">
-          <span className="grid size-9 place-items-center rounded-xl bg-brand-50 text-brand-700"><ArrowUpFromLine className="h-5 w-5" /></span>
-          <div>
-            <h1 className="text-[19px] font-semibold tracking-tight text-ink">Sell {brand.assetCode}</h1>
-            <p className="text-[12px] text-subtle">Convert {brand.assetCode} back to {brand.fiatCurrency}, paid straight to your bank.</p>
-          </div>
-        </div>
-      </FadeUp>
+  const simulated = brand.network === 'testnet';
+  const pending: CustomerTx = tx ?? {
+    id: txId ?? '', kind: 'sell', phase: 'processing', assetAmount: amount, inrAmount: locked?.quote.amountInr ?? quote?.inrAmount ?? null,
+    createdAt: null, completedAt: null, reference: txId?.slice(0, 8).toUpperCase() ?? null, rawStatus: '', stellarId: null, destination: null,
+  };
+  const problem = error && <Notice tone="danger">{error}</Notice>;
 
+  return (
+    <div>
+      <div className="page-head"><h1>Sell {brand.assetCode}</h1>
+        {step === 'amount' && <Link className="arrow-link" href="/buy">Buy instead <ArrowRight size={15} /></Link>}
+      </div>
+      <TransferSteps buying={false} step={step} />
       {!verified && step === 'amount' && (
-        <Panel style={reveal(0.04)} className="flex items-center gap-3 border-[color:color-mix(in_srgb,var(--color-warning)_40%,transparent)] bg-[var(--color-warning-bg)]/40 p-4">
-          <ShieldCheck className="h-5 w-5 shrink-0 text-[var(--color-warning)]" />
-          <p className="flex-1 text-sm text-ink">Verify your identity first — it only takes a minute.</p>
-          <Button size="sm" variant="outline" onClick={() => router.push('/verify')}>Verify</Button>
-        </Panel>
+        <Notice tone="warning" className="mb-6 flex flex-wrap items-center justify-between gap-3">
+          <span>Verify your identity before you sell. You can still check a price now.</span>
+          <Link className="arrow-link !text-warning" href="/verify">Verify identity <ArrowRight size={15} /></Link>
+        </Notice>
       )}
 
       {step === 'amount' && (
-        <div className="grid gap-5 lg:grid-cols-[1.4fr_1fr]">
-          {/* Converter */}
-          <div className="space-y-4">
-            <Panel style={reveal(0.06)} className="space-y-5 p-5 sm:p-6">
-              <div>
-                <label className="text-[12.5px] font-medium text-muted">You sell</label>
-                <div className="mt-2 flex items-baseline gap-2 rounded-xl border border-black/[0.06] bg-surface px-4 py-3 transition-colors focus-within:border-brand focus-within:ring-2 focus-within:ring-brand/20">
-                  <input autoFocus inputMode="decimal" placeholder="0" value={amount}
-                    onChange={(e) => setAmount(e.target.value.replace(/[^0-9.]/g, ''))}
-                    className="w-full bg-transparent text-4xl font-bold tracking-tight text-ink outline-none" />
-                  <span className="text-lg font-semibold text-brand-700">{brand.assetCode}</span>
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between rounded-xl bg-surface px-4 py-3 text-sm">
-                <span className="text-muted">You receive</span>
-                <span className="text-lg font-bold tabular-nums text-ink">{quote ? inr(quote.inrAmount) : '—'}</span>
-              </div>
-
-              {quote && !limitError && (
-                <p className="flex items-center justify-between text-xs text-subtle">
-                  <span>Rate</span>
-                  <span className="font-medium text-muted">1 {brand.assetCode} ≈ {inr(quote.inrPerUnit)}</span>
-                </p>
-              )}
-              {limitError
-                ? <p className="text-xs font-medium text-[var(--color-danger)]">{limitError}</p>
-                : (limits.min != null && limits.max != null) &&
-                  <p className="text-xs text-subtle">Between {limits.min} and {limits.max} {brand.assetCode} per transaction</p>}
-            </Panel>
-
-            {error && <Msg text={error} />}
-
-            <Button variant="gradient" size="block" disabled={!quote || busy || !!limitError} onClick={() => setStep('confirm')}>
-              Continue <ArrowRight className="h-4 w-4" />
-            </Button>
-          </div>
-
-          {/* Side info */}
-          <div className="space-y-5">
-            <Panel style={reveal(0.1)} className="p-5">
-              <PanelHead title="How selling works" />
-              <div className="space-y-3">
-                <StepRow Icon={ShieldCheck} title="Verify once" desc="A one-time identity check with DIDIT." />
-                <StepRow Icon={ArrowUpFromLine} title={`Sell ${brand.assetCode}`} desc="At the live conversion rate." />
-                <StepRow Icon={Landmark} title="Paid to your bank" desc={`${brand.fiatCurrency} settled to your linked account.`} />
-              </div>
-            </Panel>
-
-            <div className="flex items-start gap-3 rounded-mock border border-black/[0.05] bg-canvas p-4 text-[13px] text-muted" style={reveal(0.14)}>
-              <Info className="mt-0.5 h-4 w-4 shrink-0 text-brand-700" />
-              <p>Identity is verified securely with <DiditMark className="text-[13px]" />. Your wallet approval only proves ownership — nothing leaves your wallet until you send on the next step.</p>
-            </div>
-          </div>
-        </div>
+        <TransferEditor buying={false} amount={amount} quote={quote} busy={busy}
+          change={value => { setQuote(null); setAmount(value); }}
+          limits={limits} limitError={limitError} failed={quoteFailed} review={() => setStep('confirm')}>
+          {problem && <div className="mb-4">{problem}</div>}
+        </TransferEditor>
       )}
 
       {step === 'confirm' && (
-        <div className="mx-auto max-w-md space-y-4">
-          <Panel style={reveal(0.04)} className="space-y-3 p-5 sm:p-6">
-            <Row label="You sell" value={`${amount} ${brand.assetCode}`} />
-            <Row label="You receive" value={inr(quote?.inrAmount)} strong />
-            <div className="flex items-start gap-2 rounded-xl bg-surface px-3 py-2.5 text-xs text-muted">
-              <Wallet className="mt-0.5 h-4 w-4 shrink-0" />
-              <span>Your wallet will ask you to approve — this just proves the wallet is yours. Nothing leaves your wallet yet: you’ll send the {brand.assetCode} on the next step, then we pay the cash to your bank.</span>
-            </div>
-          </Panel>
-          {error && <Msg text={error} />}
-          <Button variant="gradient" size="block" disabled={busy} onClick={confirmAndAuthorize}>
-            {busy ? <><Spinner className="h-5 w-5" /> Confirming…</> : <><ShieldCheck className="h-4 w-4" /> Confirm securely</>}
-          </Button>
-          <button className="w-full text-center text-sm text-muted transition-colors hover:text-ink" onClick={() => setStep('amount')}>Back</button>
+        <div className="slip space-y-5">
+          <Receipt>
+            <div className="receipt-head"><h2>Check your sale</h2></div>
+            <Pair left={['You send', `${amount} ${brand.assetCode}`]} right={['You receive about', inr(quote?.inrAmount)]} />
+            <Rows>
+              <Row label="Indicative rate">{inr(quote?.inrPerUnit)} / {brand.assetCode}</Row>
+              <Row label="Paid to">{simulated ? 'Simulated bank payout' : 'Your bank account'}</Row>
+              <Row label="Fees">Shown when you lock the rate</Row>
+            </Rows>
+            <p className="receipt-note">Your wallet will ask you to sign. That proves the wallet is yours; nothing leaves it yet. You lock the rate and send on the next step.</p>
+          </Receipt>
+          {problem}
+          <Button size="block" busy={busy} onClick={confirmAndAuthorize}>{busy ? 'Waiting for your wallet' : 'Confirm with my wallet'}</Button>
+          <Button variant="ghost" size="block" onClick={() => setStep('amount')}><ArrowLeft size={16} /> Change amount</Button>
         </div>
       )}
 
       {step === 'send' && (
-        <div className="mx-auto max-w-md">
-          <Panel style={reveal(0.04)} className="flex flex-col items-center gap-3 p-6 text-center sm:p-8">
-            <div className="grid h-12 w-12 place-items-center rounded-full bg-brand-50 text-brand-700"><Wallet className="h-6 w-6" /></div>
-            {!locked ? (<>
-              <p className="font-semibold text-ink">Confirm your sale</p>
-              <p className="max-w-xs text-sm text-muted">You’ll receive about {inr(quote?.inrAmount)} (estimate). Confirming locks the rate for 15 minutes and shows the transfer details. Nothing is sent until you approve it in your wallet.</p>
-              {error && <Msg text={error} />}
-              <Button variant="gradient" size="block" disabled={busy} onClick={doLock}>
-                {busy ? <><Spinner className="h-5 w-5" /> Locking rate…</> : 'Confirm and lock rate'}
-              </Button>
-            </>) : (<>
-              <p className="font-semibold text-ink">Send {locked.quote.amountUsdc} {brand.assetCode}</p>
-              <div className="w-full space-y-2 rounded-xl bg-surface p-4 text-left">
-                <Row label="Locked rate" value={`1 ${brand.assetCode} = ${inr(locked.quote.inrPerUsdc)}`} />
-                <Row label="Fees" value={inr(locked.quote.feeInr)} />
-                <Row label="You receive" value={inr(locked.quote.amountInr)} strong />
-                <Row label="Rate valid until" value={new Date(locked.quote.expiresAt).toLocaleTimeString()} />
-              </div>
-              <p className="max-w-xs text-sm text-muted">Send exactly {locked.quote.amountUsdc} {brand.assetCode} before the rate expires. A different amount or a late payment is held for manual review.</p>
-              {error && <Msg text={error} />}
-              <Button variant="gradient" size="block" disabled={busy} onClick={doSend}>
-                {busy ? <><Spinner className="h-5 w-5" /> Confirm in your wallet…</> : <><Wallet className="h-4 w-4" /> Send from wallet</>}
-              </Button>
-            </>)}
-            <button className="text-sm text-muted transition-colors hover:text-ink" onClick={() => { setStep('confirm'); setError(''); }}>Back</button>
-          </Panel>
+        <div className="slip space-y-5">
+          {!locked ? <>
+            <Receipt>
+              <div className="receipt-head"><h2>Lock your rate</h2></div>
+              <p className="receipt-note !border-0 !pt-1">You will receive about {inr(quote?.inrAmount)}. Locking fixes the rate for 15 minutes and shows exactly what to send. Nothing is sent until you approve it in your wallet.</p>
+            </Receipt>
+            {problem}
+            <Button size="block" busy={busy} onClick={doLock}>{busy ? 'Locking the rate' : 'Lock this rate'}</Button>
+          </> : <>
+            <Receipt>
+              <div className="receipt-head"><h2>Send {locked.quote.amountUsdc} {brand.assetCode}</h2></div>
+              <Pair left={['You send', `${locked.quote.amountUsdc} ${brand.assetCode}`]} right={['You receive', inr(locked.quote.amountInr)]} />
+              <Rows>
+                <Row label="Locked rate">1 {brand.assetCode} = {inr(locked.quote.inrPerUsdc)}</Row>
+                <Row label="Fees">{inr(locked.quote.feeInr)}</Row>
+                <Row label="Valid until">{new Date(locked.quote.expiresAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}</Row>
+                <Row label="Send to" mono copy={locked.treasury}>{locked.treasury}</Row>
+                <Row label="Memo" mono copy={String(locked.memo)}>{String(locked.memo)}</Row>
+              </Rows>
+              <p className="receipt-note">Send exactly this amount before the rate expires. A different amount or a late payment is held for manual review.</p>
+            </Receipt>
+            {problem}
+            <Button size="block" busy={busy} onClick={doSend}>{busy ? 'Waiting for your wallet' : `Send ${locked.quote.amountUsdc} ${brand.assetCode}`}</Button>
+          </>}
+          <Button variant="ghost" size="block" onClick={() => { setStep('confirm'); setError(''); }}><ArrowLeft size={16} /> Back to review</Button>
         </div>
       )}
 
-      {step === 'processing' && (
-        <div className="mx-auto max-w-md">
-          <Panel style={reveal(0.04)} className="flex flex-col items-center gap-4 p-8 text-center sm:p-10">
-            <Loader2 className="h-10 w-10 animate-spin text-brand" />
-            <div>
-              <p className="font-semibold text-ink">{PHASE_LABEL[tx?.phase ?? 'processing']}</p>
-              <p className="mt-1 text-sm text-muted">This usually takes a minute. You can leave this screen — it’ll keep going.</p>
-            </div>
-          </Panel>
-        </div>
-      )}
-
-      {step === 'done' && (
-        <div className="mx-auto max-w-md">
-          <Panel style={reveal(0.04)} className="space-y-4 p-5 sm:p-6">
-            <div className="flex flex-col items-center gap-2 py-2 text-center">
-              <CheckCircle2 className="h-14 w-14 text-[var(--color-success)]" />
-              <p className="text-xl font-bold text-ink">Cash sent</p>
-              <p className="text-sm text-muted">{inr(tx?.inrAmount ?? quote?.inrAmount)} is on its way to your bank.</p>
-            </div>
-            <div className="space-y-2 rounded-xl bg-surface p-4">
-              <Row label="Sold" value={`${amount} ${brand.assetCode}`} />
-              <Row label="Credited to bank" value={inr(tx?.inrAmount ?? quote?.inrAmount)} strong />
-              <Row label="UTR" value={tx?.payoutReference ?? tx?.reference ?? txId?.slice(0, 8).toUpperCase() ?? '—'} />
-              <div className="flex items-center justify-between"><span className="text-sm text-muted">Status</span><Badge tone="success">Paid</Badge></div>
-            </div>
-            <Button variant="outline" size="block" onClick={() => router.push('/home')}>Done</Button>
-          </Panel>
-        </div>
-      )}
-
-      {step === 'error' && (
-        <div className="mx-auto max-w-md">
-          <Panel style={reveal(0.04)} className="flex flex-col items-center gap-3 p-8 text-center sm:p-10">
-            <AlertCircle className="h-12 w-12 text-[var(--color-danger)]" />
-            <p className="text-lg font-bold text-ink">Couldn’t complete</p>
-            <p className="max-w-xs text-sm text-muted">{error}</p>
-            <Button variant="outline" size="block" onClick={() => { setStep('amount'); setError(''); setTx(null); }}>Try again</Button>
-          </Panel>
+      {(step === 'processing' || step === 'done' || step === 'error') && (
+        <div className="slip space-y-5">
+          <Receipt>
+            <TransferStatus tx={{ ...pending, phase: step === 'done' ? 'completed' : step === 'error' ? tx?.phase ?? 'failed' : pending.phase }} asset={brand.assetCode} simulated={simulated} />
+            <TransferRows tx={pending} asset={brand.assetCode} fiatLabel={step === 'done' ? (simulated ? 'Simulated payout' : 'Paid to your bank') : 'Payout'} />
+            {tx && <Technical tx={tx} />}
+          </Receipt>
+          {step === 'done' && <Button size="block" onClick={() => router.push('/home')}>Done</Button>}
+          {step === 'error' && <>
+            <Button size="block" onClick={() => { setStep('amount'); setError(''); setTx(null); }}>Start again</Button>
+            <Link href="/support" className="block text-center text-sm"><span className="link">Get help with this transfer</span></Link>
+          </>}
         </div>
       )}
     </div>
   );
 }
 
-function StepRow({ Icon, title, desc }: { Icon: typeof Info; title: string; desc: string }) {
-  return (
-    <div className="flex items-start gap-3">
-      <span className="grid size-9 shrink-0 place-items-center rounded-[11px] bg-brand-50 text-brand-700"><Icon className="h-[18px] w-[18px]" /></span>
-      <div>
-        <p className="text-[13px] font-medium text-ink">{title}</p>
-        <p className="text-[11.5px] text-subtle">{desc}</p>
-      </div>
-    </div>
-  );
+function Pair({ left, right }: { left: [string, string]; right: [string, string] }) {
+  return <div className="receipt-total"><div><span>{left[0]}</span><strong>{left[1]}</strong></div><div><span>{right[0]}</span><strong>{right[1]}</strong></div></div>;
 }
-function Row({ label, value, strong }: { label: string; value: string | null | undefined; strong?: boolean }) {
-  return <div className="flex items-center justify-between"><span className="text-sm text-muted">{label}</span><span className={strong ? 'text-lg font-bold tabular-nums text-ink' : 'font-medium tabular-nums text-ink'}>{value ?? '—'}</span></div>;
-}
-function Msg({ text }: { text: string }) { return <div className="rounded-xl bg-[var(--color-danger-bg)] px-3 py-2.5 text-sm text-[var(--color-danger)]">{text}</div>; }

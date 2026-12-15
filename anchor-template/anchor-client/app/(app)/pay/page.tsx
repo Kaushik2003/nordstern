@@ -1,9 +1,12 @@
 'use client';
 
+import { QrReader } from '@/components/qr-reader';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { AlertTriangle, ArrowRight, CheckCircle2, Clock, Globe2, QrCode, ShieldCheck, Wallet as WalletIcon, XCircle } from 'lucide-react';
-import { Badge, Button, Input, Panel, PanelHead, Spinner, reveal } from '@/components/ui';
+import { ArrowRight } from 'lucide-react';
+import { Badge, Button, EmptyState, Field, Input, Notice, Skeleton } from '@/components/ui';
+import { StepBar } from '@/components/transfer-editor';
+import { Progress, Receipt, Row, Rows, SlipNote } from '@/components/receipt';
 import { useBrand } from '@/components/brand-context';
 import { checkConnected, connect, signTransaction } from '@/lib/wallet';
 import { ensureWalletLinked } from '@/lib/link-wallet';
@@ -17,12 +20,10 @@ const SAMPLE_KYC: KycForm = { email: '', firstName: 'Sandbox', lastName: 'Tester
 
 const fmtUsdc = (s: string | null) => (s ? s : '—');
 const mask = (a: string | null | undefined) => (a ? `${a.slice(0, 6)}…${a.slice(-6)}` : '—');
+const STATE_LABEL: Record<string, string> = { completed: 'Delivered', needs_review: 'Needs review', awaiting_payment: 'Awaiting approval', failed_unpaid: 'Failed, not charged', expired_unpaid: 'Expired, not charged', rejected: 'Rejected', resolved: 'Resolved' };
+const stateLabel = (s: string) => STATE_LABEL[s] ?? 'In progress';
+const stateTone = (s: string) => (s === 'completed' ? 'success' as const : s === 'needs_review' ? 'warning' as const : s === 'resolved' || s === 'expired_unpaid' ? 'neutral' as const : TERMINAL.has(s) ? 'danger' as const : 'info' as const);
 const money = (n: string, cur: string) => `${Number(n).toLocaleString('en-US', { maximumFractionDigits: 2 })} ${cur}`;
-
-function Notice({ tone, children }: { tone: 'info' | 'warn' | 'error' | 'ok'; children: React.ReactNode }) {
-  const c = { info: 'bg-[var(--color-info-bg)] text-[var(--color-info)]', warn: 'bg-[var(--color-warning-bg)] text-[var(--color-warning)]', error: 'bg-[var(--color-danger-bg)] text-[var(--color-danger)]', ok: 'bg-[var(--color-success-bg)] text-[var(--color-success)]' }[tone];
-  return <div role={tone === 'error' ? 'alert' : 'status'} className={`rounded-xl px-4 py-3 text-sm ${c}`}>{children}</div>;
-}
 
 /** Counts down to the provider's expiry from the server-reported remaining seconds (monotonic: immune to a wrong device clock). */
 function useCountdown(p: PaymentView | null) {
@@ -32,28 +33,12 @@ function useCountdown(p: PaymentView | null) {
   return base.current ? Math.max(0, Math.floor(base.current.sec - (performance.now() - base.current.at) / 1000)) : null;
 }
 
-function QrScanner({ onCode }: { onCode: (s: string) => void }) {
-  const video = useRef<HTMLVideoElement>(null); const [err, setErr] = useState('');
-  useEffect(() => {
-    let stop = false; let stream: MediaStream | undefined; let timer: ReturnType<typeof setInterval> | undefined;
-    (async () => {
-      const BD = (window as unknown as { BarcodeDetector?: new (o: { formats: string[] }) => { detect: (v: HTMLVideoElement) => Promise<{ rawValue: string }[]> } }).BarcodeDetector;
-      if (!BD || !navigator.mediaDevices?.getUserMedia) { setErr('Camera scanning is not supported in this browser. Paste the QR text below.'); return; }
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } }); if (stop) return;
-        if (video.current) { video.current.srcObject = stream; await video.current.play(); }
-        const det = new BD({ formats: ['qr_code'] });
-        timer = setInterval(async () => { try { const r = video.current ? await det.detect(video.current) : []; if (r[0]?.rawValue) { onCode(r[0].rawValue); } } catch { /* frame not ready */ } }, 400);
-      } catch { setErr('Camera access was not granted. Paste the QR text below.'); }
-    })();
-    return () => { stop = true; if (timer) clearInterval(timer); stream?.getTracks().forEach((t) => t.stop()); };
-  }, [onCode]);
-  return err ? <p className="text-xs text-subtle">{err}</p> : <video ref={video} muted playsInline className="aspect-video w-full rounded-xl bg-black/80 object-cover" />;
-}
-
 const STATE_STEPS = [['claimed', 'Quote locked'], ['awaiting_payment', 'Approve in wallet'], ['submitted', 'Sent on Stellar'], ['onchain_confirmed', 'Confirmed on-chain'], ['processing', 'Delivering'], ['completed', 'Delivered']] as const;
 const ORDER = ['order_requested', 'order_unknown', 'awaiting_payment', 'submitting', 'submitted', 'submit_unknown', 'onchain_confirmed', 'verifying', 'processing', 'completed'];
 const stage = (s: string) => ({ order_requested: 0, order_unknown: 0, awaiting_payment: 1, submitting: 2, submitted: 2, submit_unknown: 2, onchain_confirmed: 3, verifying: 3, processing: 4, completed: 5 } as Record<string, number>)[s] ?? -1;
+
+/** How sure we are that the USDC left the wallet: 1 confirmed on the ledger, 0.5 submitted, 0 not sent. */
+const sent = (p: PaymentView) => (p.fundsAtRisk || stage(p.state) >= 3 ? 1 : stage(p.state) === 2 ? 0.5 : 0);
 
 export default function PayAbroadPage() {
   const brand = useBrand(); const params = useSearchParams(); const resume = params.get('id');
@@ -91,7 +76,7 @@ export default function PayAbroadPage() {
     await ensureWalletLinked(addr); setAddress(addr);
   });
   const saveProfile = () => run(async () => { if (!address) throw new Error('Connect a wallet first'); const r = await pay.setProfile(address, kyc); setKycStatus(r.kycStatus); if (r.kycStatus === 'APPROVED') setStep('scan'); else setError('Your identity check is still processing. Try again in a moment.'); });
-  const lookup = useCallback((code: string) => run(async () => { setQr(code); const d = await pay.parse(code); setQrInfo(d); if (d.fixedAmount) setAmount(String(d.fixedAmount)); setStep('amount'); }), []); // eslint-disable-line react-hooks/exhaustive-deps
+  const lookup = useCallback((code: string) => run(async () => { setQr(code); const d = await pay.parse(code); setQrInfo(d); setAmount(d.fixedAmount ? String(d.fixedAmount) : ''); setStep('amount'); }), []); // eslint-disable-line react-hooks/exhaustive-deps
   const getQuote = () => run(async () => {
     if (!address || !qrInfo) return; const p = await pay.create({ qr, fiatAmount: Number(amount), country: qrInfo.country, payerAddress: address }); setPayment(p);
     setStep(p.state === 'awaiting_payment' ? 'review' : 'track');
@@ -106,108 +91,151 @@ export default function PayAbroadPage() {
 
   const corridor: Corridor | undefined = useMemo(() => cfg?.corridors.find((c) => c.country === qrInfo?.country), [cfg, qrInfo]);
 
-  if (unavailable) return <Panel className="p-6"><p className="text-sm text-muted">International payments are not enabled for this anchor.</p></Panel>;
-  if (!cfg) return <div className="grid place-items-center py-20">{error ? <Notice tone="error">{error}</Notice> : <Spinner className="h-6 w-6 text-brand" />}</div>;
+  if (unavailable) return <><div className="page-head"><h1>Pay abroad</h1></div><EmptyState title="Not available here" desc={`${brand.name} has not turned on payments to merchants abroad.`} /></>;
+  if (!cfg) return <><div className="page-head"><h1>Pay abroad</h1></div>{error ? <Notice tone="danger">{error}</Notice> : <Skeleton className="h-80 w-full" />}</>;
+
+  const set = (k: keyof KycForm) => (e: React.ChangeEvent<HTMLInputElement>) => setKyc({ ...kyc, [k]: e.target.value });
 
   return (
-    <div className="mx-auto max-w-3xl space-y-5">
-      <div style={reveal(0)} className="flex items-start justify-between gap-3">
-        <div><h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight text-ink"><Globe2 className="h-6 w-6 text-brand" /> Pay abroad</h1>
-          <p className="mt-1 text-sm text-muted">Scan a local QR code and pay it with USDC from your wallet.</p></div>
-        <Badge tone="warning">Stellar testnet · test funds only</Badge>
+    <div className="payments">
+      <div className="page-head">
+        <div><h1>Pay abroad</h1><p>Scan a local merchant’s QR code and pay in USDC from your Stellar wallet. The merchant receives their own currency.</p></div>
       </div>
-      {error && <Notice tone="error">{error}</Notice>}
+      <StepBar label="Payment progress" steps={['Wallet', 'Scan', 'Amount', 'Review', 'Status']} current={['setup', 'scan', 'amount', 'review', 'track'].indexOf(step)} />
+      {error && <Notice tone="danger" className="mb-6">{error}</Notice>}
 
       {step === 'setup' && (
-        <Panel className="space-y-5 p-5 sm:p-6" style={reveal(0.05)}>
-          <PanelHead title="1 · Wallet and identity" />
-          <div className="flex items-center justify-between rounded-xl bg-surface px-4 py-3 text-sm">
-            <span className="flex items-center gap-2 text-muted"><WalletIcon className="h-4 w-4" /> {address ? <span className="font-mono text-ink" data-testid="payer">{mask(address)}</span> : 'No wallet connected'}</span>
-            <Button size="sm" variant="outline" disabled={busy} onClick={connectWallet}>{address ? 'Change' : 'Connect wallet'}</Button>
+        <div className="pay-col space-y-8">
+          <section>
+            <h2>Connect the wallet you will pay from</h2>
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-md border border-line bg-canvas px-4 py-3">
+              {address ? <span className="font-mono text-sm" data-testid="payer">{mask(address)}</span> : <span className="text-[15px] text-muted">No wallet connected</span>}
+              <Button size="sm" variant="outline" busy={busy} onClick={connectWallet}>{address ? 'Change wallet' : 'Connect wallet'}</Button>
+            </div>
+          </section>
+          <section>
+            <h2>Enter test identity details</h2>
+            <p className="mt-2 text-[15px] leading-relaxed text-muted">The payment partner checks identity before a payment. This is their sandbox, so <b className="font-semibold text-ink">use made-up details only</b>. They go to the partner and we do not store them.</p>
+            <div className="mt-5 grid gap-x-4 gap-y-5 sm:grid-cols-2">
+              <Field label="First name"><Input name="firstName" value={kyc.firstName} onChange={set('firstName')} /></Field>
+              <Field label="Last name"><Input name="lastName" value={kyc.lastName} onChange={set('lastName')} /></Field>
+              <Field label="Email" className="sm:col-span-2"><Input name="email" type="email" value={kyc.email} onChange={set('email')} placeholder="test@example.com" /></Field>
+              <Field label="Date of birth"><Input name="dateOfBirth" type="date" value={kyc.dateOfBirth} onChange={set('dateOfBirth')} /></Field>
+              <Field label="Nationality">
+                <select name="nationality" className="field" value={kyc.nationality} onChange={(e) => setKyc({ ...kyc, nationality: e.target.value, countryOfResidence: e.target.value })}>{cfg.corridors.map((c) => <option key={c.country} value={c.country}>{c.name}</option>)}</select>
+              </Field>
+              <Field label="Test ID number"><Input name="nationalId" value={kyc.nationalId} onChange={set('nationalId')} /></Field>
+              <Field label="ID expiry date"><Input name="expiryDate" type="date" value={kyc.expiryDate} onChange={set('expiryDate')} /></Field>
+              <Field label="Address"><Input name="addressLine1" value={kyc.addressLine1} onChange={set('addressLine1')} /></Field>
+              <Field label="City"><Input name="city" value={kyc.city} onChange={set('city')} /></Field>
+            </div>
+            <p className="mt-4 text-sm text-muted">The sandbox rejects a QR code from the same country as the test nationality.</p>
+          </section>
+          <div>
+            <Button size="block" busy={busy} disabled={!address || kycStatus === 'PROCESSING'} onClick={saveProfile}>Verify and continue</Button>
+            {!address && <p className="mt-3 text-sm text-muted">Connect a wallet to continue.</p>}
           </div>
-          <Notice tone="info"><b>Sandbox identity check.</b> The payment partner requires identity verification before a payment. In this test environment you enter test data below; it is sent to the partner and <b>not stored by us</b>. Use made-up details only. Production verification will use the partner&apos;s hosted check.</Notice>
-          <div className="grid gap-3 sm:grid-cols-2">
-            {([['firstName', 'First name'], ['lastName', 'Last name'], ['email', 'Email'], ['dateOfBirth', 'Date of birth (YYYY-MM-DD)'], ['nationalId', 'ID number (test)'], ['expiryDate', 'ID expiry (YYYY-MM-DD)'], ['addressLine1', 'Address'], ['city', 'City']] as const).map(([k, label]) => (
-              <label key={k} className="text-xs font-medium text-muted">{label}<Input name={k} className="mt-1" value={kyc[k]} onChange={(e) => setKyc({ ...kyc, [k]: e.target.value })} /></label>))}
-            <label className="text-xs font-medium text-muted">Nationality<select name="nationality" className="mt-1 h-12 w-full rounded-xl border border-line bg-canvas px-3 text-base" value={kyc.nationality} onChange={(e) => setKyc({ ...kyc, nationality: e.target.value, countryOfResidence: e.target.value })}>{cfg.corridors.map((c) => <option key={c.country} value={c.country}>{c.name}</option>)}</select></label>
-          </div>
-          <p className="text-xs text-subtle">Payments are not allowed to a QR in your own nationality&apos;s country, so choose one different from where you will pay.</p>
-          <Button variant="gradient" size="block" disabled={busy || !address || kycStatus === 'PROCESSING'} onClick={saveProfile}>{busy ? <Spinner className="h-5 w-5" /> : <>Verify and continue <ArrowRight className="h-4 w-4" /></>}</Button>
-        </Panel>
+        </div>
       )}
 
-      {step === 'scan' && (
-        <Panel className="space-y-4 p-5 sm:p-6" style={reveal(0.05)}>
-          <PanelHead title="2 · Scan the QR code" meta={<span className="text-xs text-subtle">{cfg.corridors.map((c) => c.country).join(' · ')}</span>} />
-          <QrScanner onCode={lookup} />
-          <textarea aria-label="QR text" placeholder="…or paste the QR code text" value={qr} onChange={(e) => setQr(e.target.value)} className="h-24 w-full rounded-xl border border-line bg-canvas p-3 font-mono text-xs outline-none focus:border-brand" />
-          <Button variant="gradient" size="block" disabled={busy || qr.trim().length < 10} onClick={() => lookup(qr.trim())}>{busy ? <Spinner className="h-5 w-5" /> : <><QrCode className="h-4 w-4" /> Read QR code</>}</Button>
-        </Panel>
-      )}
+      {step === 'scan' && <>
+        <QrReader value={qr} onChange={setQr} onCode={lookup} busy={busy} />
+        <p className="mt-6 text-sm text-muted">Works with {cfg.corridors.map((c) => `${c.scheme} (${c.name})`).join(', ')}.</p>
+      </>}
 
       {step === 'amount' && qrInfo && (
-        <Panel className="space-y-4 p-5 sm:p-6" style={reveal(0.05)}>
-          <PanelHead title="3 · Amount" meta={<button className="text-xs text-muted underline" onClick={() => setStep('scan')}>Different QR</button>} />
-          <div className="rounded-xl bg-surface px-4 py-3 text-sm"><p className="font-semibold text-ink" data-testid="beneficiary">{qrInfo.beneficiary ?? 'Recipient'}</p><p className="text-muted">{[qrInfo.bank, qrInfo.accountMasked, `${corridor?.name ?? qrInfo.country} · ${qrInfo.scheme}`].filter(Boolean).join(' · ')}</p></div>
-          {!qrInfo.verifiedCorridor && <Notice tone="warn">Payments to {corridor?.name} have not been tested end-to-end in this environment.</Notice>}
-          <label className="block text-xs font-medium text-muted">Recipient receives ({qrInfo.currency})
-            <div className="mt-2 flex items-baseline gap-2 rounded-xl border border-line bg-surface px-4 py-3 focus-within:border-brand"><input data-testid="amount" inputMode="decimal" autoFocus value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^0-9.]/g, ''))} className="w-full bg-transparent text-3xl font-bold tracking-tight outline-none" placeholder="0" /><span className="font-semibold text-brand-700">{qrInfo.currency}</span></div></label>
-          <p className="text-xs text-subtle">A binding quote opens a short payment window. You will see the exact USDC, the fees and the time left before you approve anything.</p>
-          <Button variant="gradient" size="block" disabled={busy || !(Number(amount) > 0)} onClick={getQuote}>{busy ? <Spinner className="h-5 w-5" /> : <>Get quote <ArrowRight className="h-4 w-4" /></>}</Button>
-        </Panel>
+        <div className="slip space-y-5">
+          <Receipt>
+            <div className="receipt-head flex items-start justify-between gap-4">
+              <div><p className="text-sm text-muted">You are paying</p><h2 className="!mt-0.5 !text-xl" data-testid="beneficiary">{qrInfo.beneficiary ?? 'Recipient'}</h2></div>
+              <button className="link whitespace-nowrap text-sm" onClick={() => setStep('scan')}>Scan another</button>
+            </div>
+            <div className="pt-4"><Rows>
+              {(qrInfo.bank || qrInfo.accountMasked) && <Row label="Account">{[qrInfo.bank, qrInfo.accountMasked].filter(Boolean).join(' ')}</Row>}
+              <Row label="Country">{corridor?.name ?? qrInfo.country}</Row>
+              <Row label="QR type">{qrInfo.scheme}</Row>
+            </Rows></div>
+          </Receipt>
+          {!qrInfo.verifiedCorridor && <Notice tone="warning">Payments to {corridor?.name ?? 'this country'} have not been tested end to end in this environment.</Notice>}
+          <div className="money-field">
+            <label htmlFor="pay-amount">Recipient receives</label>
+            <div><input id="pay-amount" data-testid="amount" readOnly={!!qrInfo.fixedAmount} inputMode="decimal" autoFocus={!qrInfo.fixedAmount} value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^0-9.]/g, ''))} placeholder="0" /><b>{qrInfo.currency}</b></div>
+          </div>
+          <p className="text-sm leading-relaxed text-muted">{qrInfo.fixedAmount ? 'The merchant set this amount in the code. ' : ''}Next you see the exact USDC, the fees and the time left to pay.</p>
+          <Button size="block" busy={busy} disabled={!(Number(amount) > 0)} onClick={getQuote}>Get a quote <ArrowRight size={16} /></Button>
+        </div>
       )}
 
       {step === 'review' && payment && (
-        <Panel className="space-y-4 p-5 sm:p-6" style={reveal(0.05)}>
-          <PanelHead title="4 · Review and approve" />
-          <div className={`flex items-center justify-between rounded-xl px-4 py-3 text-sm ${canApprove ? 'bg-[var(--color-info-bg)] text-[var(--color-info)]' : 'bg-[var(--color-danger-bg)] text-[var(--color-danger)]'}`} data-testid="window">
-            <span className="flex items-center gap-2 font-semibold"><Clock className="h-4 w-4" /> {canApprove ? 'Pay within' : 'Quote expired'}</span>
-            <span className="text-lg font-bold tabular-nums" data-testid="countdown">{remaining !== null ? `${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, '0')}` : '—'}</span>
-          </div>
-          <dl className="divide-y divide-line rounded-xl border border-line text-sm">
-            {[['You pay (exact)', <b key="u" data-testid="usdc" className="text-lg tabular-nums">{fmtUsdc(payment.usdcAmount)} USDC</b>],
-              ['Recipient receives', money(payment.fiatAmount, payment.fiatCurrency)], ['Recipient', payment.destination.beneficiary ?? '—'],
-              ['Bank / account', [payment.destination.bank, payment.destination.accountMasked].filter(Boolean).join(' · ') || '—'], ['Country', payment.destination.country],
-              ['Rate', payment.exchangeRate ? `1 USDC ≈ ${Number(payment.exchangeRate).toLocaleString('en-US')} ${payment.fiatCurrency}` : '—'],
-              ['Fees', payment.fees ? `Included in the USDC amount (partner fee ${payment.fees.protocolFeeUsd ?? '0'} USD, minimum ${payment.fees.minimumFeeUsd ?? '0'} USD)` : '—'],
-              ['Network', 'Stellar testnet · USDC (test issuer)'], ['Pays to', <span key="d" className="font-mono text-xs">{mask(payment.terms?.depositAddress)} · memo {payment.terms?.memo}</span>]].map(([k, v], i) => (
-              <div key={i} className="flex items-start justify-between gap-4 px-4 py-2.5"><dt className="text-muted">{k}</dt><dd className="text-right text-ink">{v}</dd></div>))}
-          </dl>
-          {payment.fees && <p className="text-xs text-subtle">{payment.fees.note}</p>}
-          <Notice tone="warn"><ShieldCheck className="mr-1 inline h-4 w-4" /> Check the recipient and amount in your wallet. If this payment fails after your wallet sends the funds, they <b>may not be recoverable</b>; we cannot promise a refund.</Notice>
-          {!canApprove && <Notice tone="error">Do not pay: this quote has expired or is about to. Request a new one.</Notice>}
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Button variant="outline" size="block" disabled={busy} onClick={() => { setStep('amount'); setPayment(null); }}>{canApprove ? 'Cancel' : 'Get a new quote'}</Button>
-            <Button variant="gradient" size="block" data-testid="approve" disabled={busy || !canApprove} onClick={approve}>{busy ? <Spinner className="h-5 w-5" /> : <>Approve in wallet</>}</Button>
-          </div>
-        </Panel>
+        <div className="slip space-y-5">
+          <Receipt>
+            <div className="countdown" data-testid="window" data-expired={!canApprove || undefined}>
+              <span>{canApprove ? 'Approve within' : 'Quote expired'}</span>
+              <output data-testid="countdown">{remaining !== null ? `${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, '0')}` : '—'}</output>
+            </div>
+            <div className="receipt-head"><h2>Check this payment</h2></div>
+            <div className="receipt-total flex-wrap">
+              <div><span>You pay exactly</span><strong><span className="!text-[length:inherit] !text-ink" data-testid="usdc">{fmtUsdc(payment.usdcAmount)}</span> USDC</strong></div>
+              <div><span>Recipient receives</span><strong>{money(payment.fiatAmount, payment.fiatCurrency)}</strong></div>
+            </div>
+            <Rows>
+              <Row label="Recipient">{payment.destination.beneficiary ?? '—'}</Row>
+              <Row label="Account">{[payment.destination.bank, payment.destination.accountMasked].filter(Boolean).join(' ') || '—'}</Row>
+              <Row label="Country">{cfg.corridors.find((c) => c.country === payment.destination.country)?.name ?? payment.destination.country}</Row>
+              <Row label="Rate">{payment.exchangeRate ? `1 USDC ≈ ${Number(payment.exchangeRate).toLocaleString('en-US')} ${payment.fiatCurrency}` : '—'}</Row>
+              <Row label="Fees">{payment.fees ? 'Included in the USDC total' : 'Not listed in this quote'}</Row>
+              {payment.fees?.protocolFeeUsd != null && <Row label="Partner fee">{payment.fees.protocolFeeUsd} USD</Row>}
+              {payment.fees?.minimumFeeUsd != null && <Row label="Minimum fee">{payment.fees.minimumFeeUsd} USD</Row>}
+              <Row label="Network">Stellar testnet, test USDC</Row>
+              <Row label="Pays to" mono>{mask(payment.terms?.depositAddress)}</Row>
+              <Row label="Memo" mono>{payment.terms?.memo}</Row>
+            </Rows>
+            {payment.fees?.note && <p className="receipt-note">{payment.fees.note}</p>}
+          </Receipt>
+          {canApprove
+            ? <Notice tone="warning">Check the recipient and amount again in your wallet. If the payment fails after your wallet sends the funds, they <b>may not be recoverable</b>. We cannot promise a refund.</Notice>
+            : <Notice tone="danger">Do not pay. This quote has expired or is about to. Ask for a new one.</Notice>}
+          <Button size="block" data-testid="approve" busy={busy} disabled={!canApprove} onClick={approve}>{busy ? 'Waiting for your wallet' : 'Approve in my wallet'}</Button>
+          <Button variant={canApprove ? 'ghost' : 'outline'} size="block" disabled={busy} onClick={() => { setStep(qrInfo ? 'amount' : 'scan'); setPayment(null); }}>{canApprove ? 'Cancel' : 'Get a new quote'}</Button>
+        </div>
       )}
 
       {step === 'track' && payment && (
-        <Panel className="space-y-4 p-5 sm:p-6" style={reveal(0.05)}>
-          <PanelHead title="Payment status" meta={<span className="font-mono text-xs text-subtle">Ref {payment.reference}</span>} />
-          <div className="flex items-start gap-3" data-testid="status" data-state={payment.state}>
-            {payment.state === 'completed' ? <CheckCircle2 className="mt-0.5 h-6 w-6 text-[var(--color-success)]" />
-              : payment.state === 'needs_review' ? <AlertTriangle className="mt-0.5 h-6 w-6 text-[var(--color-warning)]" />
-              : TERMINAL.has(payment.state) ? <XCircle className="mt-0.5 h-6 w-6 text-[var(--color-danger)]" /> : <Spinner className="mt-0.5 h-6 w-6 text-brand" />}
-            <div><p className="font-semibold text-ink">{payment.message}</p><p className="mt-1 text-sm text-muted">{payment.usdcAmount} USDC → {money(payment.fiatAmount, payment.fiatCurrency)} to {payment.destination.beneficiary ?? 'the recipient'}</p></div>
-          </div>
-          {stage(payment.state) >= 0 && (
-            <ol className="grid grid-cols-6 gap-1 text-[10px] text-subtle">{STATE_STEPS.map(([, label], i) => <li key={label} className={`rounded-lg px-1 py-2 text-center ${i <= stage(payment.state) ? 'bg-brand/10 font-semibold text-brand-700' : 'bg-surface'}`}>{label}</li>)}</ol>
-          )}
-          {payment.txHash && <p className="break-all font-mono text-xs text-subtle">Transaction {payment.txHash}</p>}
-          {payment.fundsAtRisk && <Notice tone="error"><b>Funds sent, transfer not completed.</b> Funds sent incorrectly may not be recoverable. Contact support and quote reference <b>{payment.reference}</b>; we cannot promise a refund.</Notice>}
+        <div className="slip space-y-5">
+          <Receipt>
+            <SlipNote order="stellar-first"
+              left={{ amount: <>{fmtUsdc(payment.usdcAmount)} USDC</>, state: sent(payment) === 1 ? 'Left your wallet' : sent(payment) ? 'Checking' : 'Not sent' }}
+              right={{ amount: money(payment.fiatAmount, payment.fiatCurrency), state: payment.state === 'completed' ? 'Delivered' : 'Not delivered yet' }} />
+            <div className="px-5 py-6 sm:px-7" data-testid="status" data-state={payment.state} aria-live="polite">
+              <Badge tone={stateTone(payment.state)}>{stateLabel(payment.state)}</Badge>
+              <h1 className="!mt-3 !text-2xl">{money(payment.fiatAmount, payment.fiatCurrency)} to {payment.destination.beneficiary ?? 'the recipient'}</h1>
+              {payment.message && <p className="mt-2 text-[15px] leading-relaxed text-muted">{payment.message}</p>}
+              {stage(payment.state) >= 0 && payment.state !== 'completed' && <Progress steps={STATE_STEPS.map(([, label]) => label)} current={stage(payment.state)} />}
+            </div>
+            <Rows>
+              <Row label="You paid" strong>{fmtUsdc(payment.usdcAmount)} USDC</Row>
+              <Row label="Reference" mono copy={payment.reference}>{payment.reference}</Row>
+              {payment.txHash && <Row label="Stellar transaction" mono copy={payment.txHash}>{payment.txHash}</Row>}
+            </Rows>
+          </Receipt>
+          {payment.fundsAtRisk && <Notice tone="danger"><b>The funds were sent, but the transfer did not complete.</b> They may not be recoverable, and we cannot promise a refund. Contact support and quote <b>{payment.reference}</b>.</Notice>}
           {TERMINAL.has(payment.state) && <Button variant="outline" size="block" onClick={reset}>Make another payment</Button>}
-        </Panel>
+        </div>
       )}
 
-      {history.length > 0 && step !== 'track' && (
-        <Panel className="p-5" style={reveal(0.1)}>
-          <PanelHead title="Recent payments" />
-          <ul className="divide-y divide-line text-sm">{history.slice(0, 6).map((h) => (
-            <li key={h.id}><button className="flex w-full items-center justify-between py-2.5 text-left" onClick={() => { setPayment(h); setStep(h.state === 'awaiting_payment' && h.canPay ? 'review' : 'track'); }}>
-              <span>{money(h.fiatAmount, h.fiatCurrency)} · <span className="text-muted">{h.destination.beneficiary ?? h.destination.country}</span></span><Badge tone={h.state === 'completed' ? 'success' : h.state === 'needs_review' ? 'warning' : TERMINAL.has(h.state) ? 'danger' : 'info'}>{h.state.replace(/_/g, ' ')}</Badge></button></li>))}</ul>
-        </Panel>
+      {history.length > 0 && (step === 'scan' || step === 'setup') && (
+        <section className={`mt-12 ${step === 'setup' ? 'pay-col' : ''}`}>
+          <div className="section-head"><h2>Recent payments</h2></div>
+          <ul className="rows">{history.slice(0, 6).map((h) => (
+            <li key={h.id}><button className="row-link !grid-cols-[minmax(0,1fr)_auto]" disabled={busy} onClick={() => run(async () => {
+              const fresh = await pay.get(h.id);
+              setPayment(fresh);
+              setStep(fresh.state === 'awaiting_payment' && fresh.canPay ? 'review' : 'track');
+            })}>
+              <span><b>{h.destination.beneficiary ?? h.destination.country}</b><small>{money(h.fiatAmount, h.fiatCurrency)} · {h.reference}</small></span>
+              <Badge tone={stateTone(h.state)}>{stateLabel(h.state)}</Badge>
+            </button></li>))}</ul>
+        </section>
       )}
     </div>
   );

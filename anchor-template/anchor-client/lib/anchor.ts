@@ -26,7 +26,7 @@ export async function startSell(session: SettlementSession, amount: string, asse
 }
 
 // ── Customer-language transaction view ──────────────────────────────────────────
-export type Phase = 'awaiting_payment' | 'payment_received' | 'processing' | 'completing' | 'completed' | 'failed' | 'refunded';
+export type Phase = 'awaiting_payment' | 'payment_received' | 'processing' | 'on_hold' | 'completing' | 'completed' | 'failed' | 'refunded';
 
 export interface CustomerTx {
   id: string;
@@ -104,7 +104,10 @@ function toPhase(kind: 'buy' | 'sell', status: string): Phase {
   const s = status.toLowerCase();
   if (s === 'completed') return 'completed';
   if (s === 'refunded') return 'refunded';
-  if (s === 'error' || s === 'expired') return 'failed';
+  // SEP-24 terminal failures: without these a refused transfer would show a spinner forever.
+  if (['error', 'expired', 'no_market', 'too_small', 'too_large'].includes(s)) return 'failed';
+  // A compliance review: the customer should know it is paused on purpose, not stuck.
+  if (s === 'on_hold') return 'on_hold';
   if (s === 'pending_stellar') return 'completing';
   if (s === 'pending_anchor' || s === 'pending_external') return 'processing';
   if (s.startsWith('pending_user')) return 'awaiting_payment';

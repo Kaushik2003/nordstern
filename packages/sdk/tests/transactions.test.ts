@@ -229,11 +229,9 @@ describe('waitForTerminal / waitForStatus', () => {
 // ─── The mapping must not drift from the customer app's ────────────────────────
 describe('phase mapping parity with anchor-client (no duplicated business rules)', () => {
   const file = fileURLToPath(new URL('../../../anchor-template/anchor-client/lib/anchor.ts', import.meta.url));
-  /** Deliberate, documented deviations: SEP-24 terminal failures the app currently shows as "processing" forever. */
-  const DEVIATIONS: Record<string, { app: string; sdk: string }> = {
-    no_market: { app: 'processing', sdk: 'failed' }, too_small: { app: 'processing', sdk: 'failed' }, too_large: { app: 'processing', sdk: 'failed' },
-  };
-  it.skipIf(!existsSync(file))('is identical to anchor-client toPhase except the listed terminal-state corrections', () => {
+  /** Deliberate, documented deviations. None today: the app and the SDK map every status the same way. */
+  const DEVIATIONS: Record<string, { app: string; sdk: string }> = {};
+  it.skipIf(!existsSync(file))('is identical to anchor-client toPhase', () => {
     const src = readFileSync(file, 'utf8');
     const m = /function toPhase\([^)]*\)[^{]*\{([\s\S]*?)\n\}/.exec(src);
     expect(m, 'could not find toPhase in anchor-client: update this parity test with the file').not.toBeNull();

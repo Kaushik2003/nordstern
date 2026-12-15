@@ -27,7 +27,10 @@ function phase(status: string): string {
   const s = status.toLowerCase();
   if (s === 'completed') return 'completed';
   if (s === 'refunded') return 'refunded';
-  if (s === 'error' || s === 'expired') return 'failed';
+  // SEP-24 terminal failures: without these a refused transfer would show a spinner forever.
+  if (['error', 'expired', 'no_market', 'too_small', 'too_large'].includes(s)) return 'failed';
+  // A compliance review: the customer should know it is paused on purpose, not stuck.
+  if (s === 'on_hold') return 'on_hold';
   if (s === 'pending_stellar') return 'completing';
   if (s === 'pending_anchor' || s === 'pending_external') return 'processing';
   if (s.startsWith('pending_user') || s === 'incomplete') return 'awaiting_payment';
@@ -58,6 +61,9 @@ function toCustomerTx(tx: Record<string, any>) {
     kind,
     phase: phase(String(tx.status ?? '')),
     assetAmount: asset,
+    fee: tx.amount_fee?.asset && amt(tx.amount_fee) != null
+      ? `${amt(tx.amount_fee)} ${String(tx.amount_fee.asset).split(':')[1] ?? tx.amount_fee.asset}`
+      : null,
     inrAmount: inr,
     reference: String(tx.id ?? '').slice(0, 8).toUpperCase() || null,
     createdAt: tx.started_at ?? null,

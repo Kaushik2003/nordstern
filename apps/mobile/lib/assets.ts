@@ -18,7 +18,7 @@ export const META: Record<AssetSym, AssetMeta> = {
   XLM: { name: 'Stellar Lumens', color: '#5B54C9', chg: '+3.24%', up: true, issuer: 'Native asset' },
   USDC: { name: 'USD Coin', color: '#2775CA', chg: '0.00%', up: true, issuer: 'Circle' },
   EURC: { name: 'Euro Coin', color: '#1A4D8F', chg: '+0.12%', up: true, issuer: 'Circle' },
-  INRC: { name: 'Indian Rupee', color: '#00B39F', chg: '0.00%', up: true, issuer: 'Meridian' },
+  INRC: { name: 'Indian Rupee', color: '#4A4A4A', chg: '0.00%', up: true, issuer: 'Meridian' },
 };
 
 /** Home-screen token order. */

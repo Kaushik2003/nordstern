@@ -23,7 +23,7 @@ export default function TabLayout() {
           borderTopColor: c.border,
           borderTopWidth: 1,
         },
-        tabBarLabelStyle: { fontFamily: Font.bodySemibold, fontSize: 11 },
+        tabBarLabelStyle: { fontFamily: Font.bodySemibold, fontSize: 12 },
         sceneStyle: { backgroundColor: c.canvas },
       }}>
       <Tabs.Screen name="index" options={{ title: 'Wallet', tabBarIcon: tab('walletTab') }} />

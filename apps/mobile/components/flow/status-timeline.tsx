@@ -35,7 +35,7 @@ export function StatusTimeline({ rows }: { rows: TimelineRow[] }) {
                 alignItems: 'center',
                 justifyContent: 'center',
               }}>
-              {r.state === 'done' && <Icon name="check" size={14} color="#fff" strokeWidth={3} />}
+              {r.state === 'done' && <Icon name="check" size={14} color={c.canvas} strokeWidth={3} />}
             </View>
             <AppText color={text} style={{ fontSize: 14 }}>
               {r.label}

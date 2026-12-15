@@ -26,9 +26,13 @@ export function PrimaryButton({
     <Pressable
       onPress={off ? undefined : onPress}
       disabled={off}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ disabled: !!off, busy: !!loading }}
       style={({ pressed }) => [
         {
-          height: 52,
+          minHeight: 52,
+          paddingVertical: 12,
           borderRadius: 999,
           alignItems: 'center',
           justifyContent: 'center',
@@ -37,7 +41,7 @@ export function PrimaryButton({
         style,
       ]}>
       {loading ? (
-        <ActivityIndicator color={c.canvas} />
+        <ActivityIndicator color={c.text2} />
       ) : (
         <AppText variant="title" color={off ? c.text3 : '#1A1A1A'}>
           {label}
@@ -61,10 +65,13 @@ export function SecondaryButton({
   const { c } = useTheme();
   return (
     <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
       onPress={onPress}
       style={({ pressed }) => [
         {
-          height: 52,
+          minHeight: 52,
+          paddingVertical: 12,
           borderRadius: 16,
           alignItems: 'center',
           justifyContent: 'center',
@@ -86,11 +93,13 @@ export function SecondaryButton({
 export function CircleButton({
   onPress,
   size = 38,
+  accessibilityLabel,
   children,
   style,
 }: {
   onPress?: () => void;
   size?: number;
+  accessibilityLabel?: string;
   children: React.ReactNode;
   style?: ViewStyle;
 }) {
@@ -98,6 +107,9 @@ export function CircleButton({
   return (
     <Pressable
       onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
+      hitSlop={Math.max(0, (48 - size) / 2)}
       style={({ pressed }) => [
         {
           width: size,

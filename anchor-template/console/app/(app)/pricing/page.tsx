@@ -34,8 +34,8 @@ interface Strategy {
 // the page keeps the two apart instead of presenting them as one live form. unit 'ASSET' renders the anchor's asset code.
 interface F { key: keyof Strategy; label: string; hint: string; unit?: string }
 const APPLIED: F[] = [
-  { key: 'minDeposit', label: 'Minimum purchase', hint: 'Smaller orders are refused.', unit: 'ASSET' },
-  { key: 'maxDeposit', label: 'Maximum purchase', hint: 'Larger orders are refused.', unit: 'ASSET' },
+  { key: 'minDeposit', label: 'Minimum order', hint: 'Counted in the asset (USDC), not rupees, and applied to both buying and selling. Smaller orders are refused.', unit: 'ASSET' },
+  { key: 'maxDeposit', label: 'Maximum order', hint: 'Counted in the asset (USDC), not rupees, and applied to both buying and selling. Larger orders are refused.', unit: 'ASSET' },
 ];
 const RECORDED: F[] = [
   { key: 'percentageFee', label: 'Percentage fee', hint: 'Proposed fee per transaction.', unit: '%' },

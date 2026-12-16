@@ -74,11 +74,13 @@ export default function BuyPage() {
 
   // Validate the amount against the anchor's operational bounds, live.
   const nAmount = Number(amount);
+  // Limits are counted in the asset (USDC), not rupees; show the rupee value so nobody reads 200 USDC as Rs 200.
+  const approxInr = (n: number) => { const r = Number(quote?.inrPerUnit); return Number.isFinite(r) && r > 0 ? ` (about ₹${Math.round(n * r).toLocaleString('en-IN')})` : ''; };
   const limitError =
     limits.min != null && nAmount > 0 && nAmount < limits.min
-      ? `Minimum is ${limits.min} ${brand.assetCode}`
+      ? `Minimum is ${limits.min} ${brand.assetCode}${approxInr(limits.min)}`
       : limits.max != null && nAmount > limits.max
-        ? `Maximum is ${limits.max} ${brand.assetCode}`
+        ? `Maximum is ${limits.max} ${brand.assetCode}${approxInr(limits.max)}`
         : '';
 
   // Poll transaction status during processing.

@@ -73,11 +73,13 @@ export function Demo() {
   if (!client) return <div className="notice err" role="alert"><b>This example is not configured</b>{boot.error}</div>;
   return (
     <>
-      <header className="top">
-        <h1>NordStern SDK example</h1>
-        <span className="badge warn">Testnet</span>
+      <header className="hero">
+        <div>
+          <h1>Buy or sell USDC through any NordStern anchor</h1>
+          <p className="lede">Find an anchor, compare prices, then buy or sell from your own wallet. Nothing here uses real money.</p>
+        </div>
+        <img src="/art/scene-server.svg" alt="" className="hero-art" />
       </header>
-      <p className="lede">Find an anchor, compare prices, then buy or sell from your own wallet. Nothing here uses real money.</p>
       {error && <div className={`notice page-notice ${error.severity === 'warn' ? 'warn' : 'err'}`} role="alert"><b>{error.title}</b>{error.detail}</div>}
 
       <Step n={1} title="Choose an anchor" hint="An anchor swaps rupees for an asset on Stellar, and back. This list comes from the NordStern aggregator." done={!!anchor}>

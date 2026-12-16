@@ -24,6 +24,7 @@ ENV API_URL=http://platform-api:4000
 
 COPY --from=builder /app/admin-console/.next/standalone ./
 COPY --from=builder /app/admin-console/.next/static ./admin-console/.next/static
+COPY --from=builder /app/admin-console/public ./admin-console/public
 
 EXPOSE 3000
 CMD ["node", "admin-console/server.js"]

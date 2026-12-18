@@ -73,12 +73,12 @@ Production gates already tracked in `docs/runbooks/ReleaseReadiness.md`: live Ca
 - Repository: https://github.com/manovHacksaw/nordstern
 - Documentation (in repo): `README.md`, `docs/submission/`, `demo/local/README.md`, `packages/sdk/README.md`, `apps/docs/content/docs/`
 - Project website: https://www.nordstern.live
-- Hosted testnet platform (AWS, Sydney): https://register.nordstern.live (founders), https://admin.nordstern.live (staff), API at https://api.nordstern.live
+- Hosted testnet platform: it ran on AWS (Sydney) and is **switched off to save costs**. The demo video shows it running: https://www.youtube.com/watch?v=4VGmBY0EjHY
 - Demo video: https://www.youtube.com/watch?v=4VGmBY0EjHY
 
 ## What is real and what is simulated (be precise)
 - **Live testnet integrations (real):** Stellar testnet transactions, Soroban contracts and smart wallets, SEP-45, Anchor Platform 5.0.1, Reflector oracle reads (read-only reads of Reflector's mainnet contracts, nothing submitted; the testnet fiat oracle has no INR feed), the Gaian **sandbox** API with real testnet USDC, WebAuthn passkeys (automated runs use a headless virtual authenticator).
 - **Simulated rails (labelled):** fiat deposit (UPI), KYC, the INR payout and the anchor's INR rate are mock adapters in the demo; the production launch gate refuses them. Gaian is its sandbox: no real fiat reaches a real recipient. **No mainnet, no real money.**
-- **Deployed on testnet:** the platform runs on AWS (EC2 for the services, RDS for the databases) behind HTTPS at `register.`, `admin.` and `api.nordstern.live`, and each launched anchor is served at `<slug>.nordstern.live`. Provisioning a new anchor was run end to end against it. The passkey and Gaian runs are still shown from the reproducible local stack.
+- **Deployed on testnet, now switched off:** the platform ran on AWS (EC2 for the services, RDS for the databases) behind HTTPS at `register.`, `admin.` and `api.nordstern.live`, with each launched anchor served at `<slug>.nordstern.live`. Provisioning a new anchor was run end to end against it, as shown in the demo video. The servers are off to save costs. The passkey and Gaian runs are still shown from the reproducible local stack.
 - **Known gap, found by our own B6 run (F1):** against Anchor Platform 5.0.1 the SDK's withdrawal *payment* path refuses to pay (safe, nothing sent) because the business server does not yet write the locked terms back to the Anchor Platform. SDK payment and crash recovery are proven by the SDK suites and the loopback simulator; the anchor side of a withdrawal is proven live.
 - **Not yet demonstrated:** B6 against an independently provisioned anchor (our own stack is what the B6 suites ran against). The hosted stack uses the DIDIT sandbox and Razorpay test mode, because the launch gate refuses mock rails.

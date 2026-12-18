@@ -6,9 +6,11 @@
 
 **Anchor-infrastructure-as-a-service · `@nordstern/sdk` · Reflector price safeguards · gasless passkey wallets · Gaian QR payments**
 
-[Submission summary](docs/submission/Submission.md) · [Architecture diagrams](docs/submission/Architecture.md) · [Run the demo](demo/local/README.md) · [Evidence](docs/submission/EVIDENCE.md) · [Docs](apps/docs/content/docs/index.mdx) · [Demo video](https://www.youtube.com/watch?v=4VGmBY0EjHY) · [Website](https://www.nordstern.live) · [Hosted testnet platform](https://register.nordstern.live)
+[Submission summary](docs/submission/Submission.md) · [Architecture diagrams](docs/submission/Architecture.md) · [Run the demo](demo/local/README.md) · [Evidence](docs/submission/EVIDENCE.md) · [Docs](apps/docs/content/docs/index.mdx) · [Demo video](https://www.youtube.com/watch?v=4VGmBY0EjHY) · [Website](https://www.nordstern.live)
 
 *Built for the **Build Your Bridge** hackathon. Everything new runs on **Stellar testnet**; fiat rails in the demo are simulated and labelled.*
+
+> **The AWS deployment is switched off to save costs.** The platform was deployed and tested on AWS (testnet), and the **[demo video](https://www.youtube.com/watch?v=4VGmBY0EjHY)** shows it running end to end. You can also run everything yourself from this repository (see *Try it* below).
 
 ![NordStern home page: the whole system drawn as one town](docs/design/screens/home.png)
 
@@ -49,9 +51,9 @@ New for this hackathon (built Dec 8 onward; see [what is new](docs/submission/Su
 | Passkey smart wallet, SEP-45, deposit to the `C...` address, gasless creation, backup-signer recovery | **Live testnet** (automated runs use a headless *virtual* passkey) |
 | "Pay abroad" settled through Gaian | **Live** against the Gaian **sandbox** with real **testnet** USDC; no real fiat reaches a real recipient |
 | Fiat deposit (UPI), KYC, INR payout, the anchor's INR rate | **Simulated** (mock adapters, labelled; the production launch gate refuses them) |
-| The platform deployed on AWS (Sydney): founder console, admin console, API, aggregator, and per-anchor stacks at `<slug>.nordstern.live`, with trusted HTTPS certificates | **Live testnet.** Application, approval, launch and provisioning of a new anchor were run end to end against the hosted stack (about a minute to go live) |
-| Founder and admin consoles, customer app, operator console | **Hosted on testnet** with DIDIT sandbox KYC and Razorpay test mode. The launch gate refuses mock rails by design, so these need test credentials |
-| [nordstern.live](https://www.nordstern.live) | The project's marketing website. The running platform is at [register.nordstern.live](https://register.nordstern.live) (founders) and [admin.nordstern.live](https://admin.nordstern.live) (staff), with its API at `api.nordstern.live` |
+| The platform deployed on AWS (Sydney): founder console, admin console, API, aggregator, and per-anchor stacks at `<slug>.nordstern.live`, with trusted HTTPS certificates | **Testnet, shown in the [demo video](https://www.youtube.com/watch?v=4VGmBY0EjHY).** Application, approval, launch and provisioning of a new anchor were run end to end against the hosted stack (about a minute to go live). The AWS servers are now switched off to save costs |
+| Founder and admin consoles, customer app, operator console | **Ran hosted on testnet** with DIDIT sandbox KYC and Razorpay test mode. The launch gate refuses mock rails by design, so these need test credentials |
+| [nordstern.live](https://www.nordstern.live) | The project's website. The hosted platform (`register.`, `admin.` and `api.nordstern.live`) is switched off to save costs; see the demo video |
 
 ## Try it (about 15 minutes, Docker + Node 20+)
 

@@ -12,7 +12,7 @@ Infrastructure that lets any business become a Stellar anchor in minutes, plus o
 NordStern provisions a full Stellar anchor (Anchor Platform, business server, customer app, operator console) per business, and ships `@nordstern/sdk` to discover and use those anchors. New: Reflector price guard, Smart Account Kit passkey wallets with SEP-45, and Gaian QR payments. Stellar testnet.
 
 ## Tracks and ecosystem tools
-- Tracks: **Open / Builder Tools** (SDK, anchor provisioning, aggregator) and **Stellar Payments with Fystack & Gaian** (Gaian integration).
+- Track: **Build Your Bridge** (anchor provisioning, the SDK and the aggregator).
 - Ecosystem tools combined: **Reflector** and **Smart Wallets (Smart Account Kit)**, plus **Gaian**. We use `stellar/smart-account-kit`; the hackathon page links kalepail/passkey-kit, so we do not claim Passkey Kit by name and have asked (`RemainingDecisions.md`) whether Smart Account Kit counts.
 
 ## Problem statement
@@ -72,12 +72,13 @@ Production gates already tracked in `docs/runbooks/ReleaseReadiness.md`: live Ca
 ## Links
 - Repository: https://github.com/manovHacksaw/nordstern
 - Documentation (in repo): `README.md`, `docs/submission/`, `demo/local/README.md`, `packages/sdk/README.md`, `apps/docs/content/docs/`
-- Project website (marketing site only, not a deployment of this platform): https://www.nordstern.live
-- Demo video: to be added by the team after recording.
+- Project website: https://www.nordstern.live
+- Hosted testnet platform (AWS, Sydney): https://register.nordstern.live (founders), https://admin.nordstern.live (staff), API at https://api.nordstern.live
+- Demo video: https://www.youtube.com/watch?v=4VGmBY0EjHY
 
 ## What is real and what is simulated (be precise)
 - **Live testnet integrations (real):** Stellar testnet transactions, Soroban contracts and smart wallets, SEP-45, Anchor Platform 5.0.1, Reflector oracle reads (read-only reads of Reflector's mainnet contracts, nothing submitted; the testnet fiat oracle has no INR feed), the Gaian **sandbox** API with real testnet USDC, WebAuthn passkeys (automated runs use a headless virtual authenticator).
 - **Simulated rails (labelled):** fiat deposit (UPI), KYC, the INR payout and the anchor's INR rate are mock adapters in the demo; the production launch gate refuses them. Gaian is its sandbox: no real fiat reaches a real recipient. **No mainnet, no real money.**
-- **Not a deployment:** nordstern.live is the marketing website. The updated platform is shown from the reproducible local stack and the demo video.
+- **Deployed on testnet:** the platform runs on AWS (EC2 for the services, RDS for the databases) behind HTTPS at `register.`, `admin.` and `api.nordstern.live`, and each launched anchor is served at `<slug>.nordstern.live`. Provisioning a new anchor was run end to end against it. The passkey and Gaian runs are still shown from the reproducible local stack.
 - **Known gap, found by our own B6 run (F1):** against Anchor Platform 5.0.1 the SDK's withdrawal *payment* path refuses to pay (safe, nothing sent) because the business server does not yet write the locked terms back to the Anchor Platform. SDK payment and crash recovery are proven by the SDK suites and the loopback simulator; the anchor side of a withdrawal is proven live.
-- **Not demonstrated:** the founder/admin consoles end to end (they need real DIDIT, Razorpay and email credentials by design), and B6 against an independently provisioned anchor. See `RemainingDecisions.md`.
+- **Not yet demonstrated:** B6 against an independently provisioned anchor (our own stack is what the B6 suites ran against). The hosted stack uses the DIDIT sandbox and Razorpay test mode, because the launch gate refuses mock rails. See `RemainingDecisions.md`.

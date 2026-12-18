@@ -1,6 +1,6 @@
 # Gaian G0: sandbox verification (no integration code)
 
-Purpose: answer, with evidence, the questions in `docs/architecture/GaianIntegrationPlan.md` §3 before any of G1-G7 is built. Nothing here
+Purpose: answer, with evidence, the open questions about the Gaian integration. Nothing here
 is imported by the business-server; it is a standalone, read-mostly probe.
 
 ## Safety

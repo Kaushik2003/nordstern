@@ -8,7 +8,7 @@ import {
 // ─── Stellar provisioning ──────────────────────────────────────────────────────
 // Extracted from the old tenants.ts and scripts/setup-testnet.mjs so the factory
 // and the CLI share one implementation. Testnet-only (Friendbot); mainnet is a
-// deliberate later config swap (AGENTS.md §7).
+// deliberate later config swap.
 
 const HORIZON_URL        = process.env.HORIZON_URL        ?? 'https://horizon-testnet.stellar.org';
 const FRIENDBOT_URL      = process.env.FRIENDBOT_URL      ?? 'https://friendbot.stellar.org';

@@ -90,7 +90,7 @@ Files: `platform/api/src/lib/slug.ts` (`RESERVED_SLUGS`/`isReservedSlug`),
 - **USDC label** cosmetic inconsistency (#15) — real values, wrong unit label in some views.
 - **No metrics / thin audit** — logging + health only.
 
-## Explicitly NOT in this deploy (separate go-live gate — AGENTS.md §7)
+## Explicitly NOT in this deploy (separate go-live gate)
 Mainnet, real PSP disbursement, live FX, the EKS/Helm/ArgoCD path (`anchor-template/infra`,
 authored-not-wired).
 

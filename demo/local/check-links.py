@@ -4,7 +4,7 @@ External http(s) links are not fetched. Vendored third-party docs (docs/ecosyste
 import re, subprocess, sys, os, urllib.parse
 repo = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else '.')
 files = subprocess.run(['git', '-C', repo, 'ls-files', '*.md', '*.mdx'], capture_output=True, text=True).stdout.split('\n')
-SKIP = re.compile(r'^(docs/ecosystem/|docs/SEP_GUIDE/|docs/Admin_Guide/|docs/API_References/|anchor-platform/|docs/independent_research/|node_modules/)')
+SKIP = re.compile(r'^(docs/ecosystem/|docs/SEP_GUIDE/|docs/Admin_Guide/|docs/API_References/|anchor-platform/|node_modules/)')
 LINK = re.compile(r'(?<!\!)\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)|(?<=\!)\[[^\]]*\]\(([^)\s]+)\)')
 def slug(h): h = re.sub(r'[`*_]', '', h.strip().lower()); h = re.sub(r'[^\w\s-]', '', h); return re.sub(r'\s', '-', h)
 anch = {}

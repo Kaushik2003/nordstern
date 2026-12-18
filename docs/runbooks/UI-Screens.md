@@ -2,7 +2,7 @@
 
 For anyone redesigning NordStern screens (and the demo app). Every path is relative to the repository root. Everything runs on **Stellar testnet**; nothing here moves real money. Facts below were read from the code and confirmed by clicking through a platform-provisioned anchor on 2026-12-13. Anything I could not confirm is marked **(unverified)**.
 
-**The rule for design work:** change how screens look and read, not what they do. The product is frozen for the hackathon (see `docs/submission/RemainingDecisions.md`). Wording that protects money or states the truth must stay true (see section 7).
+**The rule for design work:** change how screens look and read, not what they do. The product is frozen for the hackathon. Wording that protects money or states the truth must stay true (see section 7).
 
 ---
 

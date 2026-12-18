@@ -42,8 +42,6 @@ Thumbs.db
 .bash_history
 
 .mcp.json
-# Personal Claude Code local settings (never commit)
-.claude/settings.local.json
 
 # QR-payment e2e state (throwaway testnet wallet)
 

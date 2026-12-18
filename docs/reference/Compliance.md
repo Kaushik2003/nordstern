@@ -7,7 +7,7 @@
 > forces an assumption, make it a *named, swappable* config/adapter (see
 > `ARCHITECTURE.md` §4) and note the assumption here.
 
-Source material: `docs/independent_research/compliance.txt`,
+Source material: 
 `after-infra-setup.txt`, `offramp.txt`, `KYC_providers.txt`.
 
 ---
@@ -94,8 +94,8 @@ Using Cashfree Payouts / RazorpayX for fiat-out has its own KYC, 2FA, and
 reporting requirements, and moves **real, largely irreversible** money in
 production.
 - *Technical impact:* the `PayoutProvider` seam; sandbox-by-default; go-live
-  gating. *Current assumption:* **simulated payout**; see `AGENTS.md` §7 and the
-  Cashfree skills under `frontend/.claude/skills/` before any live payout work.
+  gating. *Current assumption:* **simulated payout**; see the project principles and the
+  the Cashfree go-live checklist before any live payout work.
 
 ---
 
@@ -108,4 +108,4 @@ production.
 - [ ] Payout provider live behind `PayoutProvider` with webhook signature
       verification and backend re-verification (Q7).
 - [ ] Network/asset/PSP env swapped to production **deliberately**, no hardcoded
-      prod endpoints; go-live checklist surfaced (`AGENTS.md` §7).
+      prod endpoints; go-live checklist surfaced.

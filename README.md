@@ -182,7 +182,7 @@ Concretely, **one platform provisions and operates many isolated anchor stacks.*
 
 > **Who it's for:** fintechs, wallets, and exchanges that want a compliant INR ↔ USDC ramp, and Stellar ecosystem/hackathon reviewers evaluating the architecture.
 >
-> **What it is *not*:** a crypto exchange, a consumer trading app, a custodial wallet, or a token launchpad. End users hold their own funds in third-party Stellar wallets (Lobstr, Vibrant, Freighter). See [`AGENTS.md`](AGENTS.md) §1 — the canonical source of truth for this repository.
+> **What it is *not*:** a crypto exchange, a consumer trading app, a custodial wallet, or a token launchpad. End users hold their own funds in third-party Stellar wallets (Lobstr, Vibrant, Freighter).
 
 ```
 ┌──────────── FOUNDER / OPERATOR / ADMIN ─────────────┐
@@ -279,7 +279,7 @@ One git repository, organized into `apps/` · `services` · `packages/` · `temp
 | Path | Role |
 |---|---|
 | [`platform/shared-ui/`](platform/shared-ui/), [`platform/shared-auth/`](platform/shared-auth/) | Shared UI primitives + auth helpers used by both platform consoles. |
-| [`packages/design-system/`](packages/design-system/) | Brand + design-system source and the Cashfree payment-integration skills (`.claude/skills/`). |
+| [`packages/design-system/`](packages/design-system/) | Brand + design-system source. |
 
 **Templates** — cloned per anchor at provision time
 | Path | Role |
@@ -545,7 +545,7 @@ With the platform up (`./scripts/dev.sh`), take an anchor from application to li
 | Money | **None — no real funds move** | Real funds — irreversible; a deliberate go-live gate |
 | Compose | `infrastructure/docker/platform.yml` | `+ infrastructure/docker/production.yml` overlay |
 
-> Testnet/sandbox is the **default**, and moving real money is a deliberate, reviewed change ([`AGENTS.md`](AGENTS.md) §7). Production readiness is tracked honestly in [`PRODUCTION_READINESS.md`](docs/reference/Readiness.md).
+> Testnet/sandbox is the **default**, and moving real money is a deliberate, reviewed change. Production readiness is tracked honestly in [`PRODUCTION_READINESS.md`](docs/reference/Readiness.md).
 
 ---
 
@@ -614,13 +614,11 @@ The platform-wide capture list below is a manifest for a future full-stack recor
 
 | Topic | Document |
 |---|---|
-| Canonical product spec (read first) | [`AGENTS.md`](AGENTS.md) |
 | Architecture (services, ports, data flow) | [`docs/architecture/Architecture.md`](docs/architecture/Architecture.md) |
 | Plain-English platform walkthrough | [`docs/guides/Walkthrough.md`](docs/guides/Walkthrough.md) |
 | Identity & KYC design | [`docs/architecture/Identity.md`](docs/architecture/Identity.md) |
 | Kubernetes target architecture | [`docs/architecture/Platform.md`](docs/architecture/Platform.md) |
 | Production readiness matrix | [`docs/reference/Readiness.md`](docs/reference/Readiness.md) |
-| Roadmap | [`docs/reference/Roadmap.md`](docs/reference/Roadmap.md) |
 | Disaster-recovery runbook | [`docs/runbooks/Recovery.md`](docs/runbooks/Recovery.md) |
 | Manual product test plan | [`docs/guides/Testing.md`](docs/guides/Testing.md) |
 | Compliance open questions | [`docs/reference/Compliance.md`](docs/reference/Compliance.md) |
@@ -665,13 +663,11 @@ The platform-wide capture list below is a manifest for a future full-stack recor
 
 **Can I run just one anchor without the whole platform?** The per-anchor stack lives in `anchor-template/` (see its [`Makefile`](anchor-template/Makefile) and [`README.md`](anchor-template/README.md)); the platform is what provisions and operates many of them.
 
-**Where's the single source of truth for intent?** [`AGENTS.md`](AGENTS.md). When code and docs disagree, that file wins.
-
 ---
 
 ## Contributing
 
-- **Read [`AGENTS.md`](AGENTS.md) first** — it's the canonical guidance for humans and coding agents and overrides assumptions. `CLAUDE.md` imports it.
+- **Read the architecture doc first** ([`docs/architecture/Architecture.md`](docs/architecture/Architecture.md)).
 - **Respect the seams.** To add a KYC provider, payout rail, or UPI method, extend the *adapter interface* with a working mock default and put the vendor behind it — never scatter vendor SDK calls through core flows.
 - **Keep testnet/sandbox the default** and gate anything that moves real money.
 - **Match the surrounding stack** — TS/Express + Stellar SDK for backend services, App-Router Next.js for frontends.

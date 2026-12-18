@@ -4,7 +4,7 @@ import { PayoutNotSentError, PayoutOutcomeUnknownError, PayoutProvider, PayoutRe
 // Real INR disbursal behind the PayoutProvider seam. Selected via
 // PAYOUT_PROVIDER=cashfree; gated on CASHFREE_APP_ID + CASHFREE_SECRET (without
 // them this throws and the operator stays on mock). Follows the repo's Cashfree
-// skills (frontend/.claude/skills/cashfree-skills/payouts).
+// skills (the Cashfree payouts docs).
 //
 // Payouts are ASYNC: POST /transfers returns RECEIVED, final status arrives on the
 // TRANSFER_SUCCESS/FAILED webhook (see webhooks.ts, HMAC-SHA256 verified). So
@@ -15,7 +15,7 @@ import { PayoutNotSentError, PayoutOutcomeUnknownError, PayoutProvider, PayoutRe
 // Go-live (do NOT call production-ready until done): swap CASHFREE_BASE_URL to
 // https://api.cashfree.com/payout + PROD_ keys, complete KYC, whitelist prod
 // webhook IPs, enable IP-whitelist/RSA 2FA, backend re-verify status, remove test
-// VPAs. See frontend/.claude/skills/cashfree-skills/pg/go-live.
+// VPAs. See the Cashfree go-live checklist.
 
 const BASE   = process.env.CASHFREE_BASE_URL ?? 'https://sandbox.cashfree.com/payout';
 const APP_ID = process.env.CASHFREE_APP_ID ?? '';

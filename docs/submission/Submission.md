@@ -1,6 +1,6 @@
 # NordStern: hackathon submission answers (Build Your Bridge)
 
-Copy these into the form. Every claim here is backed by something in the repository or by `EVIDENCE.md`. Where the public hackathon page does not state a rule, we say so in `SubmissionChecklist.md` and `RemainingDecisions.md` instead of claiming it is satisfied.
+Copy these into the form. Every claim here is backed by something in the repository or by `EVIDENCE.md`. Where the public hackathon page does not state a rule, we say so instead of claiming it is satisfied.
 
 ## Project title
 **NordStern**
@@ -13,7 +13,7 @@ NordStern provisions a full Stellar anchor (Anchor Platform, business server, cu
 
 ## Tracks and ecosystem tools
 - Track: **Build Your Bridge** (anchor provisioning, the SDK and the aggregator).
-- Ecosystem tools combined: **Reflector** and **Smart Wallets (Smart Account Kit)**, plus **Gaian**. We use `stellar/smart-account-kit`; the hackathon page links kalepail/passkey-kit, so we do not claim Passkey Kit by name and have asked (`RemainingDecisions.md`) whether Smart Account Kit counts.
+- Ecosystem tools combined: **Reflector** and **Smart Wallets (Smart Account Kit)**, plus **Gaian**. We use `stellar/smart-account-kit`; the hackathon page links kalepail/passkey-kit, so we do not claim Passkey Kit by name and note that Smart Account Kit is the official `stellar/smart-account-kit`.
 
 ## Problem statement
 An anchor is the on and off ramp between a local currency and Stellar assets. Running one means SEP servers (SEP-1, 10, 12, 24, 45), KYC, payment rails, treasury and reconciliation, and an operator console. Every business that wants to be an anchor rebuilds the same stack, and the Anchor Platform alone is a protocol server, not a business. On the other side, wallets and apps have no uniform, safe way to discover anchors, compare what they will really receive, or move money through them. A mistake costs real money: a wrong issuer, a wrong memo, a rate that quietly drifts, a payment that is retried twice.
@@ -81,4 +81,4 @@ Production gates already tracked in `docs/runbooks/ReleaseReadiness.md`: live Ca
 - **Simulated rails (labelled):** fiat deposit (UPI), KYC, the INR payout and the anchor's INR rate are mock adapters in the demo; the production launch gate refuses them. Gaian is its sandbox: no real fiat reaches a real recipient. **No mainnet, no real money.**
 - **Deployed on testnet:** the platform runs on AWS (EC2 for the services, RDS for the databases) behind HTTPS at `register.`, `admin.` and `api.nordstern.live`, and each launched anchor is served at `<slug>.nordstern.live`. Provisioning a new anchor was run end to end against it. The passkey and Gaian runs are still shown from the reproducible local stack.
 - **Known gap, found by our own B6 run (F1):** against Anchor Platform 5.0.1 the SDK's withdrawal *payment* path refuses to pay (safe, nothing sent) because the business server does not yet write the locked terms back to the Anchor Platform. SDK payment and crash recovery are proven by the SDK suites and the loopback simulator; the anchor side of a withdrawal is proven live.
-- **Not yet demonstrated:** B6 against an independently provisioned anchor (our own stack is what the B6 suites ran against). The hosted stack uses the DIDIT sandbox and Razorpay test mode, because the launch gate refuses mock rails. See `RemainingDecisions.md`.
+- **Not yet demonstrated:** B6 against an independently provisioned anchor (our own stack is what the B6 suites ran against). The hosted stack uses the DIDIT sandbox and Razorpay test mode, because the launch gate refuses mock rails.

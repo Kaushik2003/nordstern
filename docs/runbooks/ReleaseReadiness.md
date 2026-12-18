@@ -44,7 +44,7 @@ Totals on the working tree: business-server 512 tests (incl. 16 new auth-wiring 
 - Other hits are placeholders: demo API-key strings seeded by the first migration (removed by the next one), test secrets in unit tests, the upstream Anchor Platform test keys (`kafka.key`, `secret_key.txt`) from the old vendored clone.
 - Synthetic KYC only (`SBX…` ids, example.com emails); no real personal KYC data.
 - **Pre-existing, already public:** 34 build-cache objects (`.next/cache` webpack packs, ~150 MB) in `origin/main` history. Scanned: no secrets. Repository bloat only; purge with `git filter-repo` if size matters (force-push, your decision).
-- Required regardless: **rotate** both Gaian key pairs and the throwaway-wallet secrets (they were displayed in screenshots / are on this machine). You said you will.
+- Required regardless: **rotate** both Gaian key pairs and the throwaway-wallet secrets.
 
 ### 3.4 The test-only wallet hook cannot be enabled in a production build
 Finding: with the flag unset the hook was still present in the shipped JS (read at runtime from an empty `process.env`). Hardened (commit `0197921`):

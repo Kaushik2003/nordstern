@@ -20,7 +20,7 @@ high-fidelity; matching the source removes guesswork and keeps copy/behaviour ex
 Anchors, assets/prices, activity, and quote math live in pure `lib/*` modules with
 typed exports (`ANCHORS`, `PRICES`, `depositQuote`, …). Data is verbatim from the
 prototype. **Why:** matches NordStern's "everything external is a swappable adapter"
-principle (AGENTS.md §6). A real SEP-1 anchor list / SEP-38 quote source can slot in
+principle. A real SEP-1 anchor list / SEP-38 quote source can slot in
 behind these signatures later without touching flow screens. This is a demo build —
 no real network, no funds, no Freighter signing.
 

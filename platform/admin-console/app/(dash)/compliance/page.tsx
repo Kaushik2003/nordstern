@@ -1,6 +1,6 @@
 import { PlannedPage } from '@/components/ui';
 
-// AGENTS.md §5: nothing here may state a legal conclusion. Registration fields are what a founder
+// the project principles: nothing here may state a legal conclusion. Registration fields are what a founder
 // told us, not a finding.
 export default function CompliancePage() {
   return <PlannedPage title="Compliance" desc="Open cases across every anchor."

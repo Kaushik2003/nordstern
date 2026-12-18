@@ -2,8 +2,8 @@
 
 > **STATUS: forward-looking target architecture. NOT the current MVP.**
 > The working system today is a *single* INR↔USDC anchor in `anchor-template/`
-> running on Docker Compose against testnet (see the 2026-07-02 pivot). `AGENTS.md`
-> §3 deliberately parks Kubernetes and multi-tenant onboarding. **This document is
+> running on Docker Compose against testnet (see the 2026-07-02 pivot). Kubernetes
+> and multi-tenant onboarding are deliberately parked. **This document is
 > the production design we grow *into*** once the single anchor is proven — the
 > "Anchor Network" phase of the platform architecture docs and the `nordstern-platform-vision`
 > memory (control / data / discovery planes). Read it as the destination, and use
@@ -840,7 +840,7 @@ balances. Double-entry accounting of customer funds lives **per anchor**.
   **legally fraught** across independent regulated entities: DPDP Act consent &
   purpose-limitation, cross-entity data sharing, who's the controller, retention.
   Offer it **only** with explicit user consent + a legal structure counsel approves —
-  never as silent default plumbing. `AGENTS.md` §3 explicitly parks the shared-KYC
+  never as silent default plumbing. the project principles explicitly parks the shared-KYC
   network. **(Flag for counsel — §17.)**
 
 ### 9.4 Transaction database — hybrid
@@ -930,7 +930,7 @@ add:** sub-accounts/roles with SoD, dynamic/rule-based pricing, refund & dispute
 handling, 3DS-equivalent step-up, campaign/discount codes, per-key scoped rate
 limits, downloadable audit trail, and a full **sandbox** mirroring production.
 **Guardrail:** anything that moves real money or goes live is **gated + dual-control**
-(§7 go-live in `AGENTS.md`), never a casual toggle.
+(the go-live gate), never a casual toggle.
 
 ---
 
@@ -939,7 +939,7 @@ limits, downloadable audit trail, and a full **sandbox** mirroring production.
 ### 12.1 What it is
 
 A **SEP-compatible wallet client + NordStern discovery client** — deliberately *not* a
-custodial wallet (per `AGENTS.md` §1: we don't custody keys). The user's Stellar
+custodial wallet (by design: we don't custody keys). The user's Stellar
 address is either their own external wallet or a **non-custodial** in-app key in the
 secure enclave. The app orchestrates discovery → hands off to the selected anchor's
 SEP-24 interactive flow.
@@ -1111,7 +1111,7 @@ tenant/cell gives auditors a clean per-entity boundary.
 ## 18. Phased implementation roadmap
 
 From today's single-anchor Compose MVP to the fleet platform above. **Do not skip
-phases** (`AGENTS.md` §10) — each assumes the prior seams.
+phases** — each assumes the prior seams.
 
 ```mermaid
 flowchart LR

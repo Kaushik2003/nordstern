@@ -91,7 +91,7 @@ Tick top to bottom. Concrete values for THIS pilot are inlined. Full detail live
 
 ## Phase 8 — After the demo
 - [ ] Stop the EC2 instance when idle (bills only EBS while stopped)
-- [ ] Do NOT enable mainnet / real PSP — that is a separate go-live gate (AGENTS.md §7)
+- [ ] Do NOT enable mainnet / real PSP — that is a separate go-live gate
 
 ---
 **Rollback / teardown:** `terraform destroy` (deletion protection off, skip-final-snapshot on

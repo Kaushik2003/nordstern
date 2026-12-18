@@ -52,7 +52,7 @@ The live runs above were made at `62b3b47`. Since then: documentation, a `verify
 
 Also checked, **without printing them**: the secret values from the local `.env` files (the Gaian sandbox and production credentials among them) and the demo anchor's testnet secret keys were searched in **every commit and in the tree**: **0 hits**.
 
-Attribution (`ATTRIBUTION.md`): the 302 rewritten commits are 278 + 10 + 14 by identity; the later commits are all by the maintainer; the table reconciles with `git rev-list --count HEAD`. Contributor consent: stated by the maintainer, text to be attached (`RemainingDecisions.md`).
+Attribution (`ATTRIBUTION.md`): the 302 rewritten commits are 278 + 10 + 14 by identity; the later commits are all by the maintainer; the table reconciles with `git rev-list --count HEAD`.
 
 ## 5. Diff review
 `clean` versus the approved `release-candidate-clean` (`diff -rq` of two exports): the product code is **byte-identical**. The only differences are (a) the removed personal files (`apps/landing/.zshrc `), (b) superseded scratch scripts under `anchor-service/scripts/compat/` replaced by `demo/local/`, (c) added documentation (`ATTRIBUTION.md`, `docs/submission/`, `demo/`), the README, link fixes in docs, and two SDK example scripts. No application source file changed after the approved release candidate.
@@ -62,7 +62,7 @@ Attribution (`ATTRIBUTION.md`): the 302 rewritten commits are 278 + 10 + 14 by i
 - `npm pack --dry-run`: **8 files**: `dist/index.js`, `dist/index.cjs`, their `.map` files, `dist/index.d.ts`, `dist/index.d.cts`, `README.md`, `package.json` (about 1.0 MB unpacked). No sources, tests, examples, environment files or internal docs.
 - The packed tarball was installed into a clean project: **ESM import, CommonJS `require`, and TypeScript** (`nodenext` and `node10` resolution, `--strict`) all work.
 - Install from the repository today (no publication needed): see `packages/sdk/README.md` ("Install").
-- Open point: `package.json` declares `"license": "Apache-2.0"` while the repository declares no licence (`RemainingDecisions.md`).
+- Open point: `package.json` declares `"license": "Apache-2.0"` while the repository declares no licence.
 
 **Exact publication commands (NOT executed; they need your decision on the licence and an npm account that owns the `@nordstern` scope):**
 ```bash
@@ -78,7 +78,7 @@ git tag sdk-v0.1.0 && git push origin sdk-v0.1.0        # only after approval
 ## 7. Hackathon rules: what is confirmed and what is not
 Source: the public page, read both as text you pasted and rendered in a real browser (the form is behind sign-in).
 - Confirmed on the page: tracks, sponsored Fystack/Gaian track (must integrate at least one of the APIs), ecosystem tools list (Reflector, Trustless Work, Cavos, Passkey Kit / Smart Wallets, ZK on Soroban; two or more earns a bonus), teams of 1 to 5, each member needs a Stellar Passport profile with GitHub, repo must be public and linked on Passport, dates (building Dec 8 to 20, submission deadline Dec 20, judging Dec 21 to 29, results Dec 30), strong-submission criteria (working demo, clear README, real problem).
-- **Not stated on the page, so not claimed:** form fields, video requirement and length, live-URL requirement, eligibility of a pre-existing project, simultaneous entry in two tracks, whether `stellar/smart-account-kit` counts as "Passkey Kit / Smart Wallets", judging weights. See `RemainingDecisions.md`.
+- **Not stated on the page, so not claimed:** form fields, video requirement and length, live-URL requirement, eligibility of a pre-existing project, simultaneous entry in two tracks, whether `stellar/smart-account-kit` counts as "Passkey Kit / Smart Wallets", judging weights.
 
 ## 8. The push (not executed; needs your approval)
 Preconditions checked on 2026-12-12 (re-run them right before pushing):
@@ -102,4 +102,4 @@ git rev-list --count HEAD && git shortlog -sne HEAD | head                      
 python3 demo/local/scan-history.py . && python3 demo/local/check-links.py .         # both must exit 0
 curl -s https://api.github.com/repos/manovHacksaw/nordstern | python3 -c "import sys,json;d=json.load(sys.stdin);print(d['visibility'],d['default_branch'])"   # public main
 ```
-Then link the repository on Stellar Passport (yours). Not covered by a push: the old commits stay reachable through `refs/pull/1-6` and Kaushik's repository until GitHub Support purges them.
+

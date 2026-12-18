@@ -1,7 +1,7 @@
 # NordStern — Architecture Notes
 
 Concrete technical map of the working system and the seams that keep it flexible.
-Companion to `AGENTS.md`. Where this and the code disagree, fix one of them.
+Where this and the code disagree, fix one of them.
 
 ---
 
@@ -9,7 +9,6 @@ Companion to `AGENTS.md`. Where this and the code disagree, fix one of them.
 
 ```
 nordstern/                     # git root; one repo, several subprojects
-├─ AGENTS.md / CLAUDE.md        # canonical agent guidance (root)
 ├─ anchor-service/              #  the working anchor MVP (backend + wallet UI + control plane)
 │  ├─ docker-compose.yml        # orchestrates db + anchor-platform + business-server + control-plane + frontend
 │  ├─ config/                   # Anchor Platform config (anchor-platform.yaml, stellar.toml, assets.yaml, *.mainnet.*)
@@ -21,7 +20,7 @@ nordstern/                     # git root; one repo, several subprojects
 ├─ anchor-platform/             # upstream Stellar AP source (Java/Kotlin) + quick-run/ — REFERENCE ONLY
 ├─ frontend/                    # NordStern brand system + landing + "Keel" operator console PROTOTYPE (synthetic data)
 ├─ sep24-reference-ui/          # Stellar's official SEP-24 reference wallet UI — REFERENCE ONLY
-└─ docs/                        # Stellar reference docs + independent_research/ + docs/{architecture,guides,reference} (this)
+└─ docs/                        # docs/{architecture,guides,reference,runbooks,submission} (this)
 ```
 
 **Two frontends, kept distinct:**
@@ -32,7 +31,7 @@ nordstern/                     # git root; one repo, several subprojects
   actions, high visual fidelity for investor/partner reviews (see `frontend/PRD.md`).
   Do not wire it to live keys; do not downgrade the functional UI to its mock data.
 
-**Two Anchor Platform copies, kept distinct:** see `AGENTS.md` §8. Edit
+**Two Anchor Platform copies, kept distinct:** see the project principles. Edit
 `anchor-service/config/` to change anchor behavior; read `anchor-platform/` only to
 learn the contract.
 
@@ -144,7 +143,7 @@ plaintext.
 
 Guidelines:
 - **Network & asset are config, not code** — testnet/`ANCH` today; mainnet/real
-  asset is a config swap gated per `AGENTS.md` §7.
+  asset is a config swap gated by design.
 - **Money moves are async + idempotent** — match by memo, drive by status; never
   blind-retry a fund movement on 5xx (check status first).
 - **Leave the tenant seam even while building one anchor** — assume assets, keys,

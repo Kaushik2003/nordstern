@@ -208,11 +208,11 @@ recovery. This must be fixed before any real config exists.
 | GDPR / data protection | | No consent records, no data-subject export/delete. |
 | Consent management | | Not modeled. |
 | Data deletion | | No deletion pipeline. |
-| Regional regulations | | Open (§5 AGENTS.md) — VDA/VDASP, licensing unresolved. |
+| Regional regulations | | Open — VDA/VDASP, licensing unresolved. |
 | FIU requirements | | FIU-IND registration + PMLA reporting **unresolved legal question**; needs counsel, not code. |
 | Logging requirements | | Structured logs exist; no compliance-grade tamper-evident audit trail. |
 
-**Stance (unchanged from AGENTS.md §5):** these are **open legal questions**, not
+**Stance (unchanged from the project principles):** these are **open legal questions**, not
 engineering choices. Architect for optionality (adapters), do not encode legal
 conclusions. Sanctions screening + AML monitoring are the two *engineering* items
 that will be required regardless of how the legal model resolves.
@@ -245,7 +245,7 @@ Currently **design-only (score 1/10)**. Recommendations before building:
 
 | Item | State |
 |---|---|
-| Documentation | Strong: AGENTS.md, `docs/architecture`, `docs/reference`, decision log, per-subtree CLAUDE.md. |
+| Documentation | Strong: `docs/architecture`, `docs/reference`, decision log, runbooks. |
 | SDKs | None. |
 | API docs | No published reference. |
 | OpenAPI | No spec (routes are hand-rolled Express + Zod). |
@@ -254,7 +254,7 @@ Currently **design-only (score 1/10)**. Recommendations before building:
 | Debugging | Structured logs help; no trace correlation across services. |
 | Secrets (dev) | LocalStack parity is a genuinely nice DX win. |
 | Environment management | `.env` sprawl across services; no single source or schema doc. |
-| Developer onboarding | AGENTS.md is a strong single entry point. |
+| Developer onboarding | The README and `docs/architecture` are the entry points. |
 
 ---
 
@@ -275,7 +275,7 @@ Everything below is **required before the first real anchor business**:
 - **Identity**: R5 decision + implementation *or* explicit per-anchor KYC only.
 - **Payments**: live PSP behind adapter with **webhook signature verification +
   backend re-verification + idempotency**; mainnet asset config; go-live gating
-  from AGENTS.md §7 satisfied.
+  from the project principles satisfied.
 - **Banking**: custody/nodal model chosen with counsel (§5).
 - **Observability**: distributed tracing end-to-end; audit trail tamper-evident.
 - **Backups**: automated Postgres/Aurora backups + **tested restore**; DR runbook.
@@ -355,7 +355,7 @@ See **Deliverable 2** below for the milestone structure. Per-milestone detail:
   data-subject deletion. Legal decisions with counsel in parallel.
   *Complexity: High. Depends on: R7 (deploy target) + legal. Success: KYC/sanctions
   in the on-ramp path; consent + deletion demonstrable.*
-- **R9 Launch Readiness** — mainnet go-live gating (AGENTS.md §7), live PSP with
+- **R9 Launch Readiness** — mainnet go-live gating, live PSP with
   signature + backend re-verification, pen test, runbooks, on-call, load + chaos +
   DR drills. *Complexity: High. Depends on: R6–R8. Success: go-live checklist §11
   fully green; first real anchor onboarded.*

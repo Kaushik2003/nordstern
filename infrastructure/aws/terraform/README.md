@@ -202,5 +202,5 @@ you want a spotless account.
   role is scoped to the exact secret paths + log groups the app uses; access is via SSM,
   not open SSH.
 - **State contains secrets** — use the encrypted S3 backend for anything shared.
-- Mainnet / real money is a **separate go-live gate** (AGENTS.md §7). This stack is
+- Mainnet / real money is a **separate go-live gate**. This stack is
   testnet: keep `secrets_env = "testnet"` and `ANCHOR_PUBLIC_SCHEME`/network on testnet.
